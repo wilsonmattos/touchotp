@@ -12,7 +12,7 @@ TouchOTP 1.4
   otp show-qr [words]   Pick an account to display its reusable setup QR
   otp edit | remove     Choose an entry, then edit metadata or remove it
   otp export | import   Transfer an encrypted .touchotp backup
-  otp menu              Start the menu bar app with Control-Option-O
+  otp menu              Start the menu bar app and its keyboard shortcut
   otp doctor            Test Touch ID and device encryption with disposable data
 
 In the picker use arrows and Return to view. Only Return on the live code
@@ -51,7 +51,6 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
         let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         status = item
         item.button?.image = NSImage(systemSymbolName:"lock.shield",accessibilityDescription:"TouchOTP")
-        item.button?.toolTip = "TouchOTP • ⌃⌥O"
         let menu = NSMenu()
         // These act on one account, so they live on its page in the vault window.
         for (index,action) in Action.allCases.enumerated() where ![.showQR,.edit,.remove].contains(action) {
@@ -64,12 +63,14 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
         menu.addItem(withTitle:"Settings…",action:#selector(openSettings),keyEquivalent:",").target = self
         menu.addItem(withTitle:"Quit TouchOTP",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         item.menu = menu
-        let result = otp_hotkey {
-            DispatchQueue.main.async { (NSApp.delegate as? MenuController)?.hotkey() }
+        let label = menu.insertItem(withTitle:"",action:nil,keyEquivalent:"",at:0)
+        HotKey.pressed = { [weak self] in self?.hotkey() }
+        HotKey.changed = {
+            let text = Shortcut.saved.text
+            label.title = HotKey.working ? "Shortcut   \(text)" : "Shortcut \(text) unavailable"
+            item.button?.toolTip = HotKey.working ? "TouchOTP • \(text)" : "TouchOTP"
         }
-        let label = result == 0 ? "Shortcut   ⌃⌥O" : "Shortcut unavailable (\(result))"
-        menu.insertItem(withTitle:label,action:nil,keyEquivalent:"",at:0)
-        if result != 0 { notice("Control-Option-O is unavailable","Check for another copy of TouchOTP or a shortcut conflict. Menu commands still work.") }
+        if !HotKey.start() { notice("\(Shortcut.saved.text) is unavailable","Choose another shortcut in Settings. Menu commands still work.") }
     }
     @objc func openSettings() {
         // A code or vault window is modal, so finish with that first.

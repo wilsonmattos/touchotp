@@ -42,7 +42,43 @@ enum Look: String, CaseIterable {
     // macOS owns this setting, so always read it back instead of storing a copy.
     @Published private(set) var login = false
     @Published private(set) var loginNote = ""
+    @Published private(set) var shortcut = Shortcut.saved
+    @Published private(set) var recording = false
+    @Published private(set) var shortcutNote = ""
+    private var monitor: Any?
     init() { refresh() }
+    func record() {
+        guard !recording else { stopRecording(); return }
+        recording = true
+        shortcutNote = ""
+        HotKey.pause()
+        monitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.typed(event) }
+            return nil
+        }
+    }
+    private func typed(_ event: NSEvent) {
+        if event.isARepeat { return }
+        if event.keyCode == 53 { stopRecording(); return }
+        do { use(try Shortcut.from(event)) }
+        catch { shortcutNote = error.localizedDescription }
+    }
+    private func endMonitor() {
+        if let monitor = monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        recording = false
+    }
+    // Also called when the window closes or loses focus.
+    func stopRecording() {
+        guard recording else { return }
+        endMonitor()
+        HotKey.start()
+    }
+    func use(_ new: Shortcut) {
+        endMonitor()
+        shortcutNote = HotKey.change(to:new) ? "" : "\(new.text) is not available. Still using \(Shortcut.saved.text)."
+        shortcut = Shortcut.saved
+    }
     func refresh() {
         let status = SMAppService.mainApp.status
         login = status == .enabled || status == .requiresApproval
@@ -71,11 +107,23 @@ enum Look: String, CaseIterable {
     }
     var body: some View {
         VStack(alignment:.leading,spacing:18) {
-            row("Appearance","Colors for every TouchOTP window") {
+            row("Appearance","For all TouchOTP windows") {
                 Picker("Appearance",selection:$model.look) {
                     ForEach(Look.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).labelsHidden().controlSize(.large).fixedSize()
             }
+            Divider()
+            row("Keyboard shortcut",model.recording ? "Press the new shortcut. Esc cancels." : "Finds a code for the website in front") {
+                HStack(spacing:10) {
+                    if model.shortcut != .standard && !model.recording {
+                        Button("Reset") { model.use(.standard) }.controlSize(.large)
+                    }
+                    Button { model.record() } label: {
+                        Text(model.recording ? "Press keys…" : model.shortcut.text).font(.system(size:15,weight:.medium)).frame(minWidth:110)
+                    }.controlSize(.large)
+                }
+            }
+            if !model.shortcutNote.isEmpty { Label(model.shortcutNote,systemImage:"exclamationmark.triangle.fill") }
             Divider()
             row("Show icon in Dock","Click it to find a code. The menu bar shield is always there.") {
                 Toggle("Show icon in Dock",isOn:$model.dock).toggleStyle(.switch).labelsHidden().controlSize(.large)
@@ -94,14 +142,18 @@ enum Look: String, CaseIterable {
             }
         }.padding(24).frame(width:580)
             .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh() }
+            .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) { _ in model.stopRecording() }
     }
 }
 
 @MainActor enum SettingsWindow {
     private(set) static var window: NSWindow?
+    private(set) static var model: SettingsModel?
     static func show() {
         if window == nil {
-            let host = NSHostingController(rootView:SettingsView(model:SettingsModel()))
+            let settings = SettingsModel()
+            model = settings
+            let host = NSHostingController(rootView:SettingsView(model:settings))
             host.sizingOptions = .preferredContentSize
             let created = NSWindow(contentViewController:host)
             created.title = "TouchOTP Settings"

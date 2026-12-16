@@ -66,13 +66,18 @@ static OSStatus on_hotkey(EventHandlerCallRef next, EventRef event, void *user) 
     }
     return eventNotHandledErr;
 }
-int otp_hotkey(void (*callback)(void)) {
+int otp_hotkey_handler(void (*callback)(void)) {
     show_picker = callback;
-    EventHotKeyID id = {0x544f5450,1};
     EventTypeSpec spec = {kEventClassKeyboard,kEventHotKeyPressed};
-    OSStatus r = InstallApplicationEventHandler(on_hotkey,1,&spec,NULL,NULL);
-    if (r != noErr) return (int)r;
-    return (int)RegisterEventHotKey(kVK_ANSI_O,controlKey|optionKey,id,
-                                    GetApplicationEventTarget(),0,&shortcut);
+    return (int)InstallApplicationEventHandler(on_hotkey,1,&spec,NULL,NULL);
+}
+void otp_hotkey_clear(void) {
+    if (shortcut) UnregisterEventHotKey(shortcut);
+    shortcut = NULL;
+}
+int otp_hotkey_set(unsigned int key, unsigned int modifiers) {
+    EventHotKeyID id = {0x544f5450,1};
+    otp_hotkey_clear();
+    return (int)RegisterEventHotKey(key,modifiers,id,GetApplicationEventTarget(),0,&shortcut);
 }
 #endif
