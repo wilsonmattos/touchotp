@@ -10,6 +10,17 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/touchotp-dmg.XXXXXXXX")"
 mount=""
 trap '[ -z "$mount" ] || hdiutil detach "$mount" -quiet -force || true; rm -rf "$work"' EXIT
 mkdir -p "$root/dist" "$work/files/.background"
+# notarytool exits 0 even when Apple rejects a file, so read the status.
+notarize() {
+    xcrun notarytool submit "$1" --keychain-profile "$TOUCHOTP_NOTARY_PROFILE" --wait | tee "$work/notary.txt"
+    grep -q 'status: Accepted' "$work/notary.txt" || { echo "Apple did not accept $1" >&2; exit 1; }
+}
+# Staple the app too, so it opens offline after it is dragged out of the image.
+if [ -n "${TOUCHOTP_NOTARY_PROFILE:-}" ]; then
+    ditto -c -k --keepParent "$app" "$work/app.zip"
+    notarize "$work/app.zip"
+    xcrun stapler staple "$app"
+fi
 cp -Rp "$app" "$work/files/"
 ln -s /Applications "$work/files/Applications"
 xcrun swift "$root/Design/dmg-background.swift" "$work/files/.background/background.tiff"
@@ -59,7 +70,7 @@ case "$sign" in
 "Developer ID Application"*)
     codesign --force --sign "$sign" --timestamp "$out"
     if [ -n "${TOUCHOTP_NOTARY_PROFILE:-}" ]; then
-        xcrun notarytool submit "$out" --keychain-profile "$TOUCHOTP_NOTARY_PROFILE" --wait
+        notarize "$out"
         xcrun stapler staple "$out"
         spctl --assess --type open --context context:primary-signature --verbose "$out"
     else echo "Signed but not notarized. Set TOUCHOTP_NOTARY_PROFILE to notarize."; fi ;;

@@ -257,11 +257,18 @@ private struct FormFields: NSViewRepresentable {
     case .restore:
         let panel = NSOpenPanel()
         panel.title = "Choose a TouchOTP backup"
+        if Cloud.enabled { panel.directoryURL = Cloud.folder.history }
         guard panel.runModal() == .OK, let file = panel.url else { return }
         let data = try readLimited(file)
-        guard let password = transferPassword(exporting:false) else { return }
-        let incoming = try Backup.open(data,password:password)
-        let session = try Session(create:true,reason:"Import TouchOTP accounts on this Mac")
+        // Copies from iCloud open with the password already in the vault.
+        let early = Cloud.enabled ? try Session(create:true,reason:"Import TouchOTP accounts on this Mac") : nil
+        let incoming: [Account]
+        if let known = early?.sync?.password, let list = try? Backup.open(data,password:known) { incoming = list }
+        else {
+            guard let password = transferPassword(exporting:false) else { return }
+            incoming = try Backup.open(data,password:password)
+        }
+        let session = try early ?? Session(create:true,reason:"Import TouchOTP accounts on this Mac")
         let result = try merge(incoming,into:session.accounts)
         let count = result.count - session.accounts.count
         guard count > 0 else { notice("No new accounts"); return }

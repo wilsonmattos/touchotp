@@ -120,4 +120,22 @@ struct SyncFolder {
             .filter { $0.lastPathComponent.hasPrefix("TouchOTP-") && $0.pathExtension == "touchotp" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
+    // One dated copy for each day with changes. Each Mac prunes only its own.
+    var history: URL { url.appendingPathComponent("History",isDirectory:true) }
+    static func day(_ date: Date = Date()) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier:"en_US_POSIX")
+        f.calendar = Calendar(identifier:.gregorian)
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from:date)
+    }
+    func keepDaily(_ data: Data,_ device: UUID,day: String = SyncFolder.day(),limit: Int = 30) throws {
+        let fm = FileManager.default, prefix = "TouchOTP-"+device.uuidString.prefix(8)+"-"
+        try fm.createDirectory(at:history,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        try data.write(to:history.appendingPathComponent(prefix+day+Self.suffix),options:.atomic)
+        let mine = try fm.contentsOfDirectory(atPath:history.path).filter {
+            $0.hasPrefix(prefix) && $0.hasSuffix(Self.suffix) && $0.count == prefix.count + 10 + Self.suffix.count
+        }.sorted()
+        for old in mine.dropLast(limit) { try fm.removeItem(at:history.appendingPathComponent(old)) }
+    }
 }

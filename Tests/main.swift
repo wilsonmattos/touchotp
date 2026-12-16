@@ -78,6 +78,23 @@ func runSyncTests(_ merged: [Account],_ k: SymmetricKey,_ header: Data) throws {
     expect(sealedShare.range(of:Data("Three".utf8)) == nil && sealedShare.range(of:Data(secret.utf8)) == nil,"nothing readable in a shared file")
     var bent = sealedShare; bent[bent.count-3] ^= 1
     rejects { _ = try Backup.openShared(bent,key:shareKey) }
+    // Daily copies: one per day, the newest 30, and never another Mac's files.
+    let place = FileManager.default.temporaryDirectory.appendingPathComponent("touchotp-history-"+UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at:place) }
+    let box = SyncFolder(url:place), macA = UUID(), macB = UUID()
+    try box.keepDaily(sealedShare,macB,day:"2020-01-01")
+    for n in 1...40 { try box.keepDaily(sealedShare,macA,day:String(format:"2026-%02d-%02d",n <= 28 ? 1 : 2,n <= 28 ? n : n-28)) }
+    try box.keepDaily(Data("newer".utf8),macA,day:"2026-02-12")
+    let kept = try FileManager.default.contentsOfDirectory(atPath:box.history.path).sorted()
+    let own = kept.filter { $0.contains(macA.uuidString.prefix(8)) }
+    expect(own.count == 30 && own.first!.contains("2026-01-11") && own.last!.contains("2026-02-12"),"keep the newest 30 days")
+    expect(kept.count == 31,"leave the other Mac's copies alone")
+    expect(try Data(contentsOf:box.history.appendingPathComponent(own.last!)) == Data("newer".utf8),"one copy per day, the latest")
+    expect(box.files().isEmpty && SyncFolder.day(Date(timeIntervalSince1970:86400*200)).hasPrefix("1970-07-"),"history is not read as another Mac")
+    // Bringing a removed account back from a copy also brings it back elsewhere.
+    let lost = record("Lost",4), full = Sync.record([lost],over:[],in:SyncState(password:secret,salt:salt)), emptied = Sync.record([],over:[lost],in:full)
+    let restored = try merge([lost],into:[]), after = Sync.record(restored,over:[],in:emptied)
+    expect(try Sync.merge([],emptied,with:[shared(restored,after)]).0 == [lost],"restore wins over the earlier removal")
     // Vaults: the plain list is unchanged until sync is on.
     let synced = VaultBody(accounts:m1.0,sync:m1.1)
     expect(try decodeBody(encodeBody(synced,key:k,aad:header),key:k,aad:header) == synced,"vault keeps sync state")

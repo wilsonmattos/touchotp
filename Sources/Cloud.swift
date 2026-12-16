@@ -44,6 +44,7 @@ enum Cloud {
             let target = folder.file(state.device)
             try data.write(to:target,options:.atomic)
             guard try readLimited(target) == data else { throw Problem("The iCloud copy could not be verified.") }
+            try folder.keepDaily(data,state.device)
             UserDefaults.standard.set(Date(),forKey:last)
             UserDefaults.standard.removeObject(forKey:trouble)
         } catch { UserDefaults.standard.set(error.localizedDescription,forKey:trouble) }

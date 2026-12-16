@@ -92,7 +92,7 @@ The scripts target Safari, Safari Technology Preview, Chrome, Chrome Beta, Edge,
 
 ## iCloud backup and several Macs
 
-In **Settings → iCloud** choose **Set Up…** and save the password it shows in your password manager. From then on each change updates an encrypted file in iCloud Drive → TouchOTP. On another Mac install TouchOTP, choose **Set Up…** there and enter the same password. Accounts are combined, and adds, edits and removals reach the other Macs the next time each one is unlocked. Each Mac still needs its own Touch ID. Nobody can reset the password. The rules are in [Design/SYNC.md](Design/SYNC.md).
+In **Settings → iCloud** choose **Set Up…** and save the password it shows in your password manager. From then on each change updates an encrypted file in iCloud Drive → TouchOTP. On another Mac install TouchOTP, choose **Set Up…** there and enter the same password. Accounts are combined, and adds, edits and removals reach the other Macs the next time each one is unlocked. TouchOTP also keeps a dated copy in the History folder for each day with changes, up to the newest 30. To bring back an account, use **Import encrypted backup** and pick a day. Missing accounts are added, and ones you have changed since then appear a second time for you to compare. Each Mac still needs its own Touch ID. Nobody can reset the password. The rules are in [Design/SYNC.md](Design/SYNC.md).
 
 ## Encrypted transfer to your other Mac
 
