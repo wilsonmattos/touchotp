@@ -6,7 +6,7 @@ One feature does both jobs. It is off until someone turns it on in Settings.
 
 - Each Mac writes one file, `iCloud Drive/TouchOTP/TouchOTP-<device>.touchotp`, and only reads the others. Two Macs never write the same file, so iCloud never makes conflict copies.
 - Every file is complete. It uses the normal password backup format (PBKDF2-HMAC-SHA256, 1,200,000 rounds, AES-256-GCM), so **Import encrypted backup** can open it.
-- The iCloud password is generated, at about 148 bits, unless the user types their own. It is kept, with the key derived from it, inside the vault that Touch ID protects. It is never in preferences, logs or iCloud.
+- The backup password is generated, at about 148 bits, unless the user types their own. It is kept, with the key derived from it, inside the vault that Touch ID protects. It is never in preferences, logs or iCloud.
 - The live vault stays locked to its own Mac. Nothing encrypted with a device key is shared.
 
 - `TouchOTP/History` holds one dated copy for each day this Mac made or received changes, up to the newest 30. Each is a complete backup with the same password. Import fills in that password by itself on a Mac where iCloud is on.
@@ -28,5 +28,5 @@ One feature does both jobs. It is off until someone turns it on in Settings.
 ## Limits
 
 - Sync copies removals too. The dated copies cover a mistake noticed within about a month of use. An exported backup kept elsewhere covers the rest.
-- Anyone with the iCloud password and the files can read every account. Turning iCloud off on a lost Mac is not possible from another one, so reset the affected sites if a Mac is lost while unlocked.
-- If every Mac is lost, the files can be opened only with the iCloud password.
+- Anyone with the backup password and the files can read every account. Turning iCloud off on a lost Mac is not possible from another one, so reset the affected sites if a Mac is lost while unlocked.
+- If every Mac is lost, the files can be opened only with the backup password.

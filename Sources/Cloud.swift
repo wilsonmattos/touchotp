@@ -70,8 +70,8 @@ enum Cloud {
     guard Cloud.available else { throw Problem("Turn on iCloud Drive in System Settings → Apple Account → iCloud, then try again.") }
     var state: SyncState?
     if Cloud.folder.files().isEmpty {
-        let form = Form("iCloud backup","Every change is encrypted with this password before it reaches iCloud. Save the password in your password manager now. You need it on your other Macs, or if you ever lose this one. Nobody can reset it.","Turn On")
-        let password = form.field("Password",value:Sync.newPassword())
+        let form = Form("iCloud backup","This backup password locks your files before they reach iCloud. It is not your Apple password. Save it in your password manager now. You need it on your other Macs, or if you ever lose this one. Nobody can reset it.","Turn On")
+        let password = form.field("Backup password",value:Sync.newPassword())
         defer { password.stringValue = "" }
         while form.ask() {
             do {
@@ -83,8 +83,8 @@ enum Cloud {
             } catch { notice("Choose a stronger password",error.localizedDescription) }
         }
     } else {
-        let form = Form("Connect to iCloud","Another Mac already keeps TouchOTP in your iCloud Drive. Enter the iCloud password from that Mac: Settings → iCloud → Show Password. Accounts on both Macs are combined.","Connect")
-        let password = form.field("Password",secret:true)
+        let form = Form("Connect to iCloud","Another Mac already keeps TouchOTP in your iCloud Drive. Enter the TouchOTP backup password from that Mac: Settings → iCloud → Show Password. Accounts on both Macs are combined.","Connect")
+        let password = form.field("Backup password",secret:true)
         defer { password.stringValue = "" }
         while form.ask() {
             do {
@@ -101,15 +101,15 @@ enum Cloud {
 }
 
 @MainActor func showCloudPassword() throws {
-    guard let state = try Session(reason:"Show your iCloud password").sync else { Cloud.note(enabled:false); return }
-    let form = Form("iCloud password","Enter this on your other Mac under Settings → iCloud. Keep a copy in your password manager. Copy clears from the clipboard after 30 seconds.","Copy")
-    let field = form.field("Password",value:state.password)
+    guard let state = try Session(reason:"Show your TouchOTP backup password").sync else { Cloud.note(enabled:false); return }
+    let form = Form("Backup password","This locks your TouchOTP files in iCloud Drive. It is not your Apple password. Enter it on your other Mac under Settings → iCloud. Keep a copy in your password manager. Copy clears from the clipboard after 30 seconds.","Copy")
+    let field = form.field("Backup password",value:state.password)
     (field as NSTextField).isEditable = false
     defer { field.stringValue = "" }
     if form.ask() { try Paste.put(state.password) }
 }
 
 @MainActor func turnOffCloud() throws {
-    guard confirm("Turn off iCloud on this Mac?","Your accounts stay on this Mac. The encrypted files stay in iCloud Drive, but changes here no longer update them. To connect again you need the iCloud password.","Turn Off") else { return }
+    guard confirm("Turn off iCloud on this Mac?","Your accounts stay on this Mac. The encrypted files stay in iCloud Drive, but changes here no longer update them. To connect again you need your TouchOTP backup password.","Turn Off") else { return }
     try Session(reason:"Turn off iCloud for your TouchOTP vault").stopSync()
 }
