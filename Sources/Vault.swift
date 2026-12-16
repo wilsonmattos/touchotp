@@ -47,8 +47,8 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
                 .textFieldStyle(.roundedBorder).font(.system(size:15)).focused($typing)
                 .onAppear { DispatchQueue.main.async { typing = true } }
             if rows.isEmpty {
-                Text(model.all.isEmpty ? "Your vault is empty" : "No matching accounts")
-                    .foregroundColor(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
+                Text(model.all.isEmpty ? "Your vault is empty.\nChoose Add account or Scan QR from the shield in the menu bar." : "No matching accounts")
+                    .multilineTextAlignment(.center).foregroundColor(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -185,6 +185,11 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
 @MainActor func showVault() async throws {
     var names = try await onRunLoop { () -> [Account] in
         NSApp.activate(ignoringOtherApps:true)
+        // A new Mac: offer the accounts waiting in iCloud, or show an empty vault.
+        if !Session.exists {
+            if Cloud.found && confirm("Use your accounts from iCloud?","Another Mac keeps an encrypted copy of your TouchOTP accounts in iCloud. Connect to use them on this Mac too.","Connect") { try setUpCloud() }
+            if !Session.exists { return [] }
+        }
         return withoutKeys(try Session(reason:"Show your TouchOTP vault").accounts)
     }
     let size = NSSize(width:640,height:500)

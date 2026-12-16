@@ -13,6 +13,8 @@ enum Cloud {
     static var enabled: Bool { UserDefaults.standard.bool(forKey:on) }
     static var updated: Date? { UserDefaults.standard.object(forKey:last) as? Date }
     static var problem: String? { UserDefaults.standard.string(forKey:trouble) }
+    // This Mac is not connected, but another one has left something to connect to.
+    static var found: Bool { !enabled && available && (CloudKey.load() != nil || !folder.files().isEmpty) }
     static func note(enabled: Bool) {
         UserDefaults.standard.set(enabled,forKey:on)
         if !enabled { for k in [last,trouble] { UserDefaults.standard.removeObject(forKey:k) } }

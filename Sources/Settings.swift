@@ -52,7 +52,7 @@ enum Look: String, CaseIterable {
     func refreshCloud() {
         cloud = Cloud.enabled
         cloudNote = cloud ? (Cloud.problem.map { "The last iCloud update failed: " + $0 } ?? "") : ""
-        cloudFound = !cloud && Cloud.available && (CloudKey.load() != nil || !Cloud.folder.files().isEmpty)
+        cloudFound = Cloud.found
         guard cloud else {
             cloudText = cloudFound ? "Your accounts from another Mac are in iCloud. Connect to use them here."
                                    : "Backs up and shares your accounts with your other Macs, encrypted"

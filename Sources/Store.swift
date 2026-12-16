@@ -43,6 +43,7 @@ struct Session {
     }
     // Do not create an empty device key or require an unlock just to offer
     // the first enrollment. Existing vaults must still authenticate normally.
+    static var exists: Bool { FileManager.default.fileExists(atPath:directory.appendingPathComponent("vault.v1").path) }
     static func browseAccounts() throws -> [Account] {
         guard FileManager.default.fileExists(atPath:directory.appendingPathComponent("vault.v1").path) else { return [] }
         return try Session(reason:"Find a code").accounts
@@ -61,7 +62,7 @@ struct Session {
         try fm.createDirectory(at:dir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         let file = dir.appendingPathComponent("vault.v1")
         let exists = fm.fileExists(atPath:file.path)
-        if !exists && !create { throw Problem("Your vault is empty. Run otp add or otp import first.") }
+        if !exists && !create { throw Problem("Your vault is empty. Add an account first, or connect to iCloud in Settings.") }
         guard SecureEnclave.isAvailable else { throw Problem("A Mac with Secure Enclave and Touch ID is required.") }
         let ctx = LAContext()
         ctx.localizedReason = reason
