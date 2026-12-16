@@ -16,7 +16,7 @@ One feature does both jobs. It is off until someone turns it on in Settings.
 
 - After a change is saved locally, the Mac updates its own file.
 - When the vault is unlocked, the Mac reads the other files and combines them. There is no background process, because a locked vault cannot be read.
-- A problem with iCloud never stops the vault from opening or saving. Settings shows it, and the next unlock or change tries again. Files iCloud has not downloaded yet are requested and skipped until then.
+- A problem with iCloud never stops the vault from opening or saving. Settings shows it, and the next unlock or change tries again. iCloud downloads files only when asked, so the menu app asks every 30 seconds and when the Mac wakes. Opening the vault waits up to two seconds for a newer file, then goes ahead with what is here.
 - Before a combined result replaces the vault, the previous one is kept beside it as `vault.previous`, locked to the same Mac.
 
 ## How changes combine

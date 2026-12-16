@@ -75,6 +75,7 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
             label.title = HotKey.working ? "Shortcut   \(text)" : "Shortcut \(text) unavailable"
             item.button?.toolTip = HotKey.working ? "TouchOTP • \(text)" : "TouchOTP"
         }
+        Cloud.keepReady()
         if !HotKey.start() { notice("\(Shortcut.saved.text) is unavailable","Choose another shortcut in Settings. Menu commands still work.") }
     }
     @objc func openSettings() {

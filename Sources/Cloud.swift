@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import SwiftUI
 
 // The shared folder in iCloud Drive. iCloud only ever sees encrypted files.
 // Nothing here may stop the vault from opening or saving: problems are noted
@@ -24,19 +25,38 @@ enum Cloud {
         if salt == state.salt, let saved = state.key { return SymmetricKey(data:saved) }
         return try Backup.derive(state.password,salt:salt)
     }
-    // A file that iCloud has not downloaded yet is requested and skipped for now.
+    // iCloud downloads on demand, usually in under a second. Ask for anything that
+    // is missing or out of date, and say whether the newest copy is here.
     private static func ready(_ url: URL) -> Bool {
-        let status = try? url.resourceValues(forKeys:[.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus
-        guard let status = status, status == .notDownloaded else { return true }
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        let status = try? fresh.resourceValues(forKeys:[.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus
+        guard let status = status, status != .current else { return true }
         try? FileManager.default.startDownloadingUbiquitousItem(at:url)
         return false
     }
+    @discardableResult static func prepare() -> Bool { folder.files().map(ready).allSatisfy { $0 } }
+    // Ask ahead of time, so changes are already here when the vault opens.
+    static func keepReady() {
+        let work = DispatchQueue(label:"com.rapidcrush.touchotp.icloud",qos:.utility)
+        let check: () -> Void = { work.async { if enabled { prepare() } } }
+        check()
+        Timer.scheduledTimer(withTimeInterval:30,repeats:true) { _ in check() }
+        NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main) { _ in check() }
+    }
     static func others(_ state: SyncState) -> [SharedBody] {
         let mine = folder.file(state.device).lastPathComponent
-        return folder.files().filter { $0.lastPathComponent != mine && ready($0) }.compactMap { url in
+        // Give a late file two seconds. After that the vault opens without it.
+        let limit = Date().addingTimeInterval(2)
+        while !prepare() && Date() < limit { usleep(100_000) }
+        return folder.files().filter { $0.lastPathComponent != mine && FileManager.default.isReadableFile(atPath:$0.path) && !missing($0) }.compactMap { url in
             guard let data = try? readLimited(url), let salt = Backup.salt(of:data), let k = try? key(state,salt) else { return nil }
             return try? Backup.openShared(data,key:k)
         }
+    }
+    // An older local copy is still worth reading; a placeholder is not.
+    private static func missing(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys:[.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus) == .notDownloaded
     }
     static func push(_ accounts: [Account],_ state: SyncState) {
         do {
@@ -73,8 +93,38 @@ enum Cloud {
     }
 }
 
+private struct WaitingView: View {
+    var body: some View {
+        VStack(spacing:0) {
+            WindowHeader(name:"iCloud",gear:false)
+            HStack(spacing:14) {
+                ProgressView().controlSize(.small)
+                Text("Getting your accounts from iCloud…").font(.system(size:14))
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.frame(width:420,height:130)
+    }
+}
+// Shows a small window while iCloud catches up. False if the user closed it.
+@MainActor private func waitForCloud() throws -> Bool {
+    if Cloud.prepare() { return true }
+    var done = false
+    let poll = Timer(timeInterval:0.3,repeats:true) { _ in
+        MainActor.assumeIsolated { if Cloud.prepare() { done = true; NSApp.stopModal() } }
+    }
+    RunLoop.main.add(poll,forMode:.modalPanel)
+    let start = Date()
+    runWindow(WaitingView(),NSSize(width:420,height:130),title:"iCloud",lifetime:90,secret:false,resizable:false) { event in
+        if event.keyCode == 53 { NSApp.stopModal(); return nil }
+        return event
+    }
+    poll.invalidate()
+    if !done && Date().timeIntervalSince(start) >= 90 { throw Problem("iCloud is taking longer than usual. Check that this Mac is online, then try again.") }
+    return done
+}
+
 @MainActor func setUpCloud() throws {
     guard Cloud.available else { throw Problem("Turn on iCloud Drive in System Settings → Apple Account → iCloud, then try again.") }
+    guard try waitForCloud() else { return }
     var state: SyncState?
     let empty = Cloud.folder.files().isEmpty
     var shared = CloudKey.load()
