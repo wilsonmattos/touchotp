@@ -100,7 +100,7 @@ enum Cloud {
             } catch { notice("Choose a stronger password",error.localizedDescription) }
         }
     } else {
-        let form = Form("Connect to iCloud","Another Mac already keeps TouchOTP in your iCloud Drive. Enter the TouchOTP backup password from that Mac: Settings → iCloud → Show Password. Accounts on both Macs are combined.","Connect")
+        let form = Form("Connect to iCloud","Another Mac already keeps TouchOTP in your iCloud Drive. Enter the TouchOTP backup password from that Mac: Settings → iCloud Backup & Sync → Show Backup Password. Accounts on both Macs are combined.","Connect")
         let password = form.field("Backup password",secret:true)
         defer { password.stringValue = "" }
         while form.ask() {

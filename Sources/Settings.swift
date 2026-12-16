@@ -60,7 +60,7 @@ enum Look: String, CaseIterable {
         }
         let count = Cloud.folder.files().count
         let time = Cloud.updated.map { DateFormatter.localizedString(from:$0,dateStyle:.medium,timeStyle:.short) } ?? "not yet"
-        cloudText = "Encrypted backup on. \(count == 1 ? "1 Mac" : "\(count) Macs"). Updated \(time)"
+        cloudText = "On for \(count == 1 ? "1 Mac" : "\(count) Macs"). Updated \(time)"
     }
     func cloudAction(_ body: @escaping @MainActor () throws -> Void) {
         (NSApp.delegate as? MenuController)?.run(body) { self.refreshCloud(); SettingsWindow.show() }
@@ -160,10 +160,10 @@ enum Look: String, CaseIterable {
                 Toggle("Show website icons",isOn:$model.icons).toggleStyle(.switch).labelsHidden().controlSize(.large)
             }
             Divider()
-            row("iCloud",model.cloudText) {
+            row("iCloud Backup & Sync",model.cloudText) {
                 if model.cloud {
                     HStack(spacing:8) {
-                        Button("Show Password") { model.cloudAction(showCloudPassword) }
+                        Button("Show Backup Password") { model.cloudAction(showCloudPassword) }
                         Button("Turn Off") { model.cloudAction(turnOffCloud) }
                     }.controlSize(.large)
                 } else { Button(model.cloudFound ? "Connect" : "Turn On") { model.cloudAction(setUpCloud) }.controlSize(.large) }
