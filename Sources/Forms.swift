@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor func notice(_ title: String,_ detail: String = "") {
@@ -10,18 +11,22 @@ import UniformTypeIdentifiers
     info.runModal()
 }
 
+// A window with the shared header around plain AppKit fields, so Tab order and
+// secure text entry stay standard. It never closes by itself: people switch to
+// the browser and back while filling it in.
 @MainActor final class Form {
-    let alert = NSAlert()
-    let body = NSView()
-    var fields: [NSControl] = []
-    var titles: [String] = []
+    fileprivate let title: String, detail: String, submit: String
+    fileprivate let body = NSView()
+    fileprivate var fields: [NSControl] = []
+    private var titles: [String] = []
+    private var built = false
+    private var accepted = false
     init(_ title: String,_ detail: String,_ submit: String) {
-        alert.messageText = screenTitle(title)
-        alert.informativeText = detail
-        alert.addButton(withTitle:submit)
-        alert.addButton(withTitle:"Cancel").keyEquivalent = "\u{1b}"
-        alert.window.sharingType = .none
+        self.title = title
+        self.detail = detail
+        self.submit = submit
     }
+    fileprivate func finish(_ ok: Bool) { accepted = ok; NSApp.stopModal() }
     func add(_ label: String,_ control: NSControl) {
         fields.append(control)
         titles.append(label)
@@ -35,7 +40,9 @@ import UniformTypeIdentifiers
         add(label,control)
         return control
     }
-    func ask() -> Bool {
+    private func build() {
+        guard !built else { return }
+        built = true
         let height = CGFloat(fields.count)*34
         body.frame = NSRect(x:0,y:0,width:492,height:height)
         for (i,control) in fields.enumerated() {
@@ -47,9 +54,51 @@ import UniformTypeIdentifiers
             body.addSubview(control)
             if i > 0 { fields[i-1].nextKeyView = control }
         }
-        alert.accessoryView = body
-        alert.window.initialFirstResponder = fields.first
-        return alert.runModal() == .alertFirstButtonReturn
+        fields.last?.nextKeyView = fields.first
+    }
+    func ask() -> Bool {
+        build()
+        accepted = false
+        let text = (detail as NSString).boundingRect(with:NSSize(width:488,height:1000),options:.usesLineFragmentOrigin,
+                                                     attributes:[.font:NSFont.systemFont(ofSize:13)]).height.rounded(.up) + 4
+        let size = NSSize(width:540,height:32+12+text+14+body.frame.height+18+32+20)
+        runWindow(FormView(form:self,text:text),size,title:title,lifetime:.infinity,secret:false,resizable:false,first:fields.first) { event in
+            // Let an input method finish a word before Return saves.
+            if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
+            switch event.keyCode {
+            case 36,76: if !event.isARepeat { self.finish(true) }
+            case 53: self.finish(false)
+            default: return event
+            }
+            return nil
+        }
+        return accepted
+    }
+}
+
+private struct FormFields: NSViewRepresentable {
+    let view: NSView
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ view: NSView,context: Context) {}
+}
+
+@MainActor private struct FormView: View {
+    let form: Form
+    let text: CGFloat
+    var body: some View {
+        VStack(spacing:0) {
+            WindowHeader(name:form.title,gear:false)
+            VStack(alignment:.leading,spacing:0) {
+                Text(form.detail).font(.system(size:13)).foregroundColor(.secondary)
+                    .fixedSize(horizontal:false,vertical:true).frame(height:text,alignment:.top)
+                FormFields(view:form.body).frame(width:492,height:form.body.frame.height).padding(.top,14)
+                HStack(spacing:12) {
+                    Spacer()
+                    Button("Cancel") { form.finish(false) }
+                    Button(form.submit) { form.finish(true) }.buttonStyle(.borderedProminent).tint(accent)
+                }.controlSize(.large).frame(height:32).padding(.top,18)
+            }.padding(EdgeInsets(top:12,leading:24,bottom:20,trailing:24))
+        }
     }
 }
 

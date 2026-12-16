@@ -38,9 +38,12 @@ func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
 
 // Runs one window until it finishes, is closed or times out. With secret, it
 // also closes when another app takes focus, unless it is minimized.
-@MainActor func runWindow<V: View>(_ view: V,_ size: NSSize,title: String,lifetime: Double,secret: Bool,key: @escaping (NSEvent) -> NSEvent?) {
+@MainActor func runWindow<V: View>(_ view: V,_ size: NSSize,title: String,lifetime: Double,secret: Bool,
+                                        resizable: Bool = true,first: NSView? = nil,key: @escaping (NSEvent) -> NSEvent?) {
+    var style: NSWindow.StyleMask = [.titled,.closable,.miniaturizable,.fullSizeContentView]
+    if resizable { style.insert(.resizable) }
     let panel = NSPanel(contentRect:NSRect(origin:.zero,size:size),
-                        styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
+                        styleMask:style,backing:.buffered,defer:false)
     panel.title = screenTitle(title)
     panel.titleVisibility = .hidden
     panel.titlebarAppearsTransparent = true
@@ -63,6 +66,10 @@ func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
     panel.center()
     NSApp.activate(ignoringOtherApps:true)
     panel.makeKeyAndOrderFront(nil)
+    if let first = first {
+        host.layoutSubtreeIfNeeded()
+        panel.makeFirstResponder(first)
+    }
     let observer = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { event in
         MainActor.assumeIsolated { event.window === panel ? key(event) : event }
     }
