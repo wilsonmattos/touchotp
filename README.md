@@ -109,3 +109,9 @@ The live file at ~/Library/Application Support/TouchOTP/vault.v1 is device-bound
 * The app is locally signed, not notarized. Review source before use. If you have a signing identity, set TOUCHOTP_SIGN_IDENTITY to its name before running the installer. Rebuilds may trigger Automation approvals again.
 
 See [Authy migration](AUTHY.md) for enrollment and [Testing](TESTING.md) for the Mac checklist. To uninstall, quit TouchOTP, remove its optional login item and move the app and launcher to Trash. Preserve the separate vault directory unless you have verified another sign-in method and intentionally want to erase it.
+
+## License
+
+[MIT](LICENSE). Copyright (c) 2026 Rapid Crush, Inc. Free to use, change and share, with no warranty.
+
+TouchOTP is an independent project, not affiliated with or endorsed by Apple. Touch ID is a trademark of Apple Inc.
