@@ -28,7 +28,7 @@ extension String {
 
 enum Algorithm: String, Codable, CaseIterable { case SHA1, SHA256, SHA512 }
 
-struct Token: Codable, Equatable {
+struct Token: Codable, Hashable {
     var key: Data
     var algorithm: Algorithm = .SHA1
     var digits = 6
@@ -219,7 +219,7 @@ private func storedAccountHost(_ value: String) -> String? {
     return host
 }
 
-struct Account: Codable, Identifiable, Equatable {
+struct Account: Codable, Identifiable, Hashable {
     var id = UUID()
     var site: String
     var username: String

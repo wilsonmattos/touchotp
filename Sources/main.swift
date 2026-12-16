@@ -81,6 +81,20 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
         let choice = Action.allCases[sender.tag]
         DispatchQueue.main.async { self.performAction(choice,detect:false) }
     }
+    // For windows that are not part of an action, such as Settings.
+    func run(_ body: @escaping @MainActor () throws -> Void,then done: @escaping @MainActor () -> Void) {
+        guard !busy else { return }
+        busy = true
+        Task { @MainActor in
+            do { try await onRunLoop(body) }
+            catch {
+                let detail = error.localizedDescription
+                if !isCancellation(error) { try? await onRunLoop { notice("TouchOTP",detail) } }
+            }
+            busy = false
+            done()
+        }
+    }
     func hotkey() { performAction(.browse,detect:true) }
     func performAction(_ choice: Action,detect: Bool) {
         guard !busy else {

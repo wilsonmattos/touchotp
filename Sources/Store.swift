@@ -52,6 +52,8 @@ struct Session {
     private let envelope: DeviceFile
     private let key: SymmetricKey
     let accounts: [Account]
+    let sync: SyncState?
+    private let shares: Bool   // false for the disposable vault in otp doctor
 
     init(create: Bool = false, reason: String = "View your TouchOTP accounts", testDirectory: URL? = nil) throws {
         let fm = FileManager.default
@@ -96,14 +98,49 @@ struct Session {
         let publicKey = try P256.KeyAgreement.PublicKey(x963Representation:env.peer)
         let shared = try device.sharedSecretFromKeyAgreement(with:publicKey)
         let derived = vaultKey(shared,peer:env.peer)
+        var body = exists ? try decodeBody(env.box,key:derived,aad:env.header) : VaultBody(accounts:[],sync:nil)
+        var current = bytes
         self.url = file
-        self.original = bytes
         self.envelope = env
         self.key = derived
-        self.accounts = exists ? try decodeVault(env.box,key:derived,aad:env.header) : []
+        self.shares = testDirectory == nil
+        // Bring in changes from other Macs. Any problem leaves this vault as it was.
+        if testDirectory == nil, let state = body.sync {
+            if let (list,next) = try? Sync.merge(body.accounts,state,with:Cloud.others(state)) {
+                let merged = VaultBody(accounts:list,sync:next)
+                if merged != body, let saved = try? Self.write(merged,to:file,envelope:env,key:derived,expecting:bytes,keepPrevious:true) {
+                    body = merged
+                    current = saved
+                    Cloud.push(list,next)
+                } else if Cloud.problem != nil { Cloud.push(body.accounts,state) }
+            }
+        }
+        if testDirectory == nil && Cloud.enabled != (body.sync != nil) { Cloud.note(enabled:body.sync != nil) }
+        self.original = current
+        self.accounts = body.accounts
+        self.sync = body.sync
     }
 
     func save(_ entries: [Account]) throws {
+        let next = sync.map { Sync.record(entries,over:accounts,in:$0) }
+        try Self.write(VaultBody(accounts:entries,sync:next),to:url,envelope:envelope,key:key,expecting:original)
+        if shares, let next = next { Cloud.push(entries,next) }
+    }
+    func startSync(_ state: SyncState) throws {
+        let mine = Sync.record(accounts,over:[],in:state)
+        let (list,next) = try Sync.merge(accounts,mine,with:Cloud.others(mine))
+        try Self.write(VaultBody(accounts:list,sync:next),to:url,envelope:envelope,key:key,expecting:original,keepPrevious:true)
+        Cloud.note(enabled:true)
+        Cloud.push(list,next)
+    }
+    func stopSync() throws {
+        try Self.write(VaultBody(accounts:accounts,sync:nil),to:url,envelope:envelope,key:key,expecting:original)
+        Cloud.note(enabled:false)
+    }
+
+    // The only place the vault file is written. Returns the bytes now on disk.
+    @discardableResult private static func write(_ body: VaultBody,to url: URL,envelope: DeviceFile,key: SymmetricKey,
+                                                expecting original: Data?,keepPrevious: Bool = false) throws -> Data {
         let lock = url.deletingLastPathComponent().appendingPathComponent("writer.lock")
         let fd = Darwin.open(lock.path,O_CREAT | O_RDWR | O_NOFOLLOW,0o600)
         guard fd >= 0 else { throw Problem("Could not open the vault lock.") }
@@ -112,13 +149,18 @@ struct Session {
         let disk = FileManager.default.fileExists(atPath:url.path) ? try readLimited(url) : nil
         guard disk == original else { throw Problem("Vault changed in another window. Reopen and retry.") }
         var env = envelope
-        env.box = try encodeVault(entries,key:key,aad:env.header)
+        env.box = try encodeBody(body,key:key,aad:env.header)
         let data = try JSONEncoder().encode(env)
         guard data.count <= sizeLimit,
-              try decodeVault(env.box,key:key,aad:env.header) == entries else {
+              try decodeBody(env.box,key:key,aad:env.header) == body else {
             throw Problem("Vault too large or verification failed. Previous data preserved.")
         }
+        // Same device key, so this copy is as protected as the vault itself.
+        if keepPrevious, let original = original {
+            try original.write(to:url.deletingLastPathComponent().appendingPathComponent("vault.previous"),options:.atomic)
+        }
         try data.write(to:url,options:.atomic)
+        return data
     }
 }
 

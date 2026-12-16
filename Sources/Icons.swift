@@ -56,12 +56,12 @@ enum IconImage {
     }
 }
 
-// Off by default. Asks the account's own website, never an icon service that
-// would learn which sites have codes here.
+// On by default, with a switch in Settings. Asks the account's own website,
+// never an icon service that would learn which sites have codes here.
 enum SiteIcon {
     private static let key = "websiteIcons"
     static var enabled: Bool {
-        get { UserDefaults.standard.bool(forKey:key) }
+        get { UserDefaults.standard.object(forKey:key) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue,forKey:key) }
     }
     private static let session: URLSession = {
@@ -82,13 +82,14 @@ enum SiteIcon {
         do { for try await byte in bytes { data.append(byte); if data.count > limit { return nil } } } catch { return nil }
         return (data,http.url ?? url)
     }
-    // The site, then its parent domain: login.example.com, then example.com.
+    // The full host first, then up one name at a time to the main domain:
+    // a.login.example.com, login.example.com, example.com.
     static func candidates(_ host: String) -> [String] {
         let parts = host.split(separator:".").map(String.init)
         guard parts.count > 2, Int(parts.last!) == nil, !host.contains(":") else { return [host] }
-        let rest = Array(parts.dropFirst())
-        let shared = rest.count == 2 && rest[1].count == 2 && ["co","com","org","net","gov","ac","edu","or","ne","go"].contains(rest[0])
-        return shared ? [host] : [host,rest.joined(separator:".")]
+        // example.co.uk is a main domain; co.uk belongs to everyone.
+        let shared = parts.last!.count == 2 && ["co","com","org","net","gov","ac","edu","or","ne","go"].contains(parts[parts.count-2])
+        return (0...(parts.count-(shared ? 3 : 2))).map { parts[$0...].joined(separator:".") }
     }
     // Icon links in the page head, largest first.
     static func links(_ html: String,base: URL) -> [URL] {
@@ -128,7 +129,7 @@ enum SiteIcon {
         private let done = DispatchSemaphore(value:0)
         private var icon: Data?
         init(_ host: String) { Task.detached { self.icon = await SiteIcon.fetch(host); self.done.signal() } }
-        func wait() -> Data? { done.wait(timeout:.now()+3) == .success ? icon : nil }
+        func wait() -> Data? { done.wait(timeout:.now()+6) == .success ? icon : nil }
     }
     static func begin(for entry: Account) -> Pending? {
         guard enabled, entry.icon == nil, let host = entry.host else { return nil }

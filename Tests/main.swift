@@ -14,6 +14,76 @@ func expect(_ test: Bool,_ message: String) {
 func rejects(_ body: () throws -> Void) {
     do { try body(); fatalError("Expected rejection") } catch { checks += 1 }
 }
+func runSyncTests(_ merged: [Account],_ k: SymmetricKey,_ header: Data) throws {
+    // Several Macs sharing one folder.
+    func record(_ name: String,_ byte: UInt8) -> Account { Account(site:name,username:"u",url:"",tags:"",notes:"",token:Token(key:Data(repeating:byte,count:20))) }
+    func shared(_ a: [Account],_ s: SyncState) -> SharedBody { SharedBody(accounts:a,marks:s.marks,gone:s.gone) }
+    let secret = Sync.newPassword(), salt = Sync.newSalt()
+    try Backup.checkPassword(secret)
+    expect(secret.count == 35 && secret != Sync.newPassword(),"generated password")
+    var a1 = [record("One",1),record("Two",2)]
+    var s1 = Sync.record(a1,over:[],in:SyncState(password:secret,salt:salt))
+    var (a2,s2) = try Sync.merge([],SyncState(password:secret,salt:salt),with:[shared(a1,s1)])
+    expect(Set(a2) == Set(a1) && s2.marks == s1.marks,"second Mac receives everything")
+    expect(try Sync.merge(a1,s1,with:[shared(a2,s2)]) == (a1,s1),"nothing new, nothing changes")
+    // Remove on one Mac, edit and add on the other.
+    let removed = a1[0].id, edited = a1[1].id
+    var next = a1.filter { $0.id != removed }
+    s1 = Sync.record(next,over:a1,in:s1); a1 = next
+    next = a2; next[next.firstIndex { $0.id == edited }!].tags = "new"; next.append(record("Three",3))
+    s2 = Sync.record(next,over:a2,in:s2); a2 = next
+    let m1 = try Sync.merge(a1,s1,with:[shared(a2,s2)]), m2 = try Sync.merge(a2,s2,with:[shared(a1,s1)])
+    let sameList = Set(m1.0) == Set(m2.0), sameMarks = m1.1.marks == m2.1.marks && m1.1.gone == m2.1.gone
+    expect(sameList && sameMarks,"both Macs agree")
+    let goneOne = !m1.0.contains { $0.id == removed }, tag = m1.0.first { $0.id == edited }?.tags
+    expect(m1.0.count == 2 && goneOne && tag == "new","removal and edit both arrive")
+    expect(try Sync.merge(m1.0,m1.1,with:[shared([record("One",1)],SyncState(password:"",salt:salt)),shared(a2,s2)]) == m1,"an old file cannot undo newer changes")
+    // An edit made after seeing more changes outranks a stale removal.
+    var s3 = m1.1, a3 = m1.0
+    a3[0].notes = "later"; s3 = Sync.record(a3,over:m1.0,in:s3)
+    var stale = m2.1; stale.gone[a3[0].id] = Mark(count:1,device:UUID()); stale.marks[a3[0].id] = nil
+    expect(try Sync.merge(a3,s3,with:[shared(m2.0.filter { $0.id != a3[0].id },stale)]).0.contains(a3[0]),"newer edit survives older removal")
+    // The same account imported separately on each Mac becomes one entry.
+    let twinA = record("Twin",9), twinB: Account = { var x = twinA; x.id = UUID(); x.icon = Data([1]); return x }()
+    let tA = Sync.record([twinA],over:[],in:SyncState(password:secret,salt:salt)), tB = Sync.record([twinB],over:[],in:SyncState(password:secret,salt:salt))
+    let wA = try Sync.merge([twinA],tA,with:[shared([twinB],tB)]), wB = try Sync.merge([twinB],tB,with:[shared([twinA],tA)])
+    expect(wA.0.count == 1 && wA.0 == wB.0 && wA.0[0].icon == Data([1]),"twins collapse the same way on both")
+    let again = try Sync.merge(wA.0,wA.1,with:[shared(wB.0,wB.1)]).0, old = try Sync.merge(wA.0,wA.1,with:[shared([twinA],tA),shared([twinB],tB)]).0
+    expect(again == wA.0 && old == wA.0,"twins stay collapsed")
+    // Random edits on three Macs always settle on the same answer.
+    var seed: UInt64 = 42
+    func roll(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+    var macs: [([Account],SyncState)] = (0..<3).map { _ in ([],SyncState(password:secret,salt:salt)) }
+    for step in 0..<400 {
+        let i = roll(3)
+        if roll(3) == 0 { macs[i] = try Sync.merge(macs[i].0,macs[i].1,with:macs.enumerated().filter { $0.offset != i && roll(4) > 0 }.map { shared($0.element.0,$0.element.1) }); continue }
+        var list = macs[i].0
+        switch roll(3) {
+        case 0: var r = record("S\(step)",UInt8(step % 251)); r.notes = "\(step)"; list.append(r)
+        case 1: if !list.isEmpty { list[roll(list.count)].tags = "t\(step)" }
+        default: if !list.isEmpty { list.remove(at:roll(list.count)) }
+        }
+        macs[i].1 = Sync.record(list,over:macs[i].0,in:macs[i].1); macs[i].0 = list
+    }
+    for _ in 0..<2 { for i in 0..<3 { macs[i] = try Sync.merge(macs[i].0,macs[i].1,with:macs.enumerated().filter { $0.offset != i }.map { shared($0.element.0,$0.element.1) }) } }
+    let sets = macs.map { Set($0.0) }
+    expect(!sets[0].isEmpty && sets[0] == sets[1] && sets[1] == sets[2],"three Macs settle")
+    expect(macs[0].1.marks == macs[2].1.marks,"three Macs agree on changes")
+    // Files: sealed like backups, readable by Import, refused when altered.
+    let shareKey = try Backup.derive(secret,salt:salt)
+    let sealedShare = try Backup.sealShared(shared(m1.0,m1.1),key:shareKey,salt:salt)
+    let reopenedShare = try Backup.openShared(sealedShare,key:shareKey)
+    expect(Backup.salt(of:sealedShare) == salt && reopenedShare == shared(m1.0,m1.1),"shared file")
+    expect(try Backup.open(sealedShare,password:secret) == m1.0,"Import reads a shared file")
+    expect(sealedShare.range(of:Data("Three".utf8)) == nil && sealedShare.range(of:Data(secret.utf8)) == nil,"nothing readable in a shared file")
+    var bent = sealedShare; bent[bent.count-3] ^= 1
+    rejects { _ = try Backup.openShared(bent,key:shareKey) }
+    // Vaults: the plain list is unchanged until sync is on.
+    let synced = VaultBody(accounts:m1.0,sync:m1.1)
+    expect(try decodeBody(encodeBody(synced,key:k,aad:header),key:k,aad:header) == synced,"vault keeps sync state")
+    expect(try decodeBody(encodeVault(merged,key:k,aad:header),key:k,aad:header) == VaultBody(accounts:merged,sync:nil),"earlier vault opens")
+    expect(try decodeVault(encodeBody(VaultBody(accounts:merged,sync:nil),key:k,aad:header),key:k,aad:header) == merged,"unsynced vault still a plain list")
+}
 func runTests() throws {
     let s = "12345678901234567890"
     let key = Data(s.utf8)
@@ -238,6 +308,7 @@ func runTests() throws {
     expect(try QRCodec.provisioningURI(pictured) == output,"no icon in setup QR")
     pictured.icon = Data(count:Account.iconLimit+1)
     expect(pictured.repaired().icon == nil && pictured.repaired().token == pictured.token,"drop an oversized icon only")
+    try runSyncTests(merged,k,header)
     print("PASS \(checks) checks")
 }
 try runTests()

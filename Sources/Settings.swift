@@ -45,9 +45,23 @@ enum Look: String, CaseIterable {
     @Published private(set) var shortcut = Shortcut.saved
     @Published private(set) var recording = false
     @Published private(set) var shortcutNote = ""
+    @Published private(set) var cloud = Cloud.enabled
+    @Published private(set) var cloudText = ""
+    @Published private(set) var cloudNote = ""
+    func refreshCloud() {
+        cloud = Cloud.enabled
+        cloudNote = cloud ? (Cloud.problem.map { "The last iCloud update failed: " + $0 } ?? "") : ""
+        guard cloud else { cloudText = "Keeps an encrypted backup and lets several Macs share your accounts"; return }
+        let count = Cloud.folder.files().count
+        let time = Cloud.updated.map { DateFormatter.localizedString(from:$0,dateStyle:.medium,timeStyle:.short) } ?? "not yet"
+        cloudText = "Encrypted backup on. \(count == 1 ? "1 Mac" : "\(count) Macs"). Updated \(time)"
+    }
+    func cloudAction(_ body: @escaping @MainActor () throws -> Void) {
+        (NSApp.delegate as? MenuController)?.run(body) { self.refreshCloud(); SettingsWindow.show() }
+    }
     @Published var icons = SiteIcon.enabled { didSet { SiteIcon.enabled = icons } }
     private var monitor: Any?
-    init() { refresh() }
+    init() { refresh(); refreshCloud() }
     func record() {
         guard !recording else { stopRecording(); return }
         recording = true
@@ -140,6 +154,16 @@ enum Look: String, CaseIterable {
                 Toggle("Show website icons",isOn:$model.icons).toggleStyle(.switch).labelsHidden().controlSize(.large)
             }
             Divider()
+            row("iCloud",model.cloudText) {
+                if model.cloud {
+                    HStack(spacing:8) {
+                        Button("Show Password") { model.cloudAction(showCloudPassword) }
+                        Button("Turn Off") { model.cloudAction(turnOffCloud) }
+                    }.controlSize(.large)
+                } else { Button("Set Up…") { model.cloudAction(setUpCloud) }.controlSize(.large) }
+            }
+            if !model.cloudNote.isEmpty { Label(model.cloudNote,systemImage:"exclamationmark.triangle.fill").fixedSize(horizontal:false,vertical:true) }
+            Divider()
             row("Start at login","Opens quietly, so the shortcut is ready. It doesn't unlock the vault.") {
                 Toggle("Start at login",isOn:Binding(get:{ model.login },set:{ model.setLogin($0) }))
                     .toggleStyle(.switch).labelsHidden().controlSize(.large)
@@ -152,7 +176,7 @@ enum Look: String, CaseIterable {
                 }
             }
         }.padding(EdgeInsets(top:16,leading:24,bottom:24,trailing:24))
-            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh() }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh(); model.refreshCloud() }
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) { _ in model.stopRecording() }
     }
 }

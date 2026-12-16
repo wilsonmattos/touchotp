@@ -13,7 +13,22 @@ private func checkPBKDF(_ pw: UnsafePointer<CChar>, _ count: Int32,
 let sizeLimit = 48 * 1024 * 1024
 
 func encodeVault(_ accounts: [Account], key: SymmetricKey, aad: Data) throws -> Data {
-    var clear = try JSONEncoder().encode(checked(accounts))
+    try sealBytes(JSONEncoder().encode(checked(accounts)),key:key,aad:aad)
+}
+// The plain list unless this vault syncs, so nothing changes for anyone else.
+private struct SyncedVault: Codable { var accounts: [Account]; var sync: SyncState }
+func encodeBody(_ body: VaultBody, key: SymmetricKey, aad: Data) throws -> Data {
+    guard let sync = body.sync else { return try encodeVault(body.accounts,key:key,aad:aad) }
+    return try sealBytes(JSONEncoder().encode(SyncedVault(accounts:checked(body.accounts),sync:sync)),key:key,aad:aad)
+}
+func decodeBody(_ bytes: Data, key: SymmetricKey, aad: Data) throws -> VaultBody {
+    var clear = try decrypt(bytes,key:key,aad:aad)
+    defer { clear.resetBytes(in: 0..<clear.count) }
+    let accounts = try parse(clear)
+    return VaultBody(accounts:accounts,sync:clear.first == UInt8(ascii:"{") ? try JSONDecoder().decode(SyncedVault.self,from:clear).sync : nil)
+}
+private func sealBytes(_ plain: Data, key: SymmetricKey, aad: Data) throws -> Data {
+    var clear = plain
     defer { clear.resetBytes(in: 0..<clear.count) }
     guard clear.count <= sizeLimit - 65536,
           let box = try AES.GCM.seal(clear, using:key, authenticating:aad).combined else {
@@ -27,8 +42,11 @@ private func decrypt(_ bytes: Data, key: SymmetricKey, aad: Data) throws -> Data
 }
 // The bytes are authenticated by now. Repair odd metadata instead of refusing,
 // so that one record can never lock every other account out.
+private struct AnyBody: Decodable { var accounts: [Account] }
 private func parse(_ clear: Data) throws -> [Account] {
-    try checked(JSONDecoder().decode([Account].self, from:clear).map { $0.repaired() })
+    let list = clear.first == UInt8(ascii:"{") ? try JSONDecoder().decode(AnyBody.self,from:clear).accounts
+                                               : try JSONDecoder().decode([Account].self,from:clear)
+    return try checked(list.map { $0.repaired() })
 }
 func decodeVault(_ bytes: Data, key: SymmetricKey, aad: Data) throws -> [Account] {
     var clear = try decrypt(bytes,key:key,aad:aad)
@@ -85,6 +103,24 @@ enum Backup {
         defer { clear.resetBytes(in: 0..<clear.count) }
         do { return try parse(clear) }
         catch { throw Problem("The password is correct, but this version cannot read the backup contents. Nothing was imported. Keep the file.") }
+    }
+}
+
+// Shared files are password backups whose contents also carry change marks.
+extension Backup {
+    static func salt(of file: Data) -> Data? {
+        file.count >= magic.count + 60 && file.starts(with:magic) ? Data(file.dropFirst(magic.count).prefix(32)) : nil
+    }
+    static func sealShared(_ body: SharedBody,key: SymmetricKey,salt: Data) throws -> Data {
+        let header = magic + salt
+        return header + (try sealBytes(JSONEncoder().encode(body),key:key,aad:header))
+    }
+    static func openShared(_ file: Data,key: SymmetricKey) throws -> SharedBody {
+        var clear = try decrypt(Data(file.dropFirst(magic.count+32)),key:key,aad:Data(file.prefix(magic.count+32)))
+        defer { clear.resetBytes(in: 0..<clear.count) }
+        var body = try JSONDecoder().decode(SharedBody.self,from:clear)
+        body.accounts = try checked(body.accounts.map { $0.repaired() })
+        return body
     }
 }
 
