@@ -41,8 +41,15 @@ if [ -z "$sign" ]; then
 fi
 case "$sign" in "Developer ID Application"*) stamp=--timestamp ;; *) stamp=--timestamp=none ;; esac
 echo "Signing with: $sign"
-codesign --force --sign "$sign" --options runtime "$stamp" \
-    --entitlements Resources/automation.plist "$app"
+# iCloud Keychain needs Apple's provisioning profile for this app ID. Without it
+# the app still works and asks for the backup password on each new Mac.
+rights=Resources/automation.plist
+profile="${TOUCHOTP_PROFILE:-signing/TouchOTP.provisionprofile}"
+case "$sign" in "Developer ID Application"*)
+    if [ -f "$profile" ]; then cp "$profile" "$app/Contents/embedded.provisionprofile"; rights=Resources/developer-id.plist
+    else echo "No provisioning profile: building without iCloud Keychain."; fi ;;
+esac
+codesign --force --sign "$sign" --options runtime "$stamp" --entitlements "$rights" "$app"
 codesign --verify --strict --verbose "$app"
 "$app/Contents/MacOS/TouchOTP" --help >/dev/null
 if [ "${1:-}" = --test ]; then echo "Tests and app build completed. Nothing installed."; exit 0; fi

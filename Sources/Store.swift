@@ -115,6 +115,7 @@ struct Session {
                 } else if Cloud.problem != nil { Cloud.push(body.accounts,state) }
             }
         }
+        if testDirectory == nil, let state = body.sync { CloudKey.share(state) }
         if testDirectory == nil && Cloud.enabled != (body.sync != nil) { Cloud.note(enabled:body.sync != nil) }
         self.original = current
         self.accounts = body.accounts
@@ -131,6 +132,7 @@ struct Session {
         let (list,next) = try Sync.merge(accounts,mine,with:Cloud.others(mine))
         try Self.write(VaultBody(accounts:list,sync:next),to:url,envelope:envelope,key:key,expecting:original,keepPrevious:true)
         Cloud.note(enabled:true)
+        CloudKey.share(next)
         Cloud.push(list,next)
     }
     func stopSync() throws {

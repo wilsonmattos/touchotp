@@ -6,7 +6,8 @@ One feature does both jobs. It is off until someone turns it on in Settings.
 
 - Each Mac writes one file, `iCloud Drive/TouchOTP/TouchOTP-<device>.touchotp`, and only reads the others. Two Macs never write the same file, so iCloud never makes conflict copies.
 - Every file is complete. It uses the normal password backup format (PBKDF2-HMAC-SHA256, 1,200,000 rounds, AES-256-GCM), so **Import encrypted backup** can open it.
-- The backup password is generated, at about 148 bits, unless the user types their own. It is kept, with the key derived from it, inside the vault that Touch ID protects. It is never in preferences, logs or iCloud.
+- The backup password is generated, at about 148 bits, unless the user types their own. It is kept, with the key derived from it, inside the vault that Touch ID protects. It is never in preferences or logs.
+- A copy of the backup password goes into iCloud Keychain, which Apple encrypts end to end, so a new Mac can connect by itself. Only TouchOTP signed by the same developer can read it. This means that someone who controls the Apple account and a trusted device can connect a Mac of their own. Builds without Apple's provisioning profile skip this and ask for the password.
 - The live vault stays locked to its own Mac. Nothing encrypted with a device key is shared.
 
 - `TouchOTP/History` holds one dated copy for each day this Mac made or received changes, up to the newest 30. Each is a complete backup with the same password. Import fills in that password by itself on a Mac where iCloud is on.

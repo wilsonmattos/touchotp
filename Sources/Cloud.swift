@@ -49,6 +49,11 @@ enum Cloud {
             UserDefaults.standard.removeObject(forKey:trouble)
         } catch { UserDefaults.standard.set(error.localizedDescription,forKey:trouble) }
     }
+    // False means wrong password. Files still downloading are a different problem.
+    static func matches(_ password: String) throws -> Bool {
+        guard folder.files().allSatisfy({ ready($0) }) else { throw Problem("iCloud is still downloading your TouchOTP files. Try again in a minute.") }
+        return (try? unlock(password)) != nil
+    }
     // Find what this password opens. Used once, when a Mac joins.
     static func unlock(_ password: String) throws -> (salt: Data,key: Data,bodies: [SharedBody]) {
         let files = folder.files()
@@ -69,7 +74,19 @@ enum Cloud {
 @MainActor func setUpCloud() throws {
     guard Cloud.available else { throw Problem("Turn on iCloud Drive in System Settings → Apple Account → iCloud, then try again.") }
     var state: SyncState?
-    if Cloud.folder.files().isEmpty {
+    let empty = Cloud.folder.files().isEmpty
+    var shared = CloudKey.load()
+    if let found = shared, !empty, try !Cloud.matches(found.password) { shared = nil }
+    if let shared = shared {
+        // Another Mac already shared the key. One click and a fingerprint is enough.
+        let salt = empty ? shared.salt : try Cloud.unlock(shared.password).salt
+        state = SyncState(password:shared.password,salt:salt)
+        state?.key = try Backup.derive(shared.password,salt:salt).withUnsafeBytes { Data($0) }
+    } else if empty && CloudKey.supported {
+        let password = Sync.newPassword(), salt = Sync.newSalt()
+        state = SyncState(password:password,salt:salt)
+        state?.key = try Backup.derive(password,salt:salt).withUnsafeBytes { Data($0) }
+    } else if empty {
         let form = Form("iCloud backup","This backup password locks your files before they reach iCloud. It is not your Apple password. Save it in your password manager now. You need it on your other Macs, or if you ever lose this one. Nobody can reset it.","Turn On")
         let password = form.field("Backup password",value:Sync.newPassword())
         defer { password.stringValue = "" }
@@ -102,7 +119,7 @@ enum Cloud {
 
 @MainActor func showCloudPassword() throws {
     guard let state = try Session(reason:"Show your TouchOTP backup password").sync else { Cloud.note(enabled:false); return }
-    let form = Form("Backup password","This locks your TouchOTP files in iCloud Drive. It is not your Apple password. Enter it on your other Mac under Settings → iCloud. Keep a copy in your password manager. Copy clears from the clipboard after 30 seconds.","Copy")
+    let form = Form("Backup password","This locks your TouchOTP files in iCloud Drive. It is not your Apple password. Your other Macs get it through iCloud Keychain, or you can type it there. Keep a copy in your password manager in case you ever lose access to your Apple account. Copy clears from the clipboard after 30 seconds.","Copy")
     let field = form.field("Backup password",value:state.password)
     (field as NSTextField).isEditable = false
     defer { field.stringValue = "" }
@@ -110,6 +127,6 @@ enum Cloud {
 }
 
 @MainActor func turnOffCloud() throws {
-    guard confirm("Turn off iCloud on this Mac?","Your accounts stay on this Mac. The encrypted files stay in iCloud Drive, but changes here no longer update them. To connect again you need your TouchOTP backup password.","Turn Off") else { return }
+    guard confirm("Turn off iCloud on this Mac?","Your accounts stay on this Mac. The encrypted files stay in iCloud Drive, but changes here no longer update them. You can connect again from Settings.","Turn Off") else { return }
     try Session(reason:"Turn off iCloud for your TouchOTP vault").stopSync()
 }

@@ -46,12 +46,18 @@ enum Look: String, CaseIterable {
     @Published private(set) var recording = false
     @Published private(set) var shortcutNote = ""
     @Published private(set) var cloud = Cloud.enabled
+    @Published private(set) var cloudFound = false
     @Published private(set) var cloudText = ""
     @Published private(set) var cloudNote = ""
     func refreshCloud() {
         cloud = Cloud.enabled
         cloudNote = cloud ? (Cloud.problem.map { "The last iCloud update failed: " + $0 } ?? "") : ""
-        guard cloud else { cloudText = "Keeps an encrypted backup and lets several Macs share your accounts"; return }
+        cloudFound = !cloud && Cloud.available && (CloudKey.load() != nil || !Cloud.folder.files().isEmpty)
+        guard cloud else {
+            cloudText = cloudFound ? "Your accounts from another Mac are in iCloud. Connect to use them here."
+                                   : "Backs up and shares your accounts with your other Macs, encrypted"
+            return
+        }
         let count = Cloud.folder.files().count
         let time = Cloud.updated.map { DateFormatter.localizedString(from:$0,dateStyle:.medium,timeStyle:.short) } ?? "not yet"
         cloudText = "Encrypted backup on. \(count == 1 ? "1 Mac" : "\(count) Macs"). Updated \(time)"
@@ -160,7 +166,7 @@ enum Look: String, CaseIterable {
                         Button("Show Password") { model.cloudAction(showCloudPassword) }
                         Button("Turn Off") { model.cloudAction(turnOffCloud) }
                     }.controlSize(.large)
-                } else { Button("Set Up…") { model.cloudAction(setUpCloud) }.controlSize(.large) }
+                } else { Button(model.cloudFound ? "Connect" : "Turn On") { model.cloudAction(setUpCloud) }.controlSize(.large) }
             }
             if !model.cloudNote.isEmpty { Label(model.cloudNote,systemImage:"exclamationmark.triangle.fill").fixedSize(horizontal:false,vertical:true) }
             Divider()
