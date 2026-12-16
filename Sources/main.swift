@@ -1,11 +1,7 @@
 import AppKit
 import Darwin
 
-// "1.4 (42)": the release, then the build.
-let appVersion: String = {
-    let info = Bundle.main.infoDictionary
-    return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
-}()
+let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
 let usage = """
 TouchOTP \(appVersion)
   otp [words ...]       Search all fields and choose an account
@@ -67,6 +63,8 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
         menu.addItem(.separator())
         menu.addItem(withTitle:"Settings…",action:#selector(openSettings),keyEquivalent:",").target = self
         menu.addItem(withTitle:"Quit TouchOTP",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        menu.addItem(.separator())
+        menu.addItem(withTitle:"Version \(appVersion)",action:nil,keyEquivalent:"")
         item.menu = menu
         let label = menu.insertItem(withTitle:"",action:nil,keyEquivalent:"",at:0)
         HotKey.pressed = { [weak self] in self?.hotkey() }

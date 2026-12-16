@@ -12,7 +12,7 @@ Two-factor codes on your Mac, unlocked with your fingerprint. TouchOTP lives in 
 
 You need an Apple silicon Mac with Touch ID and macOS 13 or newer. Scanning a QR code from the screen needs macOS 14.
 
-1. Download **TouchOTP-1.4.dmg** from the [latest release](https://github.com/wilsonmattos/touchotp/releases/latest). You do not need the source code files listed beside it.
+1. Download the **TouchOTP .dmg** file from the [latest release](https://github.com/wilsonmattos/touchotp/releases/latest). You do not need the source code files listed beside it.
 2. Open it and drag TouchOTP onto **Applications**.
 3. Open TouchOTP, then click the shield in the menu bar to add an account.
 
