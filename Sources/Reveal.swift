@@ -96,7 +96,7 @@ import AppKit
         icon.image = NSApp.applicationIconImage
         content.addSubview(icon)
         let heading = NSTextField(labelWithString:title)
-        heading.font = .systemFont(ofSize:16,weight:.semibold)
+        heading.font = titleFont
         heading.frame = NSRect(x:44,y:523,width:380,height:22)
         content.addSubview(heading)
         line(record.site,482,.systemFont(ofSize:18,weight:.semibold))

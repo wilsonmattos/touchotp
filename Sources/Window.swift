@@ -4,6 +4,10 @@ import SwiftUI
 let accent = Color(red:0.12,green:0.57,blue:0.51)
 
 // Every screen is named the same way, such as "TouchOTP - Vault".
+let titleFont: NSFont = {
+    let plain = NSFont.systemFont(ofSize:16,weight:.regular)
+    return plain.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor:$0,size:16) } ?? plain
+}()
 func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
 
 // One row: the standard window buttons, the app icon and title, and the gear.
@@ -15,7 +19,7 @@ func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
     var body: some View {
         HStack(spacing:8) {
             Image(nsImage:NSApp.applicationIconImage).resizable().interpolation(.high).frame(width:24,height:24).accessibilityHidden(true)
-            Text(screenTitle(name)).font(.system(size:16,weight:.semibold)).lineLimit(1)
+            Text(screenTitle(name)).font(Font(titleFont)).lineLimit(1)
             if !detail.isEmpty { Text(detail).foregroundColor(.secondary).lineLimit(1) }
             Spacer()
             if let back = back { Button("←  "+back.label,action:back.action) }
