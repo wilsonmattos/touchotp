@@ -181,7 +181,13 @@ enum Look: String, CaseIterable {
                     Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.controlSize(.large)
                 }
             }
-        }.padding(EdgeInsets(top:16,leading:24,bottom:24,trailing:24))
+            Divider()
+            HStack {
+                Text("Version \(appVersion)").textSelection(.enabled)
+                Spacer()
+                Text("© 2026 Rapid Crush, Inc.")
+            }.font(.callout).foregroundColor(.secondary)
+        }.padding(EdgeInsets(top:16,leading:24,bottom:18,trailing:24))
             .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh(); model.refreshCloud() }
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) { _ in model.stopRecording() }
     }

@@ -16,6 +16,9 @@ old="$HOME/Applications/TouchOTP.app"   # where versions before 1.4 were install
 cli="$HOME/.local/bin/otp"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Resources/Info.plist "$app/Contents/"
+# The build number is the number of commits, so every release counts up by itself.
+build="$(git rev-list --count HEAD 2>/dev/null || true)"
+if [ -n "$build" ]; then plutil -replace CFBundleVersion -string "$build" "$app/Contents/Info.plist"; fi
 cp Resources/TouchOTP.icns "$app/Contents/Resources/"
 plutil -lint "$app/Contents/Info.plist" Resources/automation.plist
 echo "Building and running offline tests…"

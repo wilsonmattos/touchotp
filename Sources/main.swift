@@ -1,8 +1,13 @@
 import AppKit
 import Darwin
 
+// "1.4 (42)": the release, then the build.
+let appVersion: String = {
+    let info = Bundle.main.infoDictionary
+    return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+}()
 let usage = """
-TouchOTP 1.4
+TouchOTP \(appVersion)
   otp [words ...]       Search all fields and choose an account
   otp list              Browse all accounts
   otp search [words]    Search even when a name is also a command
