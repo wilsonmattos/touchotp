@@ -8,8 +8,22 @@ import SwiftUI
 enum Cloud {
     private static let on = "cloudOn", last = "cloudLast", trouble = "cloudTrouble"
     private static let drive = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs",isDirectory:true)
-    static var folder = SyncFolder(url:drive.appendingPathComponent("TouchOTP",isDirectory:true))
-    static var available: Bool { FileManager.default.fileExists(atPath:folder.url.deletingLastPathComponent().path) }
+    // TouchOTP's own iCloud space, which every TouchOTP app of this developer can
+    // open by itself. It shows up in iCloud Drive as a TouchOTP folder. Builds
+    // without Apple's profile have no such space and use a plain folder instead.
+    private static let lock = NSLock()
+    private static var space: URL?
+    private static func container() -> URL? {
+        lock.lock()
+        defer { lock.unlock() }
+        if space == nil {
+            space = FileManager.default.url(forUbiquityContainerIdentifier:"iCloud.com.rapidcrush.touchotp")?.appendingPathComponent("Documents",isDirectory:true)
+        }
+        return space
+    }
+    static var folder: SyncFolder { SyncFolder(url:container() ?? drive.appendingPathComponent("TouchOTP",isDirectory:true)) }
+    static var available: Bool { container() != nil || FileManager.default.fileExists(atPath:drive.path) }
+    static func hasOwnFile(_ state: SyncState) -> Bool { FileManager.default.fileExists(atPath:folder.file(state.device).path) }
     // Only for Settings, which cannot look inside the locked vault.
     static var enabled: Bool { UserDefaults.standard.bool(forKey:on) }
     static var updated: Date? { UserDefaults.standard.object(forKey:last) as? Date }

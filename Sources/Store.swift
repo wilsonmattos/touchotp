@@ -113,7 +113,7 @@ struct Session {
                     body = merged
                     current = saved
                     Cloud.push(list,next)
-                } else if Cloud.problem != nil { Cloud.push(body.accounts,state) }
+                } else if Cloud.problem != nil || !Cloud.hasOwnFile(state) { Cloud.push(body.accounts,state) }
             }
         }
         if testDirectory == nil, let state = body.sync { CloudKey.share(state) }

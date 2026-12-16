@@ -1,0 +1,23 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Never include setup keys, QR codes, live codes, backup files or passwords, even in a screenshot.** For a security problem, use the private report link instead."
+  - type: input
+    id: version
+    attributes: { label: TouchOTP version, description: At the bottom of the shield menu, placeholder: 1.4.20 }
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes: { label: macOS version and Mac model, placeholder: macOS 15.5, MacBook Air M2 }
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes: { label: What happened, and what did you expect? }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: Steps to make it happen again }
+    validations: { required: true }

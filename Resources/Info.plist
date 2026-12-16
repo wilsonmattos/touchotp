@@ -12,6 +12,11 @@
 <key>CFBundleShortVersionString</key><string>1.4</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
+<key>NSUbiquitousContainers</key><dict><key>iCloud.com.rapidcrush.touchotp</key><dict>
+<key>NSUbiquitousContainerIsDocumentScopePublic</key><true/>
+<key>NSUbiquitousContainerName</key><string>TouchOTP</string>
+<key>NSUbiquitousContainerSupportedFolderLevels</key><string>Any</string>
+</dict></dict>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>When you press the keyboard shortcut, TouchOTP reads the front browser tab address to match local accounts by hostname and optional login path.</string>

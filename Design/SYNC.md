@@ -4,7 +4,7 @@ One feature does both jobs. It is off until someone turns it on in Settings.
 
 ## What is stored where
 
-- Each Mac writes one file, `iCloud Drive/TouchOTP/TouchOTP-<device>.touchotp`, and only reads the others. Two Macs never write the same file, so iCloud never makes conflict copies.
+- Each Mac writes one file, `TouchOTP-<device>.touchotp`, in the app's own iCloud container (`iCloud.com.rapidcrush.touchotp`), which appears in iCloud Drive as a TouchOTP folder. Builds without Apple's provisioning profile use an ordinary `TouchOTP` folder in iCloud Drive, so they do not share with released builds by themselves. Each Mac writes its own file and only reads the others. Two Macs never write the same file, so iCloud never makes conflict copies.
 - Every file is complete. It uses the normal password backup format (PBKDF2-HMAC-SHA256, 1,200,000 rounds, AES-256-GCM), so **Import encrypted backup** can open it.
 - The backup password is generated, at about 148 bits, unless the user types their own. It is kept, with the key derived from it, inside the vault that Touch ID protects. It is never in preferences or logs.
 - A copy of the backup password goes into iCloud Keychain, which Apple encrypts end to end, so a new Mac can connect by itself. Only TouchOTP signed by the same developer can read it. This means that someone who controls the Apple account and a trusted device can connect a Mac of their own. Builds without Apple's provisioning profile skip this and ask for the password.
