@@ -277,6 +277,20 @@ private struct FormFields: NSViewRepresentable {
     }
 }
 
+// From the code page. The vault opens again only to save, after the form.
+@MainActor func editAccount(_ selected: Account) throws {
+    guard var updated = try accountForm(existing:selected), updated != selected else { return }
+    let picture = SiteIcon.begin(for:updated)
+    let session = try Session(reason:"Save changes to \(selected.site)")
+    var entries = session.accounts
+    guard let index = entries.firstIndex(where:{ $0.id == selected.id }), entries[index] == selected else {
+        throw Problem("This account changed while you were editing. Nothing was saved. Open it again.")
+    }
+    updated.icon = updated.icon ?? picture?.wait()
+    entries[index] = updated
+    try session.save(entries)
+}
+
 // The menu and the browser shortcut share a picker. Release decrypted search
 // results before showing the scanner or form. Saving always reopens the vault.
 @MainActor private func browseChoice(_ context: SiteContext) throws -> PickerResult? {
@@ -288,6 +302,7 @@ private struct FormFields: NSViewRepresentable {
     guard let choice = try await onRunLoop({ try browseChoice(context) }) else { return }
     switch choice {
     case .account(let selected): try await onRunLoop { try revealSetup(selected) }
+    case .edit(let selected): try await onRunLoop { try editAccount(selected) }
     case .add(let method,let site):
         switch method {
         case .screen: try await scanFromScreen(enrollment:site)

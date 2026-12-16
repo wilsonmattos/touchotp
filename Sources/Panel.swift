@@ -17,6 +17,7 @@ enum Action: String, CaseIterable {
 enum EnrollmentMethod { case screen, file, key }
 enum PickerResult {
     case account(Account)
+    case edit(Account)
     case add(EnrollmentMethod,EnrollmentSite)
 }
 
@@ -47,6 +48,7 @@ enum PickerResult {
         if action == .browse { preview = row }
         else { result = .account(row); NSApp.stopModal() }
     }
+    func edit(_ account: Account) { result = .edit(account); NSApp.stopModal() }
     func start(_ method: EnrollmentMethod) {
         guard action == .browse, adding, ProcessInfo.processInfo.systemUptime < deadline else { return }
         result = .add(method,site)
@@ -76,6 +78,10 @@ enum PickerResult {
             return nil
         }
         if let account = preview {
+            if event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers?.lowercased() == "e" {
+                edit(account)
+                return nil
+            }
             if [36,76].contains(code) {
                 let value = account.token.current()
                 do { try Paste.put(value.code); NSApp.stopModal() }
@@ -124,15 +130,15 @@ enum PickerResult {
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
                 Divider()
                 HStack {
-                    Button("←  Accounts") { model.preview = nil; model.issue = "" }.buttonStyle(.plain)
-                    Spacer()
+                    Button("←  Accounts") { model.preview = nil; model.issue = "" }
+                    Button("Edit…") { model.edit(a) }.help("Edit this account (⌘E)")
                     Button("Show setup QR…") {
                         model.result = .account(a)
                         NSApp.stopModal()
                     }
                     Spacer()
                     Text("Return to copy").fontWeight(.medium)
-                }
+                }.controlSize(.large)
             } else {
                 HStack {
                     Image(systemName:model.scoped ? "globe" : "key")
