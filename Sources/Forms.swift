@@ -161,7 +161,7 @@ private struct FormFields: NSViewRepresentable {
             if name.isEmpty && enrollment != nil { name = address }
             let entry = Account(id:existing?.id ?? UUID(),site:name,username:user,url:address,
                                 tags:tags.stringValue.trimmed,notes:notes.stringValue.trimmed,token:token,
-                                customLoginURL:try LoginMatch.fromField(login.stringValue))
+                                customLoginURL:try LoginMatch.fromField(login.stringValue),icon:existing?.icon)
             try entry.validate()
             return entry
         } catch { notice("Check account details",error.localizedDescription) }
@@ -201,11 +201,13 @@ private struct FormFields: NSViewRepresentable {
 
 @MainActor func addAccount(from qr: String?,enrollment: EnrollmentSite? = nil) throws {
     NSApp.activate(ignoringOtherApps:true)
-    guard let entry = try accountForm(existing:nil,qr:qr,enrollment:enrollment) else { return }
+    guard var entry = try accountForm(existing:nil,qr:qr,enrollment:enrollment) else { return }
+    let picture = SiteIcon.begin(for:entry)
     let session = try Session(create:true,reason:"Save a TouchOTP account")
     guard !session.accounts.contains(where: { $0.token.key == entry.token.key }) else {
         throw Problem("This secret already exists in TouchOTP. Edit the existing record instead.")
     }
+    entry.icon = entry.icon ?? picture?.wait()
     try session.save(session.accounts + [entry])
 }
  
@@ -230,7 +232,8 @@ private struct FormFields: NSViewRepresentable {
         var entries = session.accounts
         guard let index = entries.firstIndex(where:{ $0.id == selected.id }) else { return }
         if action == .edit {
-            guard let updated = try accountForm(existing:selected) else { return }
+            guard var updated = try accountForm(existing:selected) else { return }
+            updated.icon = updated.icon ?? SiteIcon.begin(for:updated)?.wait()
             entries[index] = updated
         } else if action == .remove {
             guard confirm("Remove \(selected.site)?","\(selected.username)\nThis only deletes the local entry. Verify another sign-in method before continuing.","Remove") else { return }

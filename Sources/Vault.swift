@@ -55,7 +55,8 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
                         LazyVStack(spacing:4) {
                             ForEach(Array(rows.enumerated()),id:\.element.id) { index,item in
                                 Button { model.open(item.id) } label: {
-                                    HStack {
+                                    HStack(spacing:12) {
+                                        AccountIcon(item,size:32)
                                         VStack(alignment:.leading,spacing:3) {
                                             Text(item.site).fontWeight(.semibold).lineLimit(1)
                                             Text([item.username,item.host ?? "",item.tags].filter{ !$0.isEmpty }.joined(separator:"  ·  "))
@@ -83,7 +84,11 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
 }
 
 @MainActor final class EntryModel: ObservableObject {
-    let account: Account
+    @Published var account: Account
+    // Like the icon in a Get Info window: click it, then paste.
+    @Published var picked = false
+    @Published var loading = false
+    var board = NSPasteboard.general
     @Published var issue = ""
     var choice: EntryChoice?
     init(_ account: Account) { self.account = account }
@@ -92,7 +97,26 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
         do { try Paste.put(account.token.current().code); finish(.copied) }
         catch { issue = error.localizedDescription }
     }
+    func pasteIcon() {
+        if let icon = IconImage.pasted(board) { account.icon = icon; issue = "" }
+        else { issue = "Copy a picture, an image file or an app first." }
+    }
+    func websiteIcon() {
+        guard let host = account.host, !loading else { return }
+        loading = true
+        issue = ""
+        Task { @MainActor in
+            let icon = await SiteIcon.fetch(host)
+            loading = false
+            if let icon = icon { account.icon = icon } else { issue = "No icon found at \(host)." }
+        }
+    }
     func key(_ event: NSEvent) -> NSEvent? {
+        if picked {
+            if event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers?.lowercased() == "v" { pasteIcon(); return nil }
+            if [51,117].contains(event.keyCode) { account.icon = nil; return nil }
+            if event.keyCode == 53 { picked = false; issue = ""; return nil }
+        }
         switch event.keyCode {
         case 53,51,123: finish(.back)
         case 36,76: if !event.isARepeat { copy() }
@@ -114,6 +138,19 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
         let a = model.account
         return VStack(spacing:14) {
             Spacer(minLength:0)
+            Button { model.picked.toggle(); model.issue = "" } label: {
+                AccountIcon(a,size:60).padding(5)
+                    .overlay(RoundedRectangle(cornerRadius:17,style:.continuous).stroke(Color.accentColor,lineWidth:model.picked ? 3 : 0))
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).help("Change icon").accessibilityLabel("Change icon")
+            if model.picked {
+                HStack(spacing:10) {
+                    Button("Paste") { model.pasteIcon() }
+                    if a.host != nil { Button(model.loading ? "Getting icon…" : "Get from website") { model.websiteIcon() }.disabled(model.loading) }
+                    if a.icon != nil { Button("Use letter") { model.account.icon = nil } }
+                    Button("Done") { model.picked = false; model.issue = "" }
+                }.controlSize(.large)
+            }
             Text(a.site).font(.title2.bold()).lineLimit(1)
             Text([a.username,a.host ?? "",a.tags].filter{ !$0.isEmpty }.joined(separator:"  ·  "))
                 .foregroundColor(.secondary).lineLimit(2)
@@ -166,18 +203,22 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
                 guard let index = entries.firstIndex(where:{ $0.id == id }) else { return withoutKeys(entries) }
                 let model = EntryModel(entries[index])
                 runWindow(EntryView(model:model),size,title:"Account",lifetime:60,secret:true) { model.key($0) }
+                // One save per unlock, so a new icon and an edit go in together.
+                entries[index].icon = model.account.icon
                 switch model.choice {
-                case .back: return withoutKeys(entries)
                 case .edit:
-                    guard let changed = try accountForm(existing:entries[index]) else { return withoutKeys(entries) }
-                    entries[index] = changed
-                    try session.save(entries)
-                case .remove:
-                    guard removeConfirmed(entries[index]) else { return withoutKeys(entries) }
-                    entries.remove(at:index)
-                    try session.save(entries)
+                    if var changed = try accountForm(existing:entries[index]) {
+                        changed.icon = changed.icon ?? SiteIcon.begin(for:changed)?.wait()
+                        entries[index] = changed
+                    }
+                case .remove: if removeConfirmed(entries[index]) { entries.remove(at:index) }
+                default: break
+                }
+                if entries != session.accounts { try session.save(entries) }
+                switch model.choice {
                 case .showQR: try revealSetup(entries[index])
                 case .copied,nil: return nil
+                default: break
                 }
                 return withoutKeys(entries)
             }

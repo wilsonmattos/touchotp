@@ -230,6 +230,14 @@ func runTests() throws {
     expect(try decodeVault(encodeVault(opened,key:k,aad:header),key:k,aad:header) == opened,"repaired vault can be saved")
     hostile.token.period = 0
     rejects { _ = try decodeVault(rawBox([hostile]),key:k,aad:header) }
+    // Icons travel with the account but never make it a different one.
+    var pictured = example
+    pictured.icon = Data(repeating:7,count:900)
+    expect(try Backup.open(Backup.seal([pictured],password:p),password:p) == [pictured],"icon in backup")
+    expect(try merge([pictured],into:[example]) == [example],"icon alone is not a new account")
+    expect(try QRCodec.provisioningURI(pictured) == output,"no icon in setup QR")
+    pictured.icon = Data(count:Account.iconLimit+1)
+    expect(pictured.repaired().icon == nil && pictured.repaired().token == pictured.token,"drop an oversized icon only")
     print("PASS \(checks) checks")
 }
 try runTests()

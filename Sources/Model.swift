@@ -228,6 +228,9 @@ struct Account: Codable, Identifiable, Equatable {
     var notes: String
     var token: Token
     var customLoginURL: String? = nil
+    // A small PNG. Optional, so vaults and backups from before 1.4 still open.
+    var icon: Data? = nil
+    static let iconLimit = 100_000
     var label: String { [site,username,tags].filter { !$0.isEmpty }.joined(separator:"  ·  ") }
     var host: String? { storedAccountHost(url) }
     func validate() throws {
@@ -258,6 +261,7 @@ struct Account: Codable, Identifiable, Equatable {
         copy.tags = tags.displaySafe
         copy.notes = notes.displaySafe
         copy.customLoginURL = customLoginURL?.displaySafe
+        if (icon?.count ?? 0) > Self.iconLimit { copy.icon = nil }
         return copy
     }
     func matchRank(host active: String,path: String) -> Int {
@@ -317,6 +321,7 @@ func merge(_ incoming: [Account], into local: [Account]) throws -> [Account] {
         if index[e.token.key]?.contains(where:{ a in
             var copy = e
             copy.id = a.id
+            copy.icon = a.icon   // a different picture is not a different account
             return copy == a
         }) == true { continue }
         if ids.contains(e.id) { e.id = UUID() }

@@ -45,6 +45,7 @@ enum Look: String, CaseIterable {
     @Published private(set) var shortcut = Shortcut.saved
     @Published private(set) var recording = false
     @Published private(set) var shortcutNote = ""
+    @Published var icons = SiteIcon.enabled { didSet { SiteIcon.enabled = icons } }
     private var monitor: Any?
     init() { refresh() }
     func record() {
@@ -133,6 +134,10 @@ enum Look: String, CaseIterable {
             Divider()
             row("Show icon in Dock","Click it to find a code. The menu bar shield is always there.") {
                 Toggle("Show icon in Dock",isOn:$model.dock).toggleStyle(.switch).labelsHidden().controlSize(.large)
+            }
+            Divider()
+            row("Show website icons","When you add or edit an account, asks its website for an icon.") {
+                Toggle("Show website icons",isOn:$model.icons).toggleStyle(.switch).labelsHidden().controlSize(.large)
             }
             Divider()
             row("Start at login","Opens quietly, so the shortcut is ready. It doesn't unlock the vault.") {

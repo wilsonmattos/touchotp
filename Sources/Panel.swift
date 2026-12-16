@@ -107,6 +107,7 @@ enum PickerResult {
                 AddCodeOptions(model:model)
             } else if let a = model.preview {
                 VStack(spacing:12) {
+                    AccountIcon(a,size:48)
                     Text(a.site).font(.title2.bold()).lineLimit(1)
                     Text([a.username,a.host ?? "",a.tags].filter{ !$0.isEmpty }.joined(separator:"  ·  "))
                         .foregroundColor(.secondary).lineLimit(2)
@@ -161,7 +162,8 @@ enum PickerResult {
                                         model.index = index
                                         model.choose(item)
                                     } label: {
-                                        HStack {
+                                        HStack(spacing:12) {
+                                            AccountIcon(item,size:32)
                                             VStack(alignment:.leading,spacing:3) {
                                                 Text(item.site).fontWeight(.semibold).lineLimit(1)
                                                 Text([item.username,item.host ?? "",item.tags,item.customLoginURL ?? ""].filter{ !$0.isEmpty }.joined(separator:"  ·  "))
