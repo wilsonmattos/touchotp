@@ -52,8 +52,13 @@ if [ ! -w /Applications ]; then echo "Your account cannot write to /Applications
 if [ -L "$cli" ] || { [ -e "$cli" ] && ! grep -q '^# TouchOTP CLI launcher' "$cli"; }; then
     echo "Refusing to replace the existing launcher at $cli. Move it first." >&2; exit 1
 fi
-ours() { [ ! -L "$1" ] && [ -f "$1/Contents/Info.plist" ] && \
-    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist")" = local.touchotp.app ]; }
+# local.touchotp.app was the ID before the app had a Developer ID.
+ours() {
+    [ ! -L "$1" ] && [ -f "$1/Contents/Info.plist" ] || return 1
+    case "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist")" in
+        com.rapidcrush.touchotp|local.touchotp.app) return 0 ;; *) return 1 ;;
+    esac
+}
 if [ -L "$dst" ] || [ -e "$dst" ] || [ -e "$old" ]; then
     if { [ -L "$dst" ] || [ -e "$dst" ]; } && ! ours "$dst"; then
         echo "Refusing to replace an unrelated app at $dst" >&2; exit 1
