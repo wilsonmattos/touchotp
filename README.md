@@ -3,18 +3,38 @@
 <h1 align="center">TouchOTP</h1>
 
 <p align="center">Two-factor codes on your Mac, unlocked with your fingerprint.<br>
+<b>A menu bar app and a command-line tool in one.</b><br>
 <a href="https://github.com/wilsonmattos/touchotp/releases/latest"><b>Download for Mac</b></a></p>
 
-TouchOTP lives in your menu bar. Press one shortcut on a sign-in page, touch the sensor, and copy the code for that site. It is free, open source, and has no account to create.
+TouchOTP keeps the codes you need to sign in to websites. It is free, open source, and has no account to create. Use it whichever way you like, because both share the same vault and the same Touch ID:
+
+| | Graphical app (GUI) | Command line (CLI) |
+| --- | --- | --- |
+| **Where** | The menu bar, the Dock and your browser | Terminal, with the `otp` command |
+| **Get a code** | Press Control–Option–O on a sign-in page | Type `otp github` |
+| **Best for** | Everyday sign-ins, scanning QR codes, settings | Staying on the keyboard |
+| **Guide** | [Start with the app](#add-your-first-account) | [Start in Terminal](#using-touchotp-in-terminal) |
+
+**The app**
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/find-a-code-dark.png"><img src="Design/screenshots/find-a-code.png" width="530" alt="The code finder, listing accounts with their icons"></picture>
+
+**The command line**
+
+```text
+$ otp github
+TouchOTP   1 / 1
+
+ 1  GitHub  ·  alex@example.com  ·  Work  ·  github.com
+
+↑ ↓  Move    1–1 or Return  View    Esc  Close
+```
 
 - **Touch ID every time.** Your accounts are encrypted with a key held by your Mac's security chip.
 - **Finds the right code.** It matches the website in front of you.
 - **Adds accounts quickly.** Drag a box around a QR code on your screen, pick an image, or paste a key.
 - **Works with your other Macs.** Optional encrypted backup and sync through your own iCloud, with 30 days of copies.
 - **Works offline.** Codes never need the internet.
-- **Works in Terminal too.** Everything is also available through the `otp` command.
 
 **Contents:** [Install](#install) · [First account](#add-your-first-account) · [Get a code](#get-a-code) · [The vault](#the-vault) · [Icons](#account-icons) · [Settings](#settings) · [iCloud and other Macs](#icloud-backup-and-several-macs) · [Backups](#backups-you-keep-yourself) · [Phone](#put-an-account-on-your-phone) · [Terminal](#using-touchotp-in-terminal) · [Troubleshooting](#troubleshooting) · [Security](#security-decisions) · [Build it yourself](#build-it-yourself)
 
