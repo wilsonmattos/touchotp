@@ -106,6 +106,12 @@ enum Look: String, CaseIterable {
         }
     }
     var body: some View {
+        VStack(spacing:0) {
+            WindowHeader(name:"Settings",gear:false)
+            content
+        }.frame(width:580)
+    }
+    private var content: some View {
         VStack(alignment:.leading,spacing:18) {
             row("Appearance","For all TouchOTP windows") {
                 Picker("Appearance",selection:$model.look) {
@@ -140,7 +146,7 @@ enum Look: String, CaseIterable {
                     Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.controlSize(.large)
                 }
             }
-        }.padding(24).frame(width:580)
+        }.padding(EdgeInsets(top:16,leading:24,bottom:24,trailing:24))
             .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh() }
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) { _ in model.stopRecording() }
     }
@@ -164,11 +170,15 @@ enum Look: String, CaseIterable {
         if window == nil {
             let settings = SettingsModel()
             model = settings
-            let host = NSHostingController(rootView:SettingsView(model:settings))
+            let host = NSHostingController(rootView:SettingsView(model:settings).ignoresSafeArea())
+            // Do not add the hidden title bar's height to the window.
+            if #available(macOS 13.3, *) { host.safeAreaRegions = [] }
             host.sizingOptions = .preferredContentSize
             let created = NSWindow(contentViewController:host)
-            created.title = "TouchOTP Settings"
-            created.styleMask = [.titled,.closable]
+            created.title = screenTitle("Settings")
+            created.titleVisibility = .hidden
+            created.titlebarAppearsTransparent = true
+            created.styleMask = [.titled,.closable,.fullSizeContentView]
             created.isReleasedWhenClosed = false
             created.center()
             window = created

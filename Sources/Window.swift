@@ -3,14 +3,23 @@ import SwiftUI
 
 let accent = Color(red:0.12,green:0.57,blue:0.51)
 
-// One row: the standard window buttons, a title or back button, and the gear.
-@MainActor struct WindowHeader<Title: View>: View {
-    @ViewBuilder let title: () -> Title
+// Every screen is named the same way, such as "TouchOTP - Vault".
+func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
+
+// One row: the standard window buttons, the app icon and title, and the gear.
+@MainActor struct WindowHeader: View {
+    let name: String
+    var detail = ""
+    var gear = true
+    var back: (label: String,action: () -> Void)?
     var body: some View {
         HStack(spacing:8) {
-            title()
+            if let back = back { Button("←  "+back.label,action:back.action) }
+            Image(nsImage:NSApp.applicationIconImage).resizable().interpolation(.high).frame(width:24,height:24).accessibilityHidden(true)
+            Text(screenTitle(name)).font(.system(size:16,weight:.semibold)).lineLimit(1)
+            if !detail.isEmpty { Text(detail).foregroundColor(.secondary).lineLimit(1) }
             Spacer()
-            if SettingsWindow.available {
+            if gear && SettingsWindow.available {
                 Button { SettingsWindow.showNext() } label: {
                     Image(systemName:"gearshape").font(.system(size:16)).frame(width:32,height:28).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundColor(.secondary).help("Settings").accessibilityLabel("Settings")
@@ -28,7 +37,7 @@ let accent = Color(red:0.12,green:0.57,blue:0.51)
 @MainActor func runWindow<V: View>(_ view: V,_ size: NSSize,title: String,lifetime: Double,secret: Bool,key: @escaping (NSEvent) -> NSEvent?) {
     let panel = NSPanel(contentRect:NSRect(origin:.zero,size:size),
                         styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
-    panel.title = title
+    panel.title = screenTitle(title)
     panel.titleVisibility = .hidden
     panel.titlebarAppearsTransparent = true
     panel.level = secret ? .floating : .normal

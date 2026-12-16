@@ -36,11 +36,7 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
     @FocusState private var typing: Bool
     var body: some View {
         VStack(spacing:0) {
-            WindowHeader {
-                Image(systemName:"lock.shield").foregroundColor(accent).font(.system(size:17))
-                Text("Vault").font(.system(size:16,weight:.semibold))
-                Text(model.all.count == 1 ? "1 account" : "\(model.all.count) accounts").foregroundColor(.secondary)
-            }
+            WindowHeader(name:"Vault",detail:model.all.count == 1 ? "1 account" : "\(model.all.count) accounts")
             content
         }.frame(minWidth:640,maxWidth:.infinity,minHeight:500,maxHeight:.infinity)
     }
@@ -110,9 +106,7 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
     @ObservedObject var model: EntryModel
     var body: some View {
         VStack(spacing:0) {
-            WindowHeader {
-                Button("←  Vault") { model.finish(.back) }.controlSize(.regular)
-            }
+            WindowHeader(name:"Account",back:("Vault",{ model.finish(.back) }))
             content
         }.frame(minWidth:640,maxWidth:.infinity,minHeight:500,maxHeight:.infinity)
     }

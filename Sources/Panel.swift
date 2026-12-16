@@ -97,10 +97,7 @@ enum PickerResult {
     @FocusState private var typing: Bool
     var body: some View {
         VStack(spacing:0) {
-            WindowHeader {
-                Image(systemName:"touchid").foregroundColor(accent).font(.system(size:17))
-                Text(model.adding ? model.site.title : model.action.rawValue).font(.system(size:16,weight:.semibold))
-            }
+            WindowHeader(name:model.adding ? model.site.title : model.action.rawValue)
             content
         }.frame(minWidth:530,maxWidth:.infinity,minHeight:410,maxHeight:.infinity)
     }

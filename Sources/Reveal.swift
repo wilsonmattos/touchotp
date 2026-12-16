@@ -72,6 +72,7 @@ import AppKit
     }
 
     func present(_ record: Account) throws {
+        title = screenTitle("Setup QR")
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         isReleasedWhenClosed = false
@@ -81,7 +82,7 @@ import AppKit
         collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary,.transient]
         // Legacy best effort only. macOS does not guarantee capture exclusion.
         sharingType = .none
-        let content = NSView(frame:NSRect(x:0,y:0,width:440,height:532))
+        let content = NSView(frame:NSRect(x:0,y:0,width:440,height:552))
         contentView = content
         func line(_ value: String,_ y: CGFloat,_ font: NSFont) {
             let label = NSTextField(labelWithString:value)
@@ -91,6 +92,13 @@ import AppKit
             label.frame = NSRect(x:18,y:y,width:404,height:24)
             content.addSubview(label)
         }
+        let icon = NSImageView(frame:NSRect(x:14,y:522,width:24,height:24))
+        icon.image = NSApp.applicationIconImage
+        content.addSubview(icon)
+        let heading = NSTextField(labelWithString:title)
+        heading.font = .systemFont(ofSize:16,weight:.semibold)
+        heading.frame = NSRect(x:44,y:523,width:380,height:22)
+        content.addSubview(heading)
         line(record.site,482,.systemFont(ofSize:18,weight:.semibold))
         line(record.username.isEmpty ? "Authenticator setup" : record.username,454,.systemFont(ofSize:14))
         content.addSubview(square)
@@ -143,7 +151,7 @@ import AppKit
     guard let verified = fresh.accounts.first(where:{ $0 == selection }) else {
         throw Problem("The account changed. Select it again.")
     }
-    let panel = RevealPanel(contentRect:NSRect(x:0,y:0,width:440,height:532),
+    let panel = RevealPanel(contentRect:NSRect(x:0,y:0,width:440,height:552),
                             styleMask:[.titled,.fullSizeContentView],backing:.buffered,defer:false)
     try panel.present(verified)
 }

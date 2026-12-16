@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
     var fields: [NSControl] = []
     var titles: [String] = []
     init(_ title: String,_ detail: String,_ submit: String) {
-        alert.messageText = title
+        alert.messageText = screenTitle(title)
         alert.informativeText = detail
         alert.addButton(withTitle:submit)
         alert.addButton(withTitle:"Cancel").keyEquivalent = "\u{1b}"
