@@ -1,0 +1,8 @@
+#!/bin/sh
+# TouchOTP CLI launcher v2
+for dir in /Applications "$HOME/Applications"; do
+    bin="$dir/TouchOTP.app/Contents/MacOS/TouchOTP"
+    if [ -x "$bin" ]; then exec "$bin" --cli "$@"; fi
+done
+echo "TouchOTP.app is not in the Applications folder." >&2
+exit 1

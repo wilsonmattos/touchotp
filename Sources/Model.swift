@@ -1,0 +1,328 @@
+import Foundation
+#if os(macOS)
+import CryptoKit
+#else
+import Crypto
+#endif
+
+struct Problem: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    var folded: String { folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX")) }
+    private static func unsafe(_ scalar: Unicode.Scalar) -> Bool {
+        [.control, .format, .lineSeparator, .paragraphSeparator, .surrogate].contains(scalar.properties.generalCategory)
+    }
+    var safeLabel: Bool { utf8.count <= 1024 && !unicodeScalars.contains(where:Self.unsafe) }
+    var displaySafe: String {
+        if safeLabel { return self }
+        var result = String(String.UnicodeScalarView(unicodeScalars.filter { !Self.unsafe($0) }))
+        while result.utf8.count > 1024 { result.removeLast() }
+        return result
+    }
+}
+
+enum Algorithm: String, Codable, CaseIterable { case SHA1, SHA256, SHA512 }
+
+struct Token: Codable, Equatable {
+    var key: Data
+    var algorithm: Algorithm = .SHA1
+    var digits = 6
+    var period = 30
+
+    func validate() throws {
+        guard (10...512).contains(key.count), (6...8).contains(digits), (5...300).contains(period)
+        else { throw Problem("Expected a 10–512 byte secret, 6–8 digits and a 5–300 second period.") }
+    }
+    // RFC 6238. Compute both values from one time sample, including at rollover.
+    func current(_ time: TimeInterval = Date().timeIntervalSince1970) -> (code: String, left: Int) {
+        let seconds = UInt64(max(0, time))
+        var counter = (seconds / UInt64(period)).bigEndian
+        let message = withUnsafeBytes(of: &counter) { Data($0) }
+        let secret = SymmetricKey(data: key)
+        let mac: [UInt8]
+        switch algorithm {
+        case .SHA1: mac = Array(HMAC<Insecure.SHA1>.authenticationCode(for: message, using: secret))
+        case .SHA256: mac = Array(HMAC<SHA256>.authenticationCode(for: message, using: secret))
+        case .SHA512: mac = Array(HMAC<SHA512>.authenticationCode(for: message, using: secret))
+        }
+        let i = Int(mac.last! & 15)
+        let number = mac[i..<(i+4)].reduce(UInt32(0)) { $0 << 8 | UInt32($1) } & 0x7fff_ffff
+        return (String((String(repeating:"0", count: digits) + String(number)).suffix(digits)),
+                period - Int(seconds % UInt64(period)))
+    }
+
+    static func decodeKey(_ input: String) throws -> Data {
+        let bad = Problem("Invalid Base32 setup key. Use the original key, not a rotating code.")
+        guard input.utf8.count <= 2048, input.utf8.allSatisfy({ $0 < 128 }) else { throw bad }
+        let raw = input.uppercased().filter { !" -\t\r\n".contains($0) }
+        let body = raw.prefix(while: { $0 != "=" })
+        let padding = raw.dropFirst(body.count)
+        guard padding.allSatisfy({ $0 == "=" }), padding.count < 8,
+              padding.isEmpty || raw.count % 8 == 0, [0,2,4,5,7].contains(body.count % 8) else { throw bad }
+        var out = Data(), bits = 0, buf = 0
+        for c in body.utf8 {
+            let v: Int
+            switch c {
+            case 65...90: v = Int(c) - 65
+            case 50...55: v = Int(c) - 24
+            default: throw bad
+            }
+            buf = (buf << 5) | v
+            bits += 5
+            if bits >= 8 {
+                bits -= 8
+                out.append(UInt8(buf >> bits))
+                buf &= (1 << bits) - 1
+            }
+        }
+        // Leftover bits cannot affect the key. Some sites issue random Base32
+        // text where they are not zero, so ignore them like other apps do.
+        return out
+    }
+    static func enroll(_ input: String, algorithm: Algorithm, digits: Int, period: Int) throws -> (Token,String,String) {
+        var name = "", user = ""
+        var token = Token(key: Data(), algorithm: algorithm, digits: digits, period: period)
+        let s = input.trimmed
+        if s.lowercased().hasPrefix("otpauth:") {
+            let bad = Problem("Expected an otpauth://totp link with one secret and valid settings. HOTP and push approvals aren't supported.")
+            guard s.utf8.count <= 8192, let u = URLComponents(string:s),
+                  u.host?.lowercased() == "totp", u.user == nil, u.password == nil, u.port == nil,
+                  u.fragment == nil, u.path.hasPrefix("/") else { throw bad }
+            var args: [String:String] = [:]
+            for item in u.queryItems ?? [] {
+                let field = item.name.lowercased()
+                guard let value = item.value, args[field] == nil, !["counter","encoder"].contains(field) else { throw bad }
+                args[field] = value
+            }
+            guard let key = args["secret"], let d = Int(args["digits"] ?? "6"),
+                  let p = Int(args["period"] ?? "30"),
+                  let a = Algorithm(rawValue:(args["algorithm"] ?? "SHA1").uppercased()) else { throw bad }
+            let label = String(u.path.dropFirst()).split(separator:":",maxSplits:1,omittingEmptySubsequences:false)
+            if label.count == 2 { name = String(label[0]).trimmed }
+            if let issuer = args["issuer"] {
+                // The issuer setting wins over the label prefix. Some sites write
+                // spaces as "+". The form shows the name for review before saving.
+                let encoded = u.percentEncodedQueryItems?.first { $0.name.lowercased() == "issuer" }?.value
+                let spaced = encoded?.replacingOccurrences(of:"+",with:"%20").removingPercentEncoding ?? issuer
+                let chosen = (name == issuer.trimmed ? issuer : spaced).trimmed
+                if !chosen.isEmpty { name = chosen }
+            }
+            user = label.last.map { String($0).trimmed } ?? ""
+            token = Token(key:try decodeKey(key), algorithm:a, digits:d, period:p)
+        } else { token.key = try decodeKey(s) }
+        try token.validate()
+        return (token,name,user)
+    }
+}
+
+func webHost(_ value: String, requireScheme: Bool = false) -> String? {
+    let raw = value.trimmed
+    // Ignore everything after the authority *before* applying length limits:
+    // SSO redirects routinely have several kilobytes of query parameters.
+    let remainder: Substring
+    if raw.prefix(8).lowercased() == "https://" { remainder = raw.dropFirst(8) }
+    else if raw.prefix(7).lowercased() == "http://" { remainder = raw.dropFirst(7) }
+    else if requireScheme { return nil }
+    else { remainder = raw[...] }
+    let authority = String(remainder.prefix { $0 != "/" && $0 != "?" && $0 != "#" })
+    guard !authority.isEmpty, authority.safeLabel, !authority.contains("\\"),
+          !authority.contains("%"), !authority.contains("@"), !authority.contains(" "),
+          !authority.hasSuffix(":"), let u = URLComponents(string:"https://"+authority),
+          u.user == nil, u.password == nil, u.path.isEmpty,
+          u.port.map({ (0...65535).contains($0) }) ?? true,
+          var host = u.url?.host?.lowercased(), host.utf8.count <= 253 else { return nil }
+    if host.hasSuffix(".") { host.removeLast() }
+    guard !host.isEmpty, !host.contains(".."), !host.hasPrefix(".") else { return nil }
+    return host
+}
+
+// A comparison key, never a destination. Only a manually entered key may
+// be stored. The browser's path stays in memory for this picker invocation.
+struct LoginMatch {
+    let host: String
+    let path: String
+    var key: String { host + path }
+
+    init?(_ input: String) {
+        let raw = String(input.trimmed.prefix { $0 != "?" && $0 != "#" })
+        guard raw.safeLabel, !raw.contains("\\"), !raw.contains(" "),
+              let hostname = webHost(raw) else { return nil }
+        let lower = raw.lowercased()
+        let absolute = lower.hasPrefix("http://") || lower.hasPrefix("https://") ? raw : "https://" + raw
+        guard let parsed = URLComponents(string:absolute), parsed.user == nil, parsed.password == nil,
+              parsed.query == nil, parsed.fragment == nil else { return nil }
+        var route = parsed.percentEncodedPath
+        while route.last == "/" { route.removeLast() }
+        for part in route.split(separator:"/",omittingEmptySubsequences:false) {
+            guard let decoded = String(part).removingPercentEncoding, decoded.safeLabel,
+                  decoded != ".", decoded != "..", !decoded.contains("/"), !decoded.contains("\\") else { return nil }
+        }
+        guard (hostname + route).safeLabel else { return nil }
+        self.host = hostname
+        self.path = route
+    }
+
+    static func fromField(_ value: String) throws -> String? {
+        guard !value.trimmed.isEmpty else { return nil }
+        guard let result = LoginMatch(value) else {
+            throw Problem("Use a hostname or an HTTP(S) login URL without credentials, such as login.example.com/team.")
+        }
+        return result.key
+    }
+
+    func rank(on current: String, path active: String) -> Int {
+        guard host == current else { return 0 }
+        if path.isEmpty { return 3 }
+        if active == path { return 2048 }
+        if active.hasPrefix(path + "/") { return 4 + path.utf8.count }
+        return 0
+    }
+}
+
+// This value follows the picker into the add form. It can never hold a tab URL.
+struct EnrollmentSite {
+    let host: String?
+    let hasAccounts: Bool
+    var title: String { hasAccounts ? "Add another code" : "Add code" }
+    init(host: String?, accounts: [Account], path: String = "") {
+        let sanitized = host.flatMap { webHost($0) }
+        self.host = sanitized
+        self.hasAccounts = sanitized.map { current in
+            accounts.contains { $0.matchRank(host:current,path:path) > 0 }
+        } ?? false
+    }
+    func savedHost(_ field: String) throws -> String {
+        if field.trimmed.isEmpty && host == nil { return "" }
+        guard let value = webHost(field) else {
+            throw Problem("Enter the sign-in hostname, such as login.example.com.")
+        }
+        return value
+    }
+}
+
+// Existing 1.x records may contain manually entered URLs. Keep their original
+// parsing rules so a tighter enrollment policy cannot invalidate a whole vault.
+private func storedAccountHost(_ value: String) -> String? {
+    let raw = value.trimmed
+    guard !raw.isEmpty, raw.safeLabel, !raw.contains("\\"), !raw.contains(" ") else { return nil }
+    let url = raw.contains("://") ? raw : "https://" + raw
+    guard let u = URLComponents(string:url), let scheme = u.scheme?.lowercased(),
+          ["http","https"].contains(scheme), u.user == nil, u.password == nil,
+          var host = u.url?.host?.lowercased(), !host.isEmpty else { return nil }
+    if host.hasSuffix(".") { host.removeLast() }
+    guard !host.isEmpty, !host.contains(".."), !host.hasPrefix(".") else { return nil }
+    return host
+}
+
+struct Account: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var site: String
+    var username: String
+    var url: String
+    var tags: String
+    var notes: String
+    var token: Token
+    var customLoginURL: String? = nil
+    var label: String { [site,username,tags].filter { !$0.isEmpty }.joined(separator:"  ·  ") }
+    var host: String? { storedAccountHost(url) }
+    func validate() throws {
+        guard !site.trimmed.isEmpty, [site,username,url,tags,notes].allSatisfy({ $0.safeLabel }) else {
+            throw Problem("Include a site name. Each field can have up to 1,024 UTF-8 bytes and no control characters.")
+        }
+        if !url.isEmpty && host == nil { throw Problem("Use an HTTP(S) URL or a hostname without embedded credentials.") }
+        if let login = customLoginURL, try LoginMatch.fromField(login) != login {
+            throw Problem("Invalid saved login match.")
+        }
+        try token.validate()
+    }
+    // Rules for data already saved: only what keeps codes computable and text
+    // safe to display. URL parsing can change between macOS versions, so it
+    // is checked when details are entered, never when a vault is opened.
+    func validateStored() throws {
+        guard !site.trimmed.isEmpty, [site,username,url,tags,notes,customLoginURL ?? ""].allSatisfy({ $0.safeLabel }) else {
+            throw Problem("An account contains text that cannot be displayed safely.")
+        }
+        try token.validate()
+    }
+    func repaired() -> Account {
+        var copy = self
+        copy.site = site.displaySafe
+        if copy.site.trimmed.isEmpty { copy.site = "Unnamed account" }
+        copy.username = username.displaySafe
+        copy.url = url.displaySafe
+        copy.tags = tags.displaySafe
+        copy.notes = notes.displaySafe
+        copy.customLoginURL = customLoginURL?.displaySafe
+        return copy
+    }
+    func matchRank(host active: String,path: String) -> Int {
+        if let login = customLoginURL, let custom = LoginMatch(login) {
+            let match = custom.rank(on:active,path:path)
+            if match > 0 { return match }
+        }
+        if host == active { return 2 }
+        return matchesHost(active) ? 1 : 0
+    }
+    func matchesHost(_ current: String) -> Bool {
+        guard let saved = host else { return false }
+        return current == saved || (saved.contains(".") && current.hasSuffix("." + saved) &&
+            !saved.allSatisfy { $0.isNumber || $0 == "." })
+    }
+}
+
+func matches(_ accounts: [Account], query: String = "", host: String? = nil, path: String = "") -> [Account] {
+    let terms = query.folded.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    var hits: [(rank:Int,score:Int,account:Account)] = []
+    for a in accounts {
+        let rank = host.map { a.matchRank(host:$0,path:path) } ?? 0
+        if host != nil && rank == 0 { continue }
+        var fields = [a.site,a.username,a.url,a.tags,a.notes].map { $0.folded }
+        if let login = a.customLoginURL {
+            fields.append(login.folded)
+            if let decoded = login.removingPercentEncoding { fields.append(decoded.folded) }
+        }
+        guard terms.allSatisfy({ term in fields.contains { $0.contains(term) } }) else { continue }
+        var score = 0
+        for t in terms {
+            score += fields.contains(t) ? 5 : fields.contains(where:{ $0.hasPrefix(t) }) ? 2 : 1
+        }
+        hits.append((rank,score,a))
+    }
+    return hits.sorted {
+        if $0.rank != $1.rank { return $0.rank > $1.rank }
+        if $0.score != $1.score { return $0.score > $1.score }
+        return $0.account.label.localizedStandardCompare($1.account.label) == .orderedAscending
+    }.map { $0.account }
+}
+
+func checked(_ entries: [Account]) throws -> [Account] {
+    guard entries.count <= 5000, Set(entries.map(\.id)).count == entries.count else {
+        throw Problem("Too many accounts or duplicate record IDs.")
+    }
+    for e in entries { try e.validateStored() }
+    return entries
+}
+
+// Preserve local data. Skip identical records, keep both versions on conflict.
+func merge(_ incoming: [Account], into local: [Account]) throws -> [Account] {
+    var result = local
+    var ids = Set(local.map(\.id))
+    var index = Dictionary(grouping:local,by:{ $0.token.key })
+    for var e in incoming {
+        if index[e.token.key]?.contains(where:{ a in
+            var copy = e
+            copy.id = a.id
+            return copy == a
+        }) == true { continue }
+        if ids.contains(e.id) { e.id = UUID() }
+        ids.insert(e.id)
+        index[e.token.key,default:[]].append(e)
+        result.append(e)
+    }
+    return try checked(result)
+}

@@ -1,0 +1,116 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+// Saved in the app's own preferences. The look also applies to otp windows.
+enum Look: String, CaseIterable {
+    case system = "Match System", light = "Light", dark = "Dark"
+    private static let key = "appearance"
+    static var saved: Look {
+        get { UserDefaults.standard.string(forKey:key).flatMap(Look.init) ?? .system }
+        set { UserDefaults.standard.set(newValue.rawValue,forKey:key) }
+    }
+    @MainActor func apply() {
+        switch self {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named:.aqua)
+        case .dark: NSApp.appearance = NSAppearance(named:.darkAqua)
+        }
+    }
+}
+
+// Shown by default. Applies to the menu app, never to otp in Terminal.
+@MainActor enum DockIcon {
+    private static let key = "showInDock"
+    static var shown: Bool {
+        get { UserDefaults.standard.object(forKey:key) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue,forKey:key) }
+    }
+    static func apply() { NSApp.setActivationPolicy(shown ? .regular : .accessory) }
+}
+
+@MainActor final class SettingsModel: ObservableObject {
+    @Published var look = Look.saved { didSet { Look.saved = look; look.apply() } }
+    @Published var dock = DockIcon.shown {
+        didSet {
+            DockIcon.shown = dock
+            DockIcon.apply()
+            // Hiding the Dock icon makes macOS deactivate the app. Keep this window in front.
+            DispatchQueue.main.async { SettingsWindow.show() }
+        }
+    }
+    // macOS owns this setting, so always read it back instead of storing a copy.
+    @Published private(set) var login = false
+    @Published private(set) var loginNote = ""
+    init() { refresh() }
+    func refresh() {
+        let status = SMAppService.mainApp.status
+        login = status == .enabled || status == .requiresApproval
+        loginNote = status == .requiresApproval ? "Turn on TouchOTP under Login Items to finish." : ""
+    }
+    func setLogin(_ on: Bool) {
+        var problem = ""
+        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
+        catch { problem = "macOS could not change this: " + error.localizedDescription }
+        refresh()
+        if loginNote.isEmpty && login != on { loginNote = problem }
+    }
+}
+
+@MainActor struct SettingsView: View {
+    @ObservedObject var model: SettingsModel
+    private func row<C: View>(_ title: String,_ detail: String,@ViewBuilder _ control: () -> C) -> some View {
+        HStack(alignment:.center,spacing:16) {
+            VStack(alignment:.leading,spacing:3) {
+                Text(title).font(.system(size:14,weight:.medium))
+                Text(detail).font(.callout).foregroundColor(.secondary).fixedSize(horizontal:false,vertical:true)
+            }
+            Spacer()
+            control()
+        }
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:18) {
+            row("Appearance","Colors for every TouchOTP window") {
+                Picker("Appearance",selection:$model.look) {
+                    ForEach(Look.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().controlSize(.large).fixedSize()
+            }
+            Divider()
+            row("Show icon in Dock","Click it to find a code. The menu bar shield is always there.") {
+                Toggle("Show icon in Dock",isOn:$model.dock).toggleStyle(.switch).labelsHidden().controlSize(.large)
+            }
+            Divider()
+            row("Start at login","Opens quietly, so the shortcut is ready. It doesn't unlock the vault.") {
+                Toggle("Start at login",isOn:Binding(get:{ model.login },set:{ model.setLogin($0) }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.large)
+            }
+            if !model.loginNote.isEmpty {
+                HStack {
+                    Label(model.loginNote,systemImage:"exclamationmark.triangle.fill")
+                    Spacer()
+                    Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.controlSize(.large)
+                }
+            }
+        }.padding(24).frame(width:580)
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh() }
+    }
+}
+
+@MainActor enum SettingsWindow {
+    private(set) static var window: NSWindow?
+    static func show() {
+        if window == nil {
+            let host = NSHostingController(rootView:SettingsView(model:SettingsModel()))
+            host.sizingOptions = .preferredContentSize
+            let created = NSWindow(contentViewController:host)
+            created.title = "TouchOTP Settings"
+            created.styleMask = [.titled,.closable]
+            created.isReleasedWhenClosed = false
+            created.center()
+            window = created
+        }
+        NSApp.activate(ignoringOtherApps:true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}

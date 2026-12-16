@@ -1,0 +1,202 @@
+import AppKit
+import Darwin
+
+let usage = """
+TouchOTP 1.4
+  otp [words ...]       Search all fields and choose an account
+  otp list              Browse all accounts
+  otp search [words]    Search even when a name is also a command
+  otp vault             See every account, then open, edit or remove one
+  otp add | qr          Add by setup key, TOTP link, or QR image
+  otp scan              Drag around a website's setup QR (macOS 14+)
+  otp show-qr [words]   Pick an account to display its reusable setup QR
+  otp edit | remove     Choose an entry, then edit metadata or remove it
+  otp export | import   Transfer an encrypted .touchotp backup
+  otp menu              Start the menu bar app with Control-Option-O
+  otp doctor            Test Touch ID and device encryption with disposable data
+
+In the picker use arrows and Return to view. Only Return on the live code
+copies it. Esc closes. Never enter setup secrets or passwords as arguments.
+"""
+
+@MainActor func editMenu() {
+    let bar = NSMenu()
+    let root = NSMenuItem()
+    bar.addItem(root)
+    let app = NSMenu()
+    app.addItem(withTitle:"Quit TouchOTP",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+    root.submenu = app
+    app.insertItem(withTitle:"Close Window",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w",at:0)
+    let item = NSMenuItem()
+    bar.addItem(item)
+    let menu = NSMenu(title:"Edit")
+    menu.addItem(withTitle:"Cut",action:#selector(NSText.cut(_:)),keyEquivalent:"x")
+    menu.addItem(withTitle:"Copy",action:#selector(NSText.copy(_:)),keyEquivalent:"c")
+    menu.addItem(withTitle:"Paste",action:#selector(NSText.paste(_:)),keyEquivalent:"v")
+    menu.addItem(withTitle:"Select All",action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
+    item.submenu = menu
+    NSApp.mainMenu = bar
+}
+
+@MainActor final class MenuController: NSObject, NSApplicationDelegate {
+    var status: NSStatusItem?
+    var busy = false
+    // Clicking the Dock icon opens the code finder.
+    func applicationShouldHandleReopen(_ sender: NSApplication,hasVisibleWindows: Bool) -> Bool {
+        if DockIcon.shown { DispatchQueue.main.async { self.performAction(.browse,detect:false) } }
+        return false
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        DockIcon.apply()
+        let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
+        status = item
+        item.button?.image = NSImage(systemSymbolName:"lock.shield",accessibilityDescription:"TouchOTP")
+        item.button?.toolTip = "TouchOTP • ⌃⌥O"
+        let menu = NSMenu()
+        // These act on one account, so they live on its page in the vault window.
+        for (index,action) in Action.allCases.enumerated() where ![.showQR,.edit,.remove].contains(action) {
+            if action == .add || action == .backup { menu.addItem(.separator()) }
+            let option = menu.addItem(withTitle:action.rawValue,action:#selector(clicked(_:)),keyEquivalent:"")
+            option.tag = index
+            option.target = self
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle:"Settings…",action:#selector(openSettings),keyEquivalent:",").target = self
+        menu.addItem(withTitle:"Quit TouchOTP",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        item.menu = menu
+        let result = otp_hotkey {
+            DispatchQueue.main.async { (NSApp.delegate as? MenuController)?.hotkey() }
+        }
+        let label = result == 0 ? "Shortcut   ⌃⌥O" : "Shortcut unavailable (\(result))"
+        menu.insertItem(withTitle:label,action:nil,keyEquivalent:"",at:0)
+        if result != 0 { notice("Control-Option-O is unavailable","Check for another copy of TouchOTP or a shortcut conflict. Menu commands still work.") }
+    }
+    @objc func openSettings() {
+        // A code or vault window is modal, so finish with that first.
+        if busy { NSApp.modalWindow?.makeKeyAndOrderFront(nil); return }
+        SettingsWindow.show()
+    }
+    @objc func clicked(_ sender: NSMenuItem) {
+        let choice = Action.allCases[sender.tag]
+        DispatchQueue.main.async { self.performAction(choice,detect:false) }
+    }
+    func hotkey() { performAction(.browse,detect:true) }
+    func performAction(_ choice: Action,detect: Bool) {
+        guard !busy else {
+            // Bring back a window left behind another app instead of ignoring the request.
+            if let open = NSApp.modalWindow {
+                NSApp.activate(ignoringOtherApps:true)
+                open.makeKeyAndOrderFront(nil)
+            }
+            return
+        }
+        busy = true
+        let previous = NSWorkspace.shared.frontmostApplication
+        // Snapshot the browser before activating TouchOTP. No re-read during enrollment.
+        let context: SiteContext = detect ? SiteContext.capture() : .all
+        Task { @MainActor in
+            defer {
+                self.busy = false
+                if detect && NSApp.isActive { previous?.activate(options:[]) }
+            }
+            do {
+                switch choice {
+                case .scan: try await scanFromScreen()
+                case .browse: try await browse(context)
+                case .vault: try await showVault()
+                default: try await onRunLoop { try manage(choice) }
+                }
+            } catch {
+                if isCancellation(error) { return }
+                let detail = error.localizedDescription
+                try? await onRunLoop { notice("TouchOTP",detail) }
+            }
+        }
+    }
+}
+
+func openMenuApp() throws {
+    guard let url = Bundle.main.executableURL?.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() else {
+        throw Problem("Could not locate TouchOTP.app.")
+    }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath:"/usr/bin/open")
+    process.arguments = [url.path]
+    try process.run()
+    process.waitUntilExit()
+    if process.terminationStatus != 0 { throw Problem("Unable to open the menu app.") }
+}
+
+@MainActor func execute() throws {
+    _ = umask(0o077)
+    let args = Array(CommandLine.arguments.dropFirst())
+    if args.first == "--clear-if-unchanged" {
+        guard args.count == 3, let count = Int(args[1]), let delay = UInt32(args[2]), delay <= 30 else { return }
+        sleep(delay)
+        let pb = NSPasteboard.general
+        if pb.changeCount == count && pb.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true {
+            pb.clearContents()
+        }
+        return
+    }
+    if ["-h","--help","help"].contains(args.first ?? "") { print(usage); return }
+    let isCLI = args.first == "--cli"
+    // Before NSApplication.shared: once this process registers as TouchOTP,
+    // "open" hands off to it instead of starting the menu app, and fails.
+    if isCLI && args.dropFirst().elementsEqual(["menu"]) { try openMenuApp(); return }
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    Look.saved.apply()
+    editMenu()
+    if !isCLI {
+        let delegate = MenuController()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+        return
+    }
+    let words = Array(args.dropFirst())
+    let cmd = words.first ?? "list"
+    let commands: [String:Action] = ["add":.add,"qr":.qr,"edit":.edit,"remove":.remove,"import":.restore,"export":.backup]
+    if ["--help","help","-h"].contains(cmd) { print(usage); return }
+    guard words.count < 2 || (commands[cmd] == nil && !["doctor","menu","list","scan","vault"].contains(cmd)) else {
+        throw Problem("This command accepts no arguments. Use otp search to search for a reserved word.")
+    }
+    if cmd == "scan" || cmd == "vault" {
+        Task { @MainActor in
+            do {
+                if cmd == "vault" { try await showVault() } else { try await scanFromScreen() }
+                exit(0)
+            }
+            catch {
+                FileHandle.standardError.write(Data(("TouchOTP: " + error.localizedDescription + "\n").utf8))
+                exit(1)
+            }
+        }
+        app.run()
+        return
+    }
+    app.finishLaunching()
+    if cmd == "show-qr" {
+        try manage(.showQR,query:words.dropFirst().joined(separator:" "))
+        return
+    }
+    if cmd == "doctor" {
+        try deviceCheck()
+        print("Secure Enclave test passed. Confirm that Touch ID was required on each unlock.")
+    } else if let action = commands[cmd] {
+        try manage(action)
+    } else {
+        guard isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1 else {
+            throw Problem("Open an interactive terminal. No pipe or redirection is supported.")
+        }
+        let query = cmd == "list" ? "" : (cmd == "search" ? Array(words.dropFirst()) : words).joined(separator:" ")
+        let session = try Session()
+        let copied = try terminalPicker(matches(session.accounts,query:query)) { code,_ in try Paste.put(code) }
+        if copied { print("Code copied.") }
+    }
+}
+do { try MainActor.assumeIsolated { try execute() } }
+catch {
+    FileHandle.standardError.write(Data(("TouchOTP: " + error.localizedDescription + "\n").utf8))
+    exit(1)
+}

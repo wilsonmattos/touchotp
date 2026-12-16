@@ -1,0 +1,10 @@
+.DS_Store
+dist/
+.build/
+*.touchotp
+*.p12
+*.p8
+*.pem
+*.cer
+*.certSigningRequest
+.env
