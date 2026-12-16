@@ -14,11 +14,11 @@ func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
     var back: (label: String,action: () -> Void)?
     var body: some View {
         HStack(spacing:8) {
-            if let back = back { Button("←  "+back.label,action:back.action) }
             Image(nsImage:NSApp.applicationIconImage).resizable().interpolation(.high).frame(width:24,height:24).accessibilityHidden(true)
             Text(screenTitle(name)).font(.system(size:16,weight:.semibold)).lineLimit(1)
             if !detail.isEmpty { Text(detail).foregroundColor(.secondary).lineLimit(1) }
             Spacer()
+            if let back = back { Button("←  "+back.label,action:back.action) }
             if gear && SettingsWindow.available {
                 Button { SettingsWindow.showNext() } label: {
                     Image(systemName:"gearshape").font(.system(size:16)).frame(width:32,height:28).contentShape(Rectangle())
