@@ -1,28 +1,39 @@
 # TouchOTP for macOS
 
-A local, source-only authenticator for your Mac. The terminal picker and Control–Option–O browser shortcut share one encrypted vault. It has no app account and no server of ours. An optional encrypted copy in your own iCloud Drive can back it up and keep several Macs in step.
+Two-factor codes on your Mac, unlocked with your fingerprint. TouchOTP lives in the menu bar, finds the right code for the website in front of you, and keeps everything in one encrypted vault. It is free and open source.
 
-## Updating from 1.0, 1.1 or 1.2
+- **Touch ID for every unlock.** The vault key is tied to your Mac's Secure Enclave.
+- **One shortcut.** Press Control–Option–O in your browser to find the code for that site, or change the shortcut in Settings.
+- **Add a code in seconds.** Drag a box around the QR code on your screen, or paste a setup key.
+- **Works with your other Macs.** Optional encrypted backup and sync through your own iCloud Drive, with 30 days of copies.
+- **No account and no server of ours.**
 
-This version uses the same vault and backup format. Quit the previous menu app, wait up to 30 seconds for clipboard cleanup, and follow the installer steps in the newly extracted folder. Replacing the app does not remove the vault. Keep a verified encrypted backup before an upgrade. Browser and screen permissions may need approval again.
+## Install
 
-## Start here
+You need an Apple silicon Mac with Touch ID and macOS 13 or newer. Scanning a QR code from the screen needs macOS 14.
 
-Use your regular login on an Apple silicon Mac with Touch ID enrolled. Target macOS 13 or newer with recent Apple Command Line Tools (Swift 5.9 or newer and the macOS 14 or newer SDK). No Homebrew, third-party Swift packages, or paid developer membership is intended for a local build. On a Mac without developer tools, run `xcode-select --install` and let installation finish.
+1. Download **TouchOTP-1.4.dmg** from the [latest release](https://github.com/wilsonmattos/touchotp/releases/latest). You do not need the source code files listed beside it.
+2. Open it and drag TouchOTP onto **Applications**.
+3. Open TouchOTP, then click the shield in the menu bar to add an account.
 
-Unzip the archive, open Terminal in this directory, and run
+The app is signed by Rapid Crush, Inc. and checked by Apple. TouchOTP has not had an independent security audit.
+
+**Before you rely on it:** keep your current authenticator until a TouchOTP code has signed you in, save each site's recovery codes, and turn on iCloud Backup & Sync or export a backup. There is no password that opens the vault if Touch ID or your Mac is lost.
+
+## Build it yourself
+
+You need recent Apple Command Line Tools (run `xcode-select --install`). There are no third-party packages. In the project folder run
 
 ```bash
 bash install.sh
 ~/.local/bin/otp doctor
-open /Applications/TouchOTP.app
 ```
 
-The installer builds for the current Mac, tests the core, signs the app locally, verifies the signature, and installs into the Applications folder, which needs an administrator account. A copy from an earlier version in ~/Applications goes to the Trash. The `otp` command goes into ~/.local/bin. Use `bash install.sh --dmg` to make a disk image in `dist/` instead. It does not enable login at startup or change shell configuration. Use `bash install.sh --test` to compile and test without installing. Quit an older copy before reinstalling. No sudo.
+The installer builds for your Mac, runs the tests, signs the app and puts it in Applications, which needs an administrator account but no sudo. It also adds the `otp` command in ~/.local/bin, which the downloaded app does not include. `bash install.sh --test` builds and tests without installing, and `--dmg` makes a disk image in `dist/`.
 
-**First test:** `doctor` uses a public test secret in an isolated, disposable vault. Expect a Touch ID request for creation and one on reopening. A silent private-key operation is also attempted and must fail. Select the demo, watch the timer, then press Return again to try copying. The demo code is intentionally public. Test cancellation as well. **Stop if authentication isn't required, if a password alone unlocks codes, or if the test fails.** This is a new implementation without a security audit. The Mac-specific build and integration checks still need to be run on macOS.
+`otp doctor` checks Touch ID with a public demo code in a throwaway vault. Expect two Touch ID requests. **Stop if it opens without your fingerprint or if the test fails.**
 
-If the short command is missing, add `export PATH="$HOME/.local/bin:$PATH"` to ~/.zshrc and open a new shell. Check `type -a otp` for conflicts. The full launcher path always works if installation succeeds.
+Your build is signed for your Mac only, so macOS may ask for browser and screen access again after each rebuild, and new Macs ask for the backup password instead of connecting by iCloud Keychain. Set TOUCHOTP_SIGN_IDENTITY to use your own signing identity. If `otp` is not found, add `export PATH="$HOME/.local/bin:$PATH"` to ~/.zshrc.
 
 ## Daily use
 
@@ -73,7 +84,7 @@ The add form remembers the host at shortcut time, even if the tab changes or you
 
 If the setup and sign-in pages use different subdomains, you can correct the hostname before saving. Choose a shared parent domain only if you trust its subdomains. Use usernames and tags for accounts that share a host. Unsupported tabs and denied browser access leave the Host field blank for manual entry. Existing vault records and standalone manual URL fields are unchanged.
 
-### Optional Custom Login URL in 1.3
+### Optional Custom Login URL
 
 In Add account or Edit account, enter a stable alternate login host or host and path. Leave this field blank for the original behavior. The field is for local matching and text search only. TouchOTP never opens the URL, fetches it or submits a form. There is no Command–Return action. Regular Return on a displayed code still copies it.
 
@@ -110,7 +121,7 @@ The live file at ~/Library/Application Support/TouchOTP/vault.v1 is device-bound
 * Backups use independent AES-256-GCM encryption with a random 32-byte salt, PBKDF2-HMAC-SHA256 with 1,200,000 iterations, NFC-normalized UTF-8 password bytes and a random nonce. The authenticated header fixes the format version and salt. This prevents silent tampering, but cannot stop someone with a copy trying weak passwords offline.
 * Copying marks the pasteboard local-only, transient and concealed. A short-lived helper attempts to clear the copied value after 30 seconds, provided the pasteboard is unchanged. The full 30 seconds leaves time to paste a code copied just before rollover, though a site may refuse an expired code. The cleanup is best effort. Clipboard history tools can ignore markers and other local processes may read the code. Exclude the app from clipboard managers. Never put setup secrets or backup passwords in shell arguments.
 * Decrypted accounts exist in application memory during use. Swift does not guarantee wiping all copies. The 60-second limit applies to the picker, not editing and file dialogs. Close dialogs before leaving your Mac. A compromised login, malware, clipboard monitoring, screen capture and a malicious replacement app are outside this design's protection. Use separate factors for sensitive administrator accounts.
-* The app is locally signed, not notarized. Review source before use. If you have a signing identity, set TOUCHOTP_SIGN_IDENTITY to its name before running the installer. Rebuilds may trigger Automation approvals again.
+* Released downloads are signed with an Apple Developer ID, use the hardened runtime and are notarized by Apple. A build of your own is signed only for your Mac.
 
 See [Authy migration](AUTHY.md) for enrollment and [Testing](TESTING.md) for the Mac checklist. To uninstall, quit TouchOTP, remove its optional login item and move the app and launcher to Trash. Preserve the separate vault directory unless you have verified another sign-in method and intentionally want to erase it.
 
