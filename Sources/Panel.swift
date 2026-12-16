@@ -95,15 +95,17 @@ enum PickerResult {
 @MainActor struct PickerView: View {
     @ObservedObject var model: Selection
     @FocusState private var typing: Bool
-    let accent = Color(red:0.12,green:0.57,blue:0.51)
     var body: some View {
-        VStack(alignment:.leading,spacing:14) {
-            HStack {
-                Image(systemName:"touchid").foregroundColor(accent).font(.title2)
-                Text(model.adding ? model.site.title : model.action.rawValue).font(.system(size:18,weight:.semibold))
-                Spacer()
-                Button("Close") { NSApp.stopModal() }.buttonStyle(.plain).foregroundColor(.secondary)
+        VStack(spacing:0) {
+            WindowHeader {
+                Image(systemName:"touchid").foregroundColor(accent).font(.system(size:17))
+                Text(model.adding ? model.site.title : model.action.rawValue).font(.system(size:16,weight:.semibold))
             }
+            content
+        }.frame(minWidth:530,maxWidth:.infinity,minHeight:410,maxHeight:.infinity)
+    }
+    private var content: some View {
+        VStack(alignment:.leading,spacing:14) {
             if model.adding {
                 AddCodeOptions(model:model)
             } else if let a = model.preview {
@@ -198,44 +200,14 @@ enum PickerResult {
                     }
                 }.foregroundColor(.secondary).font(.callout)
             }
-        }.padding(22).frame(width:530,height:432)
+        }.padding(EdgeInsets(top:10,leading:22,bottom:20,trailing:22))
     }
 }
 
 @MainActor func selectAccount(_ entries: [Account],context: SiteContext,action: Action,query: String = "") -> PickerResult? {
     let model = Selection(entries,context,action)
     model.query = query
-    let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:530,height:432),
-                        styleMask:[.titled,.fullSizeContentView],backing:.buffered,defer:false)
-    panel.titleVisibility = .hidden
-    panel.titlebarAppearsTransparent = true
-    panel.level = .floating
-    panel.sharingType = .none
-    panel.isReleasedWhenClosed = false
-    panel.collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary]
-    panel.contentView = NSHostingView(rootView:PickerView(model:model))
-    panel.center()
-    NSApp.activate(ignoringOtherApps:true)
-    panel.makeKeyAndOrderFront(nil)
-    let observer = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { event in
-        MainActor.assumeIsolated { event.window === panel ? model.key(event) : event }
-    }
-    let focus = FocusWatch()
-    let timer = Timer(timeInterval:0.3,repeats:true) { timer in
-        MainActor.assumeIsolated {
-            if focus.lost() || ProcessInfo.processInfo.systemUptime >= model.deadline {
-                timer.invalidate()
-                panel.orderOut(nil)
-                NSApp.stopModal()
-            }
-        }
-    }
-    RunLoop.main.add(timer,forMode:.modalPanel)
-    _ = NSApp.runModal(for:panel)
-    timer.invalidate()
-    if let observer = observer { NSEvent.removeMonitor(observer) }
-    panel.orderOut(nil)
-    panel.contentView = nil
+    runWindow(PickerView(model:model),NSSize(width:530,height:410),title:action.rawValue,lifetime:60,secret:true) { model.key($0) }
     return model.result
 }
 

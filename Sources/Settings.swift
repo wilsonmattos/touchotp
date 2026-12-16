@@ -149,6 +149,17 @@ enum Look: String, CaseIterable {
 @MainActor enum SettingsWindow {
     private(set) static var window: NSWindow?
     private(set) static var model: SettingsModel?
+    // otp in Terminal has no settings of its own to open.
+    static var available: Bool { !CommandLine.arguments.contains("--cli") }
+    private static var wanted = false
+    // The gear: finish the window in front, then open Settings.
+    static func showNext() { wanted = true; NSApp.stopModal() }
+    static func showIfWanted() -> Bool {
+        guard wanted else { return false }
+        wanted = false
+        show()
+        return true
+    }
     static func show() {
         if window == nil {
             let settings = SettingsModel()

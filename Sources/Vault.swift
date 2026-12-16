@@ -10,42 +10,6 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
     accounts.map { var copy = $0; copy.token = Token(key:Data()); return copy }
 }
 
-// Shared by both windows. Closes on Esc or on timeout. The list holds no secrets,
-// so it stays open when another app takes focus. A window with a code does not.
-@MainActor private func runPanel<V: View>(_ view: V,_ size: NSSize,lifetime: Double,secret: Bool,key: @escaping (NSEvent) -> NSEvent?) {
-    let panel = NSPanel(contentRect:NSRect(origin:.zero,size:size),
-                        styleMask:[.titled,.fullSizeContentView],backing:.buffered,defer:false)
-    panel.titleVisibility = .hidden
-    panel.titlebarAppearsTransparent = true
-    panel.level = secret ? .floating : .normal
-    panel.hidesOnDeactivate = false
-    panel.sharingType = .none
-    panel.isReleasedWhenClosed = false
-    panel.collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary]
-    panel.contentView = NSHostingView(rootView:view)
-    panel.center()
-    NSApp.activate(ignoringOtherApps:true)
-    panel.makeKeyAndOrderFront(nil)
-    let observer = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { event in
-        MainActor.assumeIsolated { event.window === panel ? key(event) : event }
-    }
-    let deadline = ProcessInfo.processInfo.systemUptime + lifetime
-    let focus = FocusWatch()
-    let timer = Timer(timeInterval:0.3,repeats:true) { _ in
-        MainActor.assumeIsolated {
-            if (focus.lost() && secret) || ProcessInfo.processInfo.systemUptime >= deadline { NSApp.stopModal() }
-        }
-    }
-    RunLoop.main.add(timer,forMode:.modalPanel)
-    _ = NSApp.runModal(for:panel)
-    timer.invalidate()
-    if let observer = observer { NSEvent.removeMonitor(observer) }
-    panel.orderOut(nil)
-    panel.contentView = nil
-}
-
-private let accent = Color(red:0.12,green:0.57,blue:0.51)
-
 @MainActor final class VaultModel: ObservableObject {
     let all: [Account]
     @Published var query = "" { didSet { index = 0 } }
@@ -71,15 +35,18 @@ private let accent = Color(red:0.12,green:0.57,blue:0.51)
     @ObservedObject var model: VaultModel
     @FocusState private var typing: Bool
     var body: some View {
-        let rows = model.rows
-        VStack(alignment:.leading,spacing:14) {
-            HStack {
-                Image(systemName:"lock.shield").foregroundColor(accent).font(.title2)
-                Text("Vault").font(.system(size:18,weight:.semibold))
+        VStack(spacing:0) {
+            WindowHeader {
+                Image(systemName:"lock.shield").foregroundColor(accent).font(.system(size:17))
+                Text("Vault").font(.system(size:16,weight:.semibold))
                 Text(model.all.count == 1 ? "1 account" : "\(model.all.count) accounts").foregroundColor(.secondary)
-                Spacer()
-                Button("Close") { NSApp.stopModal() }.controlSize(.large)
             }
+            content
+        }.frame(minWidth:640,maxWidth:.infinity,minHeight:500,maxHeight:.infinity)
+    }
+    private var content: some View {
+        let rows = model.rows
+        return VStack(alignment:.leading,spacing:14) {
             TextField("Filter",text:$model.query)
                 .textFieldStyle(.roundedBorder).font(.system(size:15)).focused($typing)
                 .onAppear { DispatchQueue.main.async { typing = true } }
@@ -115,7 +82,7 @@ private let accent = Color(red:0.12,green:0.57,blue:0.51)
                 Spacer()
                 Text("↑ ↓  Select     Return  Open     Esc  Close")
             }.foregroundColor(.secondary).font(.callout)
-        }.padding(22).frame(width:640,height:520)
+        }.padding(EdgeInsets(top:10,leading:22,bottom:20,trailing:22))
     }
 }
 
@@ -142,12 +109,16 @@ private let accent = Color(red:0.12,green:0.57,blue:0.51)
 @MainActor struct EntryView: View {
     @ObservedObject var model: EntryModel
     var body: some View {
-        let a = model.account
-        VStack(spacing:14) {
-            HStack {
-                Button("←  Vault") { model.finish(.back) }.controlSize(.large)
-                Spacer()
+        VStack(spacing:0) {
+            WindowHeader {
+                Button("←  Vault") { model.finish(.back) }.controlSize(.regular)
             }
+            content
+        }.frame(minWidth:640,maxWidth:.infinity,minHeight:500,maxHeight:.infinity)
+    }
+    private var content: some View {
+        let a = model.account
+        return VStack(spacing:14) {
             Spacer(minLength:0)
             Text(a.site).font(.title2.bold()).lineLimit(1)
             Text([a.username,a.host ?? "",a.tags].filter{ !$0.isEmpty }.joined(separator:"  ·  "))
@@ -171,7 +142,7 @@ private let accent = Color(red:0.12,green:0.57,blue:0.51)
                 Spacer()
                 Button("Remove…") { model.finish(.remove) }
             }.controlSize(.large)
-        }.padding(22).frame(width:640,height:520)
+        }.padding(EdgeInsets(top:10,leading:22,bottom:20,trailing:22))
     }
 }
 
@@ -185,12 +156,12 @@ private let accent = Color(red:0.12,green:0.57,blue:0.51)
         NSApp.activate(ignoringOtherApps:true)
         return withoutKeys(try Session(reason:"Show your TouchOTP vault").accounts)
     }
-    let size = NSSize(width:640,height:520)
+    let size = NSSize(width:640,height:500)
     while true {
         let list = names
         let choice = try await onRunLoop { () -> UUID? in
             let model = VaultModel(list)
-            runPanel(VaultView(model:model),size,lifetime:180,secret:false) { model.key($0) }
+            runWindow(VaultView(model:model),size,title:"Vault",lifetime:180,secret:false) { model.key($0) }
             return model.choice
         }
         guard let id = choice else { return }
@@ -200,7 +171,7 @@ private let accent = Color(red:0.12,green:0.57,blue:0.51)
                 var entries = session.accounts
                 guard let index = entries.firstIndex(where:{ $0.id == id }) else { return withoutKeys(entries) }
                 let model = EntryModel(entries[index])
-                runPanel(EntryView(model:model),size,lifetime:60,secret:true) { model.key($0) }
+                runWindow(EntryView(model:model),size,title:"Account",lifetime:60,secret:true) { model.key($0) }
                 switch model.choice {
                 case .back: return withoutKeys(entries)
                 case .edit:

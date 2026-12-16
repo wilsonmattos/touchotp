@@ -98,7 +98,7 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
         Task { @MainActor in
             defer {
                 self.busy = false
-                if detect && NSApp.isActive { previous?.activate(options:[]) }
+                if !SettingsWindow.showIfWanted() && detect && NSApp.isActive { previous?.activate(options:[]) }
             }
             do {
                 switch choice {
