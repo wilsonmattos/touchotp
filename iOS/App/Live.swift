@@ -28,6 +28,7 @@ extension PhoneActions {
         actions.openSettings = {
             if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         }
+        actions.openPage = { url in UIApplication.shared.open(url) }
         actions.fetchIcon = { account in
             guard SiteIcon.enabled, let host = account.host else { return nil }
             return await SiteIcon.fetch(host)

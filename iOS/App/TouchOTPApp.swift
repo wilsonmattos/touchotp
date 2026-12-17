@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main struct TouchOTPApp: App {
     @State private var model = AppModel(Self.services)
@@ -13,6 +14,7 @@ import SwiftUI
     }
     // The simulator never opens a vault: it has no Secure Enclave and no iCloud.
     @MainActor private static var services: Services {
+        Device.isPad = UIDevice.current.userInterfaceIdiom == .pad       // before anything has words
         #if DEBUG && targetEnvironment(simulator)
         var demo = Services.demo(Demo.scenario ?? .full)
         let icon = demo.phone.fetchIcon

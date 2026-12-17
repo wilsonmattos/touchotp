@@ -20,7 +20,7 @@ enum LockProblem: Error, Equatable, Sendable {
 
 // For a form that shows its errors itself. An alert uses AppModel.explain.
 extension LockProblem: LocalizedError {
-    var errorDescription: String? { words("Face ID")?.text ?? "Nothing was changed." }
+    var errorDescription: String? { words(Device.unlockName(.none))?.text ?? "Nothing was changed." }
 }
 
 // Thrown by open when the enrolled faces changed. The vault stays behind the gate.
@@ -34,7 +34,7 @@ protocol VaultGate: Sendable {
 protocol VaultService: Sendable {
     // True when this phone has a vault. Never asks, never waits.
     var exists: Bool { get }
-    // "Face ID", or "Touch ID" on a phone with a Home button.
+    // "Face ID", or "Touch ID" on most iPads and on an iPhone with a Home button.
     var unlockName: String { get }
     // Asks once, then opens the vault. Makes an empty one when there is none.
     // Throws LockProblem when the person or the phone says no, or FaceChanged.
@@ -123,6 +123,7 @@ struct PhoneActions: Sendable {
     // Asks iOS for time to finish. Call the result when done.
     var keepRunning: @MainActor @Sendable (String) -> @MainActor @Sendable () -> Void = { _ in {} }
     var openSettings: @MainActor @Sendable () -> Void = {}
+    var openPage: @MainActor @Sendable (URL) -> Void = { _ in }      // in the browser, never inside the app
     var fetchIcon: @Sendable (Account) async -> Data? = { _ in nil }
 }
 

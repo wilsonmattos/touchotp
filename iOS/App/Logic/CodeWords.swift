@@ -22,7 +22,7 @@ func removalText(_ account: Account,syncing: Bool) -> String {
     let name = account.username.trimmed.isEmpty ? "" : " (\(account.username))"
     let reach = syncing
         ? "All your devices that share accounts through iCloud move this account\(name)."
-        : "Only this iPhone moves this account\(name). Your other devices do not change."
+        : "Only this \(Device.name) moves this account\(name). Your other devices do not change."
     return "It goes to TouchOTP's Trash for 30 days, and you can put it back. "+reach+"\n\nFirst make sure you can still sign in to \(account.site) without these codes."
 }
 func deletedElsewhere(inTrash: Bool) -> String {

@@ -62,22 +62,22 @@ extension CloudFinding {
         case .ready(0): return "Your accounts are not here yet"       // only the password is
         case .ready: return "Your accounts are in iCloud"
         case .needsPassword: return "One more step"
-        case .asksPassword: return LockProblem.newFace.words("Face ID")?.title ?? ""      // the page knows whether it is Touch ID
+        case .asksPassword: return LockProblem.newFace.words(Device.unlockName(.none))?.title ?? ""      // the page knows whether it is Touch ID
         case .nothing: return "Nothing in iCloud yet"
         }
     }
     var text: String {
         switch self {
         case .off: return "Turn it on in Settings → your name → iCloud → iCloud Drive, then come back."
-        case .looking: return "This can take a minute on a new iPhone."
+        case .looking: return "This can take a minute on a new \(Device.name)."
         case .downloading(1): return "1 file is on its way."
         case .downloading(let n): return "\(n) files are on their way."
         case .ready(0): return "The backup password is here already. Connect now, and your accounts appear as soon as iCloud brings them."
-        case .ready: return "They are encrypted. Connect to use them on this iPhone."
+        case .ready: return "They are encrypted. Connect to use them on this \(Device.name)."
         // The Mac's own Copy stays on the Mac, so it is no way to bring it here.
-        case .needsPassword: return "The backup password has not arrived from iCloud Keychain yet. Wait a moment, or paste it or type it here. Your Mac shows it in TouchOTP → Settings → Show Backup Password."
-        case .asksPassword: return LockProblem.newFace.words("Face ID")?.text ?? ""
-        case .nothing: return "Do you already use TouchOTP on a Mac or another iPhone?"
+        case .needsPassword: return "The backup password has not arrived from iCloud Keychain yet. Wait a moment, or paste it or type it here. \(Device.showsPassword)"
+        case .asksPassword: return LockProblem.newFace.words(Device.unlockName(.none))?.text ?? ""
+        case .nothing: return "Do you already use TouchOTP on \(Device.others)?"
         }
     }
     // Nothing to tap: only time helps.
@@ -91,11 +91,11 @@ enum CloudWords {
     static let late = "The backup password has not arrived from iCloud Keychain yet."
     static let wrong = "That password does not open your TouchOTP files. Nothing was changed."
     static let downloading = "iCloud is still downloading your TouchOTP files. Try again in a minute."
-    static let slow = "iCloud has not answered yet. Check that this iPhone is online, then try again."
+    static var slow: String { "iCloud has not answered yet. Check that this \(Device.name) is online, then try again." }
     static let nothing = "There is nothing in iCloud to connect to yet."
     static let taken = "Another device already uses TouchOTP. Connect to it instead."
     static let ask = "First say whether another device already uses TouchOTP."
-    static let full = "Your iCloud storage is full. Your newest changes are only on this iPhone."
+    static var full: String { "Your iCloud storage is full. Your newest changes are only on this \(Device.name)." }
     // The Keychain holds another device's password, and none of its files is readable yet.
     static let split = "Another device uses a different backup password. Reconnect to share accounts with it."
 }

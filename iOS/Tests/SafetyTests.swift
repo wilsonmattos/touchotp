@@ -29,6 +29,20 @@ enum SafetyTests { @MainActor static func run() async {
         }
         try expect(lines == ["AccountDetailView.swift:Text(value).font(.body).textSelection(.enabled)"],"\(lines)")
     }
+    // Apple asks for a privacy policy link inside the app. The browser shows it, never a page of our own.
+    await test("T-296 Settings opens the privacy and help pages in the browser, with addresses written once") {
+        for (url,page) in [(HelpLinks.privacy,"privacy.html"),(HelpLinks.support,"support.html")] {
+            try expect(url.absoluteString == "https://wilsonmattos.github.io/touchotp/"+page,"\(url)")
+        }
+        let app = URL(fileURLWithPath:ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? "/missing").appendingPathComponent("iOS/App")
+        let files = (FileManager.default.enumerator(at:app,includingPropertiesForKeys:nil)?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
+        try expect(files.count > 20,"found \(files.count) files")
+        let written = try files.filter { try String(contentsOf:$0,encoding:.utf8).contains("github.io") }.map(\.lastPathComponent)
+        try expect(written == ["HelpLinks.swift"],"the addresses are written in \(written)")
+        let settings = try String(contentsOf:app.appendingPathComponent("Setup/SettingsView.swift"),encoding:.utf8)
+        try expect(settings.contains("url:HelpLinks.privacy") && settings.contains("url:HelpLinks.support"),"Settings does not use both addresses")
+        try expect(settings.contains("model.openPage(url)") && !settings.contains("WebView") && !settings.contains("SFSafari"),"Settings does not leave through the phone's own action")
+    }
     await test("T-135 the real Keychain item is out of reach") {
         try expect(CloudKey.service == "com.rapidcrush.touchotp.test","service is \(CloudKey.service)")
     }

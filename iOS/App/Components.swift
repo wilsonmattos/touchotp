@@ -115,6 +115,7 @@ private struct BigButtonStyle: ButtonStyle {
             .background(kind == .main ? Theme.fill : Theme.tint.opacity(0.13),in:RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous))
             .contentShape(RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous))
             .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.7 : 1)
+            .hoverEffect(.highlight)        // a pointer on the iPad
     }
 }
 

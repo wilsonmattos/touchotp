@@ -31,6 +31,7 @@ struct ExportBackupView: View {
             .task { if stage == .start { await begin() } }
             .onChange(of:stage == .ready,initial:true) { _,ready in model.holdsWork = ready }
             .onDisappear { model.holdsWork = false }
+            .interactiveDismissDisabled(Device.isPad && stage == .ready)        // Escape must not throw the password away
             // The system's save sheet can also cover the app. That is not leaving.
             .secretScreen { if !exporting { shown = false } }
             .fileExporter(isPresented:$exporting,document:file,contentTypes:[.touchOTPBackup],
@@ -45,7 +46,7 @@ struct ExportBackupView: View {
         case .refused:
             ScrollView {
                 EmptyState("Export your accounts",symbol:"lock.doc",text:"The file can open all your accounts, so \(model.unlockName) has to say yes first.") {
-                    BigButton("Continue",symbol:model.unlockName == "Touch ID" ? "touchid" : "faceid") { Task { await begin() } }
+                    BigButton("Continue",symbol:LockStep.unlock.symbol(model.unlockName)) { Task { await begin() } }
                 }
             }
         case .ready: ready
@@ -58,7 +59,7 @@ struct ExportBackupView: View {
                 Text("Did you save the password? It is gone when you leave this page.")
             } else {
                 Text("This password opens the file").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text("Save it in a password manager that has its own password, not in Apple Passwords on this iPhone. Without it nobody can open the file.")
+                Text("Save it in a password manager that has its own password, not in Apple Passwords on this \(Device.name). Without it nobody can open the file.")
             }
             secret
             if let problem = problem { ProblemLabel(problem) }
@@ -119,7 +120,7 @@ struct ExportBackupView: View {
             file = BackupFile(data:data)
             exporting = true
         } catch {
-            if error as? LockProblem != .canceled { problem = error.localizedDescription }
+            problem = model.reason(error)
         }
     }
     private func finish(_ result: Result<URL,Error>) {
@@ -148,20 +149,23 @@ private struct BackupFile: FileDocument {
 // would cover the text, so there they follow it instead.
 struct BackupPage<Content: View,Actions: View>: View {
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.horizontalSizeClass) private var width
+    private var together: Bool { size.isAccessibilitySize || Device.isPad && width == .regular }     // also in a wide window, far from any thumb
     let content: Content, actions: Actions
     init(@ViewBuilder content: () -> Content,@ViewBuilder actions: () -> Actions) { self.content = content(); self.actions = actions() }
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:Metrics.gap) {
                 content
-                if size.isAccessibilitySize { VStack(spacing:12) { actions }.padding(.top,8) }
+                if together { VStack(spacing:12) { actions }.padding(.top,8) }
             }
             .frame(maxWidth:.infinity,alignment:.leading)
             .padding(Metrics.gap)
+            .column()
         }
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge:.bottom) {
-            if !size.isAccessibilitySize {
+            if !together {
                 VStack(spacing:12) { actions }.padding(Metrics.gap).background(Color(uiColor:.systemBackground))
             }
         }

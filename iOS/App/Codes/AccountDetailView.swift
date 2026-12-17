@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AccountDetailView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.hasRoom) private var hasRoom
     @State private var last: Account?           // what stays in view while its deletion is saved
     @State private var removing = false
     @State private var askedToRemove = false
@@ -20,13 +21,13 @@ struct AccountDetailView: View {
         .onChange(of:model.isOpen && model.account(id) == nil,initial:true) { _,gone in if gone && !removing { leave() } }
         .onChange(of:model.isOpen) { _,open in if !open { askedToRemove = false; askedToShow = false } }
         .alert("Show setup QR for 30 seconds?",isPresented:$askedToShow) {
-            Button("Cancel",role:.cancel) {}
+            Button("Cancel",role:.cancel) {}.takesReturn()
             Button("Show") { if let account = model.account(id) { Task { await model.showSetupQR(account) } } }
         } message: {
             Text("Anyone who scans or photographs it can make your codes from then on. Stop screen sharing first.")
         }
         .alert("Delete \(last?.site ?? "account")?",isPresented:$askedToRemove) {
-            Button("Cancel",role:.cancel) {}
+            Button("Cancel",role:.cancel) {}.takesReturn()
             Button("Delete") { remove() }
         } message: {
             if let account = last { Text(removalText(account,syncing:model.syncing)) }
@@ -49,7 +50,7 @@ struct AccountDetailView: View {
             .multilineTextAlignment(.center)
             LiveCode(account.token) { code,left in
                 VStack(spacing:12) {
-                    LargeCode(code)
+                    LargeCode(code,size:hasRoom ? 80 : 58)
                     Countdown(left:left,period:account.token.period,size:40)
                 }
             }
@@ -63,7 +64,7 @@ struct AccountDetailView: View {
                 .padding(.top,56)
         }
         .padding(Metrics.gap)
-        .frame(maxWidth:.infinity)
+        .column()
     }
     @ViewBuilder private func facts(_ account: Account) -> some View {
         let all = [("Website",account.url),("Login address",account.customLoginURL ?? ""),("Tags",account.tags),("Notes",account.notes)]
@@ -110,9 +111,9 @@ struct AccountDetailView: View {
 
 // Larger than any text style, for reading from an arm's length.
 private struct LargeCode: View {
-    @ScaledMetric(relativeTo:.largeTitle) private var size: CGFloat = 58
+    @ScaledMetric private var size: CGFloat
     let code: String
-    init(_ code: String) { self.code = code }
+    init(_ code: String,size: CGFloat) { self.code = code; _size = ScaledMetric(wrappedValue:size,relativeTo:.largeTitle) }
     var body: some View {
         Text(grouped(code))
             .font(.system(size:size,weight:.semibold,design:.monospaced))

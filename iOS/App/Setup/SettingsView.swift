@@ -4,6 +4,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var asksTurnOff = false
     @State private var turningOff = false
+    @State private var inFront = true           // no page of its own is over it
     #if DEBUG
     @State private var demoPage: DemoScreen?
     #endif
@@ -37,19 +38,23 @@ struct SettingsView: View {
                 }
             }
             Section {
-                NavigationLink { TrashView() } label: { TrashLabel(count:model.trash.count) }
+                NavigationLink { TrashView().escapeGoesBack() } label: { TrashLabel(count:model.trash.count) }
                     .accessibilityLabel("Trash")
                     .accessibilityValue(TrashWords.count(model.trash.count))
             }
             Section {
                 NavigationLink { ExportBackupView() } label: { Label("Export encrypted backup",systemImage:"square.and.arrow.up") }
-                NavigationLink { ImportBackupView() } label: { Label("Import encrypted backup",systemImage:"square.and.arrow.down") }
+                NavigationLink { ImportBackupView().escapeGoesBack() } label: { Label("Import encrypted backup",systemImage:"square.and.arrow.down") }
             }
             Section {
                 Button {
                     model.sheet = nil           // the codes come next, not the settings
                     model.lock()
                 } label: { Label("Lock Now",systemImage:"lock").frame(maxWidth:.infinity,alignment:.leading) }
+            }
+            Section {
+                pageRow("Privacy Policy",symbol:"hand.raised",url:HelpLinks.privacy)
+                pageRow("Help",symbol:"questionmark.circle",url:HelpLinks.support)
             } footer: {
                 Text("\(version) · © 2026 Rapid Crush, Inc.")
                 .multilineTextAlignment(.center)
@@ -63,14 +68,16 @@ struct SettingsView: View {
         .listSectionSpacing(8)
         .navigationTitle("Settings")
         .toolbar {
-            ToolbarItem(placement:.confirmationAction) { Button { model.sheet = nil } label: { Text("Done").frame(minWidth:Metrics.target,minHeight:Metrics.target) } }
+            ToolbarItem(placement:.confirmationAction) { Button { model.sheet = nil } label: { Text("Done").frame(minWidth:Metrics.target,minHeight:Metrics.target) }.tint(Theme.tint).key(.cancelAction,when:inFront && !asksTurnOff) }
         }
         .task { await model.refreshStatus() }
-        .alert("Turn off iCloud on this iPhone?",isPresented:$asksTurnOff) {
+        .onAppear { inFront = true }
+        .onDisappear { inFront = false }
+        .alert("Turn off iCloud on this \(Device.name)?",isPresented:$asksTurnOff) {
             Button("Turn Off") { turnOff() }
-            Button("Cancel",role:.cancel) {}
+            Button("Cancel",role:.cancel) {}.takesReturn()
         } message: {
-            Text("Your accounts stay on this iPhone. The encrypted files stay in iCloud Drive, but changes here no longer reach your other devices.")
+            Text("Your accounts stay on this \(Device.name). The encrypted files stay in iCloud Drive, but changes here no longer reach your other devices.")
         }
         #if DEBUG
         .navigationDestination(item:$demoPage) { page in
@@ -112,8 +119,8 @@ struct SettingsView: View {
             ProblemLabel(model.cloud.strangers == 1 ? "1 file in iCloud uses a different backup password."
                                                     : "\(model.cloud.strangers) files in iCloud use a different backup password.")
         }
-        if canReconnect { NavigationLink { ConnectView() } label: { Label("Reconnect",systemImage:"arrow.triangle.2.circlepath.icloud") } }
-        NavigationLink { BackupPasswordView() } label: { Label("Show Backup Password",systemImage:"key") }
+        if canReconnect { NavigationLink { ConnectView().escapeGoesBack() } label: { Label("Reconnect",systemImage:"arrow.triangle.2.circlepath.icloud") } }
+        NavigationLink { BackupPasswordView().escapeGoesBack() } label: { Label("Show Backup Password",systemImage:"key") }
     }
     @ViewBuilder private var off: some View {
         VStack(alignment:.leading,spacing:2) {
@@ -121,7 +128,18 @@ struct SettingsView: View {
             detail("Encrypted, and shared with your devices.")
         }
         .accessibilityElement(children:.combine)
-        NavigationLink { ConnectView() } label: { Label("Turn On",systemImage:"icloud") }
+        NavigationLink { ConnectView().escapeGoesBack() } label: { Label("Turn On",systemImage:"icloud") }
+    }
+    // A page of the website, shown by the browser. Leaving the app locks it, as always.
+    private func pageRow(_ title: String,symbol: String,url: URL) -> some View {
+        Button { model.openPage(url) } label: {
+            HStack {
+                Label(title,systemImage:symbol)
+                Spacer(minLength:8)
+                Image(systemName:"arrow.up.right.square").foregroundStyle(Color.primary.opacity(0.75)).accessibilityHidden(true)
+            }
+        }
+        .accessibilityLabel("\(title), opens in your browser")
     }
     private func detail(_ text: String) -> some View {
         Text(text).font(.subheadline).foregroundStyle(Color.primary.opacity(0.75)).fixedSize(horizontal:false,vertical:true)
