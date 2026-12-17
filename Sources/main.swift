@@ -7,11 +7,12 @@ TouchOTP \(appVersion)
   otp [words ...]       Search all fields and choose an account
   otp list              Browse all accounts
   otp search [words]    Search even when a name is also a command
-  otp vault             See every account, then open, edit or remove one
+  otp vault             See every account, then open, edit or delete one
+  otp trash             See deleted accounts and put one back
   otp add | qr          Add by setup key, TOTP link, or QR image
   otp scan              Drag around a website's setup QR (macOS 14+)
   otp show-qr [words]   Pick an account to display its reusable setup QR
-  otp edit | remove     Choose an entry, then edit metadata or remove it
+  otp edit | remove     Choose an account, then edit its details or delete it
   otp export | import   Transfer an encrypted .touchotp backup
   otp menu              Start the menu bar app and its keyboard shortcut
   otp doctor            Test Touch ID and device encryption with disposable data
@@ -52,6 +53,19 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
         let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         status = item
         item.button?.image = NSImage(systemSymbolName:"lock.shield",accessibilityDescription:"TouchOTP")
+        let menu = shieldMenu()
+        item.menu = menu
+        let label = menu.insertItem(withTitle:"",action:nil,keyEquivalent:"",at:0)
+        HotKey.pressed = { [weak self] in self?.hotkey() }
+        HotKey.changed = {
+            let text = Shortcut.saved.text
+            label.title = HotKey.working ? "Shortcut   \(text)" : "Shortcut \(text) unavailable"
+            item.button?.toolTip = HotKey.working ? "TouchOTP • \(text)" : "TouchOTP"
+        }
+        Cloud.keepReady()
+        if !HotKey.start() { notice("\(Shortcut.saved.text) is unavailable","Choose another shortcut in Settings. Menu commands still work.") }
+    }
+    func shieldMenu() -> NSMenu {
         let menu = NSMenu()
         // These act on one account, so they live on its page in the vault window.
         for (index,action) in Action.allCases.enumerated() where ![.showQR,.edit,.remove].contains(action) {
@@ -65,16 +79,7 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
         menu.addItem(withTitle:"Quit TouchOTP",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         menu.addItem(.separator())
         menu.addItem(withTitle:"Version \(appVersion)",action:nil,keyEquivalent:"")
-        item.menu = menu
-        let label = menu.insertItem(withTitle:"",action:nil,keyEquivalent:"",at:0)
-        HotKey.pressed = { [weak self] in self?.hotkey() }
-        HotKey.changed = {
-            let text = Shortcut.saved.text
-            label.title = HotKey.working ? "Shortcut   \(text)" : "Shortcut \(text) unavailable"
-            item.button?.toolTip = HotKey.working ? "TouchOTP • \(text)" : "TouchOTP"
-        }
-        Cloud.keepReady()
-        if !HotKey.start() { notice("\(Shortcut.saved.text) is unavailable","Choose another shortcut in Settings. Menu commands still work.") }
+        return menu
     }
     @objc func openSettings() {
         // A code or vault window is modal, so finish with that first.
@@ -123,8 +128,10 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
                 case .scan: try await scanFromScreen()
                 case .browse: try await browse(context)
                 case .vault: try await showVault()
+                case .trash: try await showTrash()
                 default: try await onRunLoop { try manage(choice) }
                 }
+                if let list = try await onRunLoop({ try tellMoved() }) { try await showVault(list) }
             } catch {
                 if isCancellation(error) { return }
                 let detail = error.localizedDescription
@@ -177,13 +184,17 @@ func openMenuApp() throws {
     let cmd = words.first ?? "list"
     let commands: [String:Action] = ["add":.add,"qr":.qr,"edit":.edit,"remove":.remove,"import":.restore,"export":.backup]
     if ["--help","help","-h"].contains(cmd) { print(usage); return }
-    guard words.count < 2 || (commands[cmd] == nil && !["doctor","menu","list","scan","vault"].contains(cmd)) else {
+    guard words.count < 2 || (commands[cmd] == nil && !["doctor","menu","list","scan","vault","trash"].contains(cmd)) else {
         throw Problem("This command accepts no arguments. Use otp search to search for a reserved word.")
     }
-    if cmd == "scan" || cmd == "vault" {
+    if ["scan","vault","trash"].contains(cmd) {
         Task { @MainActor in
             do {
-                if cmd == "vault" { try await showVault() } else { try await scanFromScreen() }
+                switch cmd {
+                case "vault": try await showVault()
+                case "trash": try await showTrash()
+                default: try await scanFromScreen()
+                }
                 exit(0)
             }
             catch {

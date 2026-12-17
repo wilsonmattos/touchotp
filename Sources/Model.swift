@@ -1,5 +1,5 @@
 import Foundation
-#if os(macOS)
+#if canImport(CryptoKit)
 import CryptoKit
 #else
 import Crypto

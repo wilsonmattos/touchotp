@@ -1,0 +1,64 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+/* Begin PBXBuildFile section */
+		70C000000000000000000200 /* Model.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000000000000000000100; };
+		70C000000000000000000201 /* Cipher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000000000000000000101; };
+		70C000000000000000000202 /* Sync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000000000000000000102; };
+		70C000000000000000000203 /* QRCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000000000000000000103; };
+		70C000000000000000000204 /* CloudKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000000000000000000104; };
+		70C000000000000000000205 /* Cloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000000000000000000105; };
+		70C000000000000000000206 /* DeviceVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000000000000000000106; };
+		70C000000000000000000207 /* Icons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000000000000000000107; };
+/* End PBXBuildFile section */
+/* Begin PBXFileReference section */
+		70C000000000000000000003 /* TouchOTP.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TouchOTP.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		70C000000000000000000100 /* Model.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Model.swift; sourceTree = "<group>"; };
+		70C000000000000000000101 /* Cipher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cipher.swift; sourceTree = "<group>"; };
+		70C000000000000000000102 /* Sync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sync.swift; sourceTree = "<group>"; };
+		70C000000000000000000103 /* QRCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodec.swift; sourceTree = "<group>"; };
+		70C000000000000000000104 /* CloudKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKey.swift; sourceTree = "<group>"; };
+		70C000000000000000000105 /* Cloud.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cloud.swift; sourceTree = "<group>"; };
+		70C000000000000000000106 /* DeviceVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceVault.swift; sourceTree = "<group>"; };
+		70C000000000000000000107 /* Icons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Icons.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		70C000000000000000000004 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+/* Begin PBXFrameworksBuildPhase section */
+		70C000000000000000000005 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+/* Begin PBXGroup section */
+		70C000000000000000000001 = {isa = PBXGroup; children = (70C000000000000000000004 /* App */, 70C000000000000000000006 /* Shared */, 70C000000000000000000007 /* Products */, ); sourceTree = "<group>"; };
+		70C000000000000000000006 /* Shared */ = {isa = PBXGroup; children = (70C000000000000000000100, 70C000000000000000000101, 70C000000000000000000102, 70C000000000000000000103, 70C000000000000000000104, 70C000000000000000000105, 70C000000000000000000106, 70C000000000000000000107, ); name = Shared; path = ../Sources; sourceTree = "<group>"; };
+		70C000000000000000000007 /* Products */ = {isa = PBXGroup; children = (70C000000000000000000003 /* TouchOTP.app */, ); name = Products; sourceTree = "<group>"; };
+/* End PBXGroup section */
+/* Begin PBXNativeTarget section */
+		70C000000000000000000008 /* TouchOTP */ = {isa = PBXNativeTarget; buildConfigurationList = 70C000000000000000000009; buildPhases = (70C00000000000000000000A /* Sources */, 70C000000000000000000005 /* Frameworks */, 70C00000000000000000000B /* Resources */, ); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (70C000000000000000000004 /* App */, ); name = TouchOTP; productName = TouchOTP; productReference = 70C000000000000000000003; productType = "com.apple.product-type.application"; };
+/* End PBXNativeTarget section */
+/* Begin PBXProject section */
+		70C000000000000000000002 /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2720; }; buildConfigurationList = 70C00000000000000000000C; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base, ); mainGroup = 70C000000000000000000001; minimizedProjectReferenceProxies = 1; preferredProjectObjectVersion = 77; productRefGroup = 70C000000000000000000007; projectDirPath = ""; projectRoot = ""; targets = (70C000000000000000000008 /* TouchOTP */, ); };
+/* End PBXProject section */
+/* Begin PBXResourcesBuildPhase section */
+		70C00000000000000000000B = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+/* Begin PBXSourcesBuildPhase section */
+		70C00000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (70C000000000000000000200, 70C000000000000000000201, 70C000000000000000000202, 70C000000000000000000203, 70C000000000000000000204, 70C000000000000000000205, 70C000000000000000000206, 70C000000000000000000207, ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+/* Begin XCBuildConfiguration section */
+		70C00000000000000000000D /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 18.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; ENABLE_USER_SCRIPT_SANDBOXING = YES; ONLY_ACTIVE_ARCH = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = dwarf; }; name = Debug; };
+		70C00000000000000000000E /* Release */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 18.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; ENABLE_USER_SCRIPT_SANDBOXING = YES; SWIFT_COMPILATION_MODE = wholemodule; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; VALIDATE_PRODUCT = YES; }; name = Release; };
+		70C00000000000000000000F /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Config/TouchOTP.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = J946N9KNJQ; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Config/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; MARKETING_VERSION = 1.6; PRODUCT_BUNDLE_IDENTIFIER = com.rapidcrush.touchotp; PRODUCT_NAME = TouchOTP; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO; }; name = Debug; };
+		70C000000000000000000010 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Config/TouchOTP.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = J946N9KNJQ; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Config/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; MARKETING_VERSION = 1.6; PRODUCT_BUNDLE_IDENTIFIER = com.rapidcrush.touchotp; PRODUCT_NAME = TouchOTP; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO; }; name = Release; };
+/* End XCBuildConfiguration section */
+/* Begin XCConfigurationList section */
+		70C00000000000000000000C = {isa = XCConfigurationList; buildConfigurations = (70C00000000000000000000D /* Debug */, 70C00000000000000000000E /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		70C000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (70C00000000000000000000F /* Debug */, 70C000000000000000000010 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+	};
+	rootObject = 70C000000000000000000002 /* Project object */;
+}

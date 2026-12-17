@@ -8,7 +8,11 @@ import Security
 struct CloudKey: Codable, Equatable {
     var password: String
     var salt: Data
+    #if TESTING
+    static var service = "com.rapidcrush.touchotp.test"   // tests never see the real one
+    #else
     static var service = "com.rapidcrush.touchotp.backup"
+    #endif
     private static var base: [CFString:Any] {
         [kSecClass:kSecClassGenericPassword,kSecAttrService:service,kSecAttrAccount:"backup-password",
          kSecAttrSynchronizable:true,kSecUseDataProtectionKeychain:true]
@@ -21,8 +25,12 @@ struct CloudKey: Codable, Equatable {
     // Searching "works" without the right signature and just finds nothing, so
     // ask for the entitlement itself.
     static var supported: Bool {
+        #if os(macOS)
         guard let task = SecTaskCreateFromSelf(nil) else { return false }
         return SecTaskCopyValueForEntitlement(task,"keychain-access-groups" as CFString,nil) != nil
+        #else
+        return true   // every iPhone build is signed for the group
+        #endif
     }
     static func load() -> CloudKey? { find().flatMap { try? JSONDecoder().decode(CloudKey.self,from:$0) } }
     // Never replaces a key that is already shared: other Macs depend on it.

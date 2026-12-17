@@ -22,7 +22,7 @@ func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
             Text(screenTitle(name)).font(Font(titleFont)).lineLimit(1)
             if !detail.isEmpty { Text(detail).foregroundColor(.secondary).lineLimit(1) }
             Spacer()
-            if let back = back { Button("←  "+back.label,action:back.action) }
+            if let back = back { Button(action:back.action) { Text("←  "+back.label).frame(minWidth:64) }.controlSize(.large) }
             if gear && SettingsWindow.available {
                 Button { SettingsWindow.showNext() } label: {
                     Image(systemName:"gearshape").font(.system(size:16)).frame(width:32,height:28).contentShape(Rectangle())

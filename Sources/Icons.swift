@@ -1,6 +1,8 @@
+#if os(macOS)
 import AppKit
+#endif
+import Foundation
 import ImageIO
-import SwiftUI
 import UniformTypeIdentifiers
 
 // Account icons are small PNGs kept inside the encrypted vault, so neither the
@@ -10,12 +12,16 @@ enum IconImage {
     // Decode anything ImageIO reads and redraw it small. Only the redrawn copy is kept.
     static func normalized(_ data: Data) -> Data? {
         if data.count <= 300_000, String(decoding:data.prefix(2000),as:UTF8.self).lowercased().contains("<svg") {
+            #if os(macOS)
             var area = NSRect(x:0,y:0,width:pixels,height:pixels)
             guard let image = NSImage(data:data), image.size.width > 0, image.size.height > 0 else { return nil }
             let scale = CGFloat(pixels)/max(image.size.width,image.size.height)
             image.size = NSSize(width:image.size.width*scale,height:image.size.height*scale)
             area.size = image.size
             return image.cgImage(forProposedRect:&area,context:nil,hints:nil).flatMap(draw)
+            #else
+            return nil   // iOS cannot draw SVG data; the next candidate or the letter is used
+            #endif
         }
         guard data.count <= 20_000_000, let source = CGImageSourceCreateWithData(data as CFData,nil) else { return nil }
         var best: (index: Int,width: Int)?
@@ -30,7 +36,17 @@ enum IconImage {
         guard let best = best, let small = CGImageSourceCreateThumbnailAtIndex(source,best.index,options as CFDictionary) else { return nil }
         return draw(small)
     }
-    private static func draw(_ image: CGImage) -> Data? {
+    private static func encoded(_ image: CGImage) -> Data? {
+        #if os(macOS)
+        return NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])
+        #else
+        let data = NSMutableData()
+        guard let target = CGImageDestinationCreateWithData(data,UTType.png.identifier as CFString,1,nil) else { return nil }
+        CGImageDestinationAddImage(target,image,nil)
+        return CGImageDestinationFinalize(target) ? data as Data : nil
+        #endif
+    }
+    static func draw(_ image: CGImage) -> Data? {
         guard let ctx = CGContext(data:nil,width:pixels,height:pixels,bitsPerComponent:8,bytesPerRow:0,
                                   space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.interpolationQuality = .high
@@ -38,21 +54,7 @@ enum IconImage {
         let w = CGFloat(image.width)*scale, h = CGFloat(image.height)*scale
         ctx.draw(image,in:CGRect(x:(side-w)/2,y:(side-h)/2,width:w,height:h))
         guard let result = ctx.makeImage() else { return nil }
-        let png = NSBitmapImageRep(cgImage:result).representation(using:.png,properties:[:])
-        return png.flatMap { $0.count <= Account.iconLimit ? $0 : nil }
-    }
-    // A copied picture, a copied picture file, or any copied file or app (its icon).
-    static func pasted(_ board: NSPasteboard) -> Data? {
-        if let file = (board.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL])?.first {
-            if let type = try? file.resourceValues(forKeys:[.contentTypeKey]).contentType, type.conforms(to:.image),
-               let data = try? readLimited(file), let icon = normalized(data) { return icon }
-            var area = NSRect(x:0,y:0,width:pixels,height:pixels)
-            return NSWorkspace.shared.icon(forFile:file.path).cgImage(forProposedRect:&area,context:nil,hints:nil).flatMap(draw)
-        }
-        for type in [NSPasteboard.PasteboardType("com.apple.icns"),.png,.tiff] {
-            if let data = board.data(forType:type), let icon = normalized(data) { return icon }
-        }
-        return nil
+        return encoded(result).flatMap { $0.count <= Account.iconLimit ? $0 : nil }
     }
 }
 
@@ -137,31 +139,14 @@ enum SiteIcon {
     }
 }
 
-// The saved icon, or a colored letter. Colors avoid red, which some people
-// cannot read on a dark background.
-@MainActor struct AccountIcon: View {
-    let site: String, icon: Data?, size: CGFloat
-    init(_ account: Account,size: CGFloat) { site = account.site; icon = account.icon; self.size = size }
+// The letter shown when an account has no icon. Both apps use the same colors.
+// None of them is red, which some people cannot read on a dark background.
+enum LetterIcon {
     private static let colors: [UInt32] = [0x1F8A7D,0x2F6FB7,0x5B5BC2,0x7F4FB0,0x9A5A1E,0x4F7A2C,0x4D6475,0x1C7C9C]
-    private var color: Color {
+    static func color(_ site: String) -> (red: Double,green: Double,blue: Double) {
         let hash = site.folded.utf8.reduce(UInt32(2166136261)) { ($0 ^ UInt32($1)) &* 16777619 }
-        let c = Self.colors[Int(hash % UInt32(Self.colors.count))]
-        return Color(red:Double(c >> 16 & 255)/255,green:Double(c >> 8 & 255)/255,blue:Double(c & 255)/255)
+        let c = colors[Int(hash % UInt32(colors.count))]
+        return (Double(c >> 16 & 255)/255,Double(c >> 8 & 255)/255,Double(c & 255)/255)
     }
-    var body: some View {
-        Group {
-            if let data = icon, let image = NSImage(data:data) {
-                // White behind it, so a dark logo still shows in dark mode.
-                ZStack {
-                    Color.white
-                    Image(nsImage:image).resizable().interpolation(.high).scaledToFit().padding(size*0.08)
-                }
-            } else {
-                ZStack {
-                    color
-                    Text(String(site.trimmed.prefix(1)).uppercased()).font(.system(size:size*0.5,weight:.medium,design:.rounded)).foregroundColor(.white)
-                }
-            }
-        }.frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:size*0.22,style:.continuous)).accessibilityHidden(true)
-    }
+    static func letter(_ site: String) -> String { String(site.trimmed.prefix(1)).uppercased() }
 }

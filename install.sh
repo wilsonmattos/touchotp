@@ -16,7 +16,7 @@ old="$HOME/Applications/TouchOTP.app"   # where versions before 1.4 were install
 cli="$HOME/.local/bin/otp"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Resources/Info.plist "$app/Contents/"
-# 1.4 in Info.plist becomes 1.4.N, where N is the number of commits, so every
+# 1.6 in Info.plist becomes 1.6.N, where N is the number of commits, so every
 # committed change gives the app and its disk image a new version by itself.
 build="$(git rev-list --count HEAD 2>/dev/null || true)"
 if [ -n "$build" ]; then
@@ -98,7 +98,7 @@ if ! mv "$app" "$dst"; then
 fi
 install -m 700 Resources/otp "$cli"
 if ours "$old"; then
-    mv "$old" "$HOME/.Trash/TouchOTP (old copy $(date +%Y%m%d-%H%M%S)).app" && echo "Moved the old copy in ~/Applications to the Trash."
+    mv "$old" "$HOME/.Trash/TouchOTP (old copy $(date +%Y%m%d-%H%M%S)).app" && echo "Moved the old copy in ~/Applications to the Mac's Trash."
 fi
 echo "Installed. Run ~/.local/bin/otp doctor before adding accounts."
 echo "To start the menu app, run: open /Applications/TouchOTP.app"

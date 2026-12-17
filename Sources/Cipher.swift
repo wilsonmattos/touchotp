@@ -1,5 +1,5 @@
 import Foundation
-#if os(macOS)
+#if canImport(CryptoKit)
 import CryptoKit
 import CommonCrypto
 #else
@@ -16,6 +16,8 @@ func encodeVault(_ accounts: [Account], key: SymmetricKey, aad: Data) throws -> 
     try sealBytes(JSONEncoder().encode(checked(accounts)),key:key,aad:aad)
 }
 // The plain list unless this vault syncs, so nothing changes for anyone else.
+// The trash is not in here. DeviceVault writes it beside the vault: earlier
+// versions would drop it with their next save.
 private struct SyncedVault: Codable { var accounts: [Account]; var sync: SyncState }
 func encodeBody(_ body: VaultBody, key: SymmetricKey, aad: Data) throws -> Data {
     guard let sync = body.sync else { return try encodeVault(body.accounts,key:key,aad:aad) }
@@ -26,6 +28,16 @@ func decodeBody(_ bytes: Data, key: SymmetricKey, aad: Data) throws -> VaultBody
     defer { clear.resetBytes(in: 0..<clear.count) }
     let accounts = try parse(clear)
     return VaultBody(accounts:accounts,sync:clear.first == UInt8(ascii:"{") ? try JSONDecoder().decode(SyncedVault.self,from:clear).sync : nil)
+}
+// The deleted accounts of one device, for trash.v1. The caller's `aad` differs from the vault's.
+func sealTrash(_ trash: [UUID:Trashed], key: SymmetricKey, aad: Data) throws -> Data {
+    try sealBytes(JSONEncoder().encode(TrashList(trash)),key:key,aad:aad)
+}
+// Throws only when nothing can be read.
+func openTrash(_ bytes: Data, key: SymmetricKey, aad: Data) throws -> [UUID:Trashed] {
+    var clear = try decrypt(bytes,key:key,aad:aad)
+    defer { clear.resetBytes(in: 0..<clear.count) }
+    return try JSONDecoder().decode(TrashList.self,from:clear).trash
 }
 private func sealBytes(_ plain: Data, key: SymmetricKey, aad: Data) throws -> Data {
     var clear = plain
@@ -71,7 +83,7 @@ enum Backup {
         defer { _ = out.withUnsafeMutableBytes { $0.initializeMemory(as:UInt8.self,repeating:0) } }
         let bytes = [UInt8](salt)
         let ok = pw.withCString { ptr -> Bool in
-            #if os(macOS)
+            #if canImport(CommonCrypto)
             return CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), ptr, pw.utf8.count,
                 bytes, bytes.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(rounds), &out, 32) == kCCSuccess
             #else
