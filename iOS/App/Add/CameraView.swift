@@ -4,7 +4,7 @@ import UIKit
 
 // What the add screen sees of the camera. The decisions are in ScanReading.
 @MainActor @Observable final class Camera {
-    enum State { case starting, on, paused, refused, missing }
+    enum State { case starting, on, paused, crowded, refused, missing }
     private(set) var state = State.starting
     private(set) var hint = ScanReading.Hint.point
     @ObservationIgnored var found: (String) -> Void = { _ in }
@@ -43,7 +43,10 @@ import UIKit
         }
     }
     // News of the session counts only while there is one to talk about.
-    fileprivate func became(_ next: State) { if wanted, state != .refused, state != .missing { state = next } }
+    fileprivate func became(_ next: State) {
+        if wanted, state != .refused, state != .missing { state = next }
+        if next == .on { device.level() }
+    }
     fileprivate func saw(_ codes: [String?]) {
         guard wanted else { return }
         let link = reading.see(codes,at:Date())
@@ -60,9 +63,10 @@ import UIKit
 // wait for the hardware. Codes arrive on the main queue.
 final class CameraDevice: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
     private let session = AVCaptureSession(), queue = DispatchQueue(label:"com.rapidcrush.touchotp.camera",qos:.userInitiated)
-    private var ready = false, running = false, tries = 0       // only on the queue
+    private var ready = false, running = false, tries = 0, pause = Camera.State.paused       // only on the queue
     private weak var camera: Camera?
     @MainActor private weak var layer: AVCaptureVideoPreviewLayer?
+    @MainActor private var turning: AVCaptureDevice.RotationCoordinator?, turns: NSKeyValueObservation?
     private var listeners: [NSObjectProtocol] = []
 
     // The ones with a second lens change by themselves to the one that is sharp up close.
@@ -78,8 +82,11 @@ final class CameraDevice: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unc
             listeners.append(center.addObserver(forName:name,object:session,queue:nil,using:action))
         }
         // A call or another app can take the camera. iOS gives it back by itself.
-        on(AVCaptureSession.wasInterruptedNotification) { [weak self] _ in self?.tell(.paused) }
-        on(AVCaptureSession.interruptionEndedNotification) { [weak self] _ in self?.tell(.on) }
+        on(AVCaptureSession.wasInterruptedNotification) { [weak self] note in
+            let why = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int).flatMap(AVCaptureSession.InterruptionReason.init)
+            self?.paused(why == .videoDeviceNotAvailableWithMultipleForegroundApps ? .crowded : .paused)
+        }
+        on(AVCaptureSession.interruptionEndedNotification) { [weak self] _ in self?.resumed() }
         on(AVCaptureSession.runtimeErrorNotification) { [weak self] note in
             let error = note.userInfo?[AVCaptureSessionErrorKey] as? AVError
             self?.recover(always:error?.code == .mediaServicesWereReset)
@@ -93,7 +100,7 @@ final class CameraDevice: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unc
         if !ready { ready = prepare() }
         guard ready else { tell(.missing); return }
         if !session.isRunning { session.startRunning() }
-        tell(session.isInterrupted ? .paused : session.isRunning ? .on : .missing)
+        tell(session.isInterrupted ? pause : session.isRunning ? .on : .missing)
     }
     // Most troubles pass. After three in one visit, say that there is no camera.
     private func recover(always: Bool) {
@@ -103,6 +110,9 @@ final class CameraDevice: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unc
             if tries <= 3 { begin() } else { tell(.missing) }
         }
     }
+    // Both on the queue, so a short pause cannot end before it began.
+    private func paused(_ why: Camera.State) { queue.async { [self] in pause = why; tell(why) } }
+    private func resumed() { queue.async { [self] in tell(.on) } }
     private func tell(_ state: Camera.State) { Task { @MainActor [weak camera] in camera?.became(state) } }
 
     private func prepare() -> Bool {
@@ -129,6 +139,19 @@ final class CameraDevice: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unc
         self.layer = layer
         layer.videoGravity = .resizeAspectFill
         layer.session = session
+        (turning,turns) = (nil,nil)
+        level()
+    }
+    // An iPhone keeps the app upright. On an iPad the window turns, and the picture has to turn with it.
+    @MainActor fileprivate func level() {
+        guard Device.isPad, let layer = layer, let lens = Self.best else { return }
+        if turning == nil {
+            let next = AVCaptureDevice.RotationCoordinator(device:lens,previewLayer:layer)
+            turning = next
+            turns = next.observe(\.videoRotationAngleForHorizonLevelPreview) { [weak self] _,_ in Task { @MainActor in self?.level() } }
+        }
+        guard let angle = turning?.videoRotationAngleForHorizonLevelPreview, let picture = layer.connection, picture.isVideoRotationAngleSupported(angle) else { return }
+        picture.videoRotationAngle = angle
     }
     func metadataOutput(_ output: AVCaptureMetadataOutput,didOutput objects: [AVMetadataObject],from connection: AVCaptureConnection) {
         MainActor.assumeIsolated {
@@ -157,6 +180,7 @@ struct CameraView: View {
                 Finder().stroke(.white,style:StrokeStyle(lineWidth:5,lineCap:.round,lineJoin:.round))
                     .aspectRatio(1,contentMode:.fit).padding(36).opacity(0.9)
             case .paused: missing("The camera is busy","It comes back by itself when the other app is done.")
+            case .crowded: missing(ScanReading.crowded.title,ScanReading.crowded.text)
             case .refused:
                 missing("TouchOTP cannot use the camera","Allow it in Settings, or use one of the buttons below.") {
                     BigButton("Open Settings",symbol:"gear") { model.openSettings() }

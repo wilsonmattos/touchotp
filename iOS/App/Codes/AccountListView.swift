@@ -3,24 +3,36 @@ import SwiftUI
 struct AccountListView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.hasRoom) private var hasRoom
+    @FocusState private var searching: Bool
     var body: some View {
         @Bindable var model = model
         Group {
             // A locked app has no accounts to show. That is not an empty vault.
             if model.isOpen && model.accounts.isEmpty { empty } else {
                 list.searchable(text:$model.query,placement:.navigationBarDrawer(displayMode:.always),prompt:"Search accounts")
+                    .searchFocused($searching)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
+                    .onSubmit(of:.search,copyTheOne)
+                    .unseenKey("Search",.init("f"),when:model.sheet == nil) { searching = true }
+                    .unseenKey("Clear Search",.cancelAction,when:model.sheet == nil && (searching || !model.query.isEmpty)) { model.query = ""; searching = false }
             }
         }
         .navigationTitle("TouchOTP")
         .toolbar {
-            ToolbarItem(placement:.topBarLeading) { tool("Settings","gearshape") { model.sheet = .settings } }
-            ToolbarItem(placement:.topBarTrailing) { tool("Add account","plus") { model.sheet = .add(link:nil) } }
+            ToolbarItem(placement:.topBarLeading) { tool("Settings","gearshape") { model.sheet = .settings }.key(.init(","),when:model.sheet == nil) }
+            ToolbarItem(placement:.topBarTrailing) { tool("Add account","plus") { model.sheet = .add(link:nil) }.key(.init("n"),when:model.sheet == nil) }
         }
         #if DEBUG
         .task(id:model.isOpen) { if model.isOpen, Demo.screen == .search { model.query = model.trash.isEmpty ? "no such site" : "willow" } }
         #endif
+    }
+    // Return, with one account left. With more it would be a guess.
+    private func copyTheOne() {
+        guard Device.isPad, !model.query.trimmed.isEmpty, model.results.count == 1, let only = model.results.first else { return }
+        model.copyCode(only)
+        if hasRoom { model.path = [only.id] }
     }
     private func tool(_ title: String,_ symbol: String,_ action: @escaping () -> Void) -> some View {
         Button(action:action) {
@@ -28,6 +40,7 @@ struct AccountListView: View {
                 .frame(minWidth:Metrics.target,minHeight:Metrics.target)
                 .contentShape(Rectangle())
         }
+        .tint(Theme.tint)
         .accessibilityLabel(title)
     }
 
@@ -37,14 +50,19 @@ struct AccountListView: View {
         // In the largest letters the offer fills the whole screen. The codes come first.
         let below = type.isAccessibilitySize
         return List {
-            if offers && !below { Section { offer } }
+            if offers && !below { Section { offer.listRowBackground(card()) } }
             Section {
-                ForEach(found) { AccountRow(account:$0).listRowInsets(EdgeInsets()) }
+                ForEach(found) { account in
+                    AccountRow(account:account).listRowInsets(EdgeInsets())
+                        .listRowBackground(card(chosen:model.path.last == account.id))
+                }
             }
-            if offers && below { Section { offer } }
-            if !searches && !model.trash.isEmpty { Section { trash } }
+            if offers && below { Section { offer.listRowBackground(card()) } }
+            if !searches && !model.trash.isEmpty { Section { trash.listRowBackground(card()) } }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(Device.isPad ? .hidden : .automatic)
+        .background(Device.isPad ? Color(uiColor:.systemGroupedBackground) : .clear)
         .listSectionSpacing(Metrics.gap)
         .contentMargins(.top,8,for:.scrollContent)
         .scrollDismissesKeyboard(.immediately)
@@ -54,6 +72,13 @@ struct AccountListView: View {
                 nothing(inTrash:model.foundInTrash)
             }
         }
+    }
+    // iPadOS draws a list on the left in gray on gray, and a folded one with white stripes.
+    // These are the colors a list has everywhere else.
+    private func card(chosen: Bool = false) -> Color? {
+        guard Device.isPad else { return nil }
+        let plain = Color(uiColor:.secondarySystemGroupedBackground)
+        return chosen && hasRoom ? plain.mix(with:Theme.tint,by:0.18) : plain
     }
     // It scrolls, because two buttons in the largest letters do not fit above the keyboard.
     private func nothing(inTrash count: Int) -> some View {
@@ -97,7 +122,7 @@ struct AccountListView: View {
                 Text("Keep a copy in iCloud").accessibilityAddTraits(.isHeader)
             }
             .font(.headline)
-            Text("If this iPhone is lost, your accounts are lost with it. iCloud keeps them encrypted and shares them with your other devices.")
+            Text("If this \(Device.name) is lost, your accounts are lost with it. iCloud keeps them encrypted and shares them with your other devices.")
                 .font(.subheadline)
             let buttons = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:12)) : AnyLayout(HStackLayout(spacing:12))
             buttons {
@@ -110,7 +135,7 @@ struct AccountListView: View {
 
     private var empty: some View {
         ScrollView {
-            Group { if model.awaitsAccounts { coming } else { first } }.padding(.top,24)
+            Group { if model.awaitsAccounts { coming } else { first } }.padding(.top,24).column()
         }
         .scrollBounceBehavior(model.syncing ? .always : .basedOnSize)      // or there is nothing to pull
         .refreshable { await refresh() }

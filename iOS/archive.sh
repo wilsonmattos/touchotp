@@ -149,6 +149,11 @@ examine() {         # examine <app> <dSYM> <version> <signed|unsigned>
     is CFBundleShortVersionString "$3"
     is CFBundleVersion "${3##*.}"
     is CFBundleSupportedPlatforms:0 iPhoneOS
+    # 1 is the iPhone and 2 the iPad.
+    is UIDeviceFamily:0 1
+    is UIDeviceFamily:1 2
+    is UIDeviceFamily:2 ""
+    is UIRequiresFullScreen ""
     is CFBundleURLTypes:0:CFBundleURLSchemes:0 otpauth
     is CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName AppIcon
     for key in NSFaceIDUsageDescription NSCameraUsageDescription; do
@@ -157,7 +162,7 @@ examine() {         # examine <app> <dSYM> <version> <signed|unsigned>
     # The app declares that it uses only exempt encryption.
     [ "$(plutil -extract ITSAppUsesNonExemptEncryption raw -expect bool "$info" 2>/dev/null || true)" = false ] ||
         fail "the app does not declare ITSAppUsesNonExemptEncryption as false, so every build would wait for an answer in TestFlight."
-    [ "$(lipo -archs "$file")" = arm64 ] || fail "the app is not built for the iPhone only."
+    [ "$(lipo -archs "$file")" = arm64 ] || fail "the app is not built for the iPhone and iPad alone."
 
     # The finished app has no symbol names left, so demo code is looked up in
     # the symbols that were saved from the very same build.

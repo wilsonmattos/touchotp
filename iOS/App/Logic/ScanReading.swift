@@ -10,6 +10,9 @@ struct ScanReading: Equatable {
         case several = "Several QR codes are in view. Point at one setup QR code"
         case other = "That is not a setup QR code. Point at one setup QR code"
     }
+    // Beside another app iPadOS gives nobody the camera.
+    static var crowded: (title: String,text: String) { ("The camera needs the whole screen",
+        "\(Device.system) turns it off beside another app. Make TouchOTP fill the screen, or use one of the buttons below.") }
     // Long enough to notice a second code at the edge of the picture.
     static let steady: TimeInterval = 0.25
     static let memory: TimeInterval = 2

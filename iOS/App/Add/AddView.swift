@@ -59,7 +59,7 @@ struct AddView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+        .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() }.tint(Theme.tint).key(.cancelAction) } }
         .photosPicker(isPresented:$choosing,selection:$photo,matching:.images)
         .onChange(of:photo) { _,item in
             guard let item = item else { return }

@@ -14,7 +14,7 @@ struct DeviceCheck: Sendable {
     static let live = DeviceCheck(name:{
         let ctx = LAContext()
         _ = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,error:nil)     // biometryType is empty before this
-        return ctx.biometryType == .touchID ? "Touch ID" : "Face ID"
+        return Device.unlockName(ctx.biometryType)
     },face:{ reason in
         let ctx = LAContext()
         ctx.localizedFallbackTitle = ""         // the key does not open with a passcode, so do not offer it
@@ -31,7 +31,7 @@ struct DeviceCheck: Sendable {
     })
     private static func ask(_ ctx: LAContext,_ policy: LAPolicy,_ reason: String) async throws {
         var problem: NSError?
-        guard ctx.canEvaluatePolicy(policy,error:&problem) else { throw problem ?? Problem("This iPhone cannot check who is using it.") }
+        guard ctx.canEvaluatePolicy(policy,error:&problem) else { throw problem ?? Problem("This \(Device.name) cannot check who is using it.") }
         guard try await ctx.evaluatePolicy(policy,localizedReason:reason) else { throw LockProblem.failed }
     }
 }

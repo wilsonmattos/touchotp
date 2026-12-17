@@ -17,7 +17,7 @@ struct ConnectView: View {
         .navigationTitle("iCloud")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if isSheet { ToolbarItem(placement:.cancellationAction) { Button { model.sheet = nil } label: { Text("Close").frame(minWidth:Metrics.target,minHeight:Metrics.target) } } }
+            if isSheet { ToolbarItem(placement:.cancellationAction) { Button { model.sheet = nil } label: { Text("Close").frame(minWidth:Metrics.target,minHeight:Metrics.target) }.tint(Theme.tint).key(.cancelAction) } }
         }
     }
 }
@@ -42,6 +42,8 @@ struct ConnectView: View {
 // The welcome puts its own words above and its own button below.
 struct CloudSteps<Header: View, Footer: View>: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var width
+    private var isWide: Bool { Device.isPad && width == .regular }
     @State private var finding = CloudFinding.looking       // on screen
     @State private var latest: CloudFinding?                // what iCloud said last
     @State private var now = Connecting.shared
@@ -80,9 +82,9 @@ struct CloudSteps<Header: View, Footer: View>: View {
             ScrollView {
                 VStack(spacing:24) {
                     header
-                    Spacer(minLength:0)
+                    if !isWide { Spacer(minLength:0) }        // in a wide window the buttons stay with the words
                     state
-                    Spacer(minLength:0)
+                    if !isWide { Spacer(minLength:0) }
                     VStack(spacing:12) {
                         if let problem = now.problem { ProblemLabel(problem).frame(maxWidth:.infinity,alignment:.leading) }
                         if let step = now.wayOut { WayOutButton(step) { if let work = now.work { run(work) } } }
@@ -91,7 +93,8 @@ struct CloudSteps<Header: View, Footer: View>: View {
                     }
                 }
                 .padding(Metrics.gap)
-                .frame(maxWidth:.infinity,minHeight:space.size.height)
+                .column()
+                .frame(minHeight:space.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
@@ -128,7 +131,7 @@ struct CloudSteps<Header: View, Footer: View>: View {
                 Text("If this is your first, TouchOTP starts an encrypted backup in your iCloud.").font(.callout).foregroundStyle(Color.primary.opacity(0.8))
             }
             if waits || working { ProgressView().controlSize(.large).padding(.top,8).accessibilityLabel("Working") }
-            if slow { Text("Check that this iPhone is online.").font(.body.weight(.semibold)) }
+            if slow { Text("Check that this \(Device.name) is online.").font(.body.weight(.semibold)) }
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal:false,vertical:true)
@@ -138,7 +141,7 @@ struct CloudSteps<Header: View, Footer: View>: View {
         switch finding {
         case .looking, .downloading: EmptyView()
         case .ready:
-            BigButton("Connect",symbol:"icloud",busy:working) { run { try await model.connect(password:nil) } }
+            BigButton("Connect",symbol:"icloud",busy:working) { run { try await model.connect(password:nil) } }.key(.defaultAction)
         case .needsPassword, .asksPassword:
             if !working {
                 BigPasteButton([.plainText]) { copied in

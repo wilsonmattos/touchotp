@@ -54,13 +54,13 @@ struct SetupQRView: View {
     }
     private var bottom: some View {
         VStack(spacing:12) {
-            if case .failed = drawing { BigButton("Close") { hide() } } else {
+            if case .failed = drawing { BigButton("Close") { hide() }.key(.cancelAction) } else {
                 TimelineView(.periodic(from:opened,by:1)) { clock in
                     let left = min(Self.lifetime,max(1,Self.lifetime-Int(clock.date.timeIntervalSince(opened)+0.01)))
                     Text(left == 1 ? "Hides in 1 second" : "Hides in \(left) seconds").font(.headline).monospacedDigit()
                         .multilineTextAlignment(.center)
                 }
-                BigButton("Hide Now") { hide() }
+                BigButton("Hide Now") { hide() }.key(.cancelAction)
             }
         }
         .padding(Metrics.gap)

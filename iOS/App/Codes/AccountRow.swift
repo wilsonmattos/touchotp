@@ -1,14 +1,16 @@
 import SwiftUI
 
-// Touching the row anywhere copies. Only the button at its end opens the account.
+// Touching the row anywhere copies. Only the button at its end opens the account,
+// except in a wide window, where the account has its own place.
 struct AccountRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.hasRoom) private var hasRoom
     let account: Account
     private var large: Bool { type.isAccessibilitySize }
     var body: some View {
         LiveCode(account.token) { code,left in
-            Button { model.copyCode(account) } label: {
+            Button { copy() } label: {
                 face(code,left).frame(maxWidth:.infinity,minHeight:Metrics.row,alignment:.leading)
             }
                 .buttonStyle(RowStyle())
@@ -18,6 +20,11 @@ struct AccountRow: View {
         }
         .overlay(alignment:large ? .topTrailing : .trailing) { details }
         .alignmentGuide(.listRowSeparatorLeading) { _ in large ? Metrics.gap : Metrics.gap+44+12 }
+    }
+    // Beside the list there is room to show it too.
+    private func copy() {
+        model.copyCode(account)
+        if hasRoom { model.path = [account.id] }
     }
     @ViewBuilder private func face(_ code: String,_ left: Int) -> some View {
         if large {
@@ -86,5 +93,6 @@ private struct RowStyle: ButtonStyle {
         configuration.label
             .background(configuration.isPressed ? Color.primary.opacity(0.1) : .clear)
             .contentShape(Rectangle())
+            .hoverEffect(.highlight)
     }
 }

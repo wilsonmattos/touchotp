@@ -25,13 +25,13 @@ struct TrashView: View {
         // Down here, because a button in the title bar takes touches on 44 points at most.
         .safeAreaInset(edge:.bottom,spacing:0) {
             if isSheet {
-                BigButton("Done",kind:.plain) { model.sheet = nil }
+                BigButton("Done",kind:.plain) { model.sheet = nil }.key(.cancelAction,when:!asks)
                     .padding(.horizontal,Metrics.gap).padding(.vertical,12)
                     .background(Color(uiColor:.systemGroupedBackground))
             }
         }
         .alert(question?.title ?? "",isPresented:$asks,presenting:question) { shown in
-            Button("Cancel",role:.cancel) {}
+            Button("Cancel",role:.cancel) {}.takesReturn()
             Button(shown.button) { erase(shown) }
         } message: { Text($0.text(syncing:model.syncing)) }
         .onChange(of:model.isOpen) { _,open in if !open { asks = false } }

@@ -52,7 +52,7 @@ private final class Owned: @unchecked Sendable {
             return true
         }),clock:{ ticks.next() },pace:0.005,limit:1,faces:faces)
         let blank = DeviceFile(version:1,wrapped:Data("not a real key".utf8),peer:Data(repeating:4,count:65),box:Data())
-        let service = DeviceVaultService(cloud:cloud,folder:folder,check:DeviceCheck(name:{ "Face ID" },face:{ _ in { file in
+        let service = DeviceVaultService(cloud:cloud,folder:folder,check:DeviceCheck(name:{ Device.unlockName(Device.isPad ? .touchID : .faceID) },face:{ _ in { file in
             if let no = self.keyProblem { throw no }
             guard FileManager.default.fileExists(atPath:file.path) else { return (nil,blank,key) }
             let raw = try readLimited(file)
@@ -160,6 +160,24 @@ enum FaceTests { @MainActor static func run() async {
         phone.face = "owner"                // the added face was removed again
         let m = try await phone.app()
         try expect(sites(m) == ["Harbor"],"the old enrollment no longer opens: \(m.phase)")
+    }
+    await test("T-271 a finger added to an iPad opens nothing until the password is given") {
+        Device.isPad = true
+        defer { Device.isPad = false }
+        let pad = try await Owned.new()
+        try await pad.connected()
+        pad.face = "the owner's finger and another"
+        let m = try await pad.app()
+        try expect(m.phase == .locked(.newFace) && m.unlockName == "Touch ID","\(m.phase), \(m.unlockName)")
+        try await showsNothing(m,"asked")
+        try expect(LockProblem.newFace.words(m.unlockName)?.title == "Touch ID changed on this iPad","\(LockProblem.newFace.words(m.unlockName)?.title ?? "")")
+        try await refuses("a wrong password was taken") { try await m.prove(planted) }
+        try await showsNothing(m,"after a wrong password")
+        try await m.prove(password)
+        try expect(sites(m) == ["Harbor"],"the right password gave \(sites(m))")
+        try await close(m)
+        let next = try await pad.app()
+        try expect(sites(next) == ["Harbor"],"asked again for the same fingers: \(next.phase)")
     }
     await test("T-140 the trash waits for the password too") {
         let phone = try await Owned.new()
@@ -497,6 +515,11 @@ enum FaceTests { @MainActor static func run() async {
     await test("T-159 no page before unlocking says where on this iPhone the password may be") {
         let pages = [LockProblem.newFace.words("Face ID")?.text,CloudFinding.asksPassword(2).text,CloudFinding.needsPassword(2).text]
         for text in pages.compactMap({ $0 }) { try expect(!text.lowercased().contains("password manager") && text.contains("Your Mac shows it"),text) }
+        // An iPad's owner may have no Mac. The iPhone is no more on the iPad than the Mac is.
+        Device.isPad = true
+        let wide = [LockProblem.newFace.words("Touch ID")?.text,CloudFinding.asksPassword(2).text,CloudFinding.needsPassword(2).text]
+        Device.isPad = false
+        for text in wide.compactMap({ $0 }) { try expect(!text.lowercased().contains("password manager") && text.contains("Your Mac or iPhone shows it") && !text.contains("this iPad shows"),text) }
         // And who is told to store a password hears where not to.
         var told = 0
         for (file,count) in [("Logic/AppModel.swift",1),("Setup/BackupPasswordView.swift",1),("Vault/ExportBackupView.swift",1)] {

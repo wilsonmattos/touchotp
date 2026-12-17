@@ -51,6 +51,7 @@ struct AccountForm: View {
             .safeAreaInset(edge:.bottom,spacing:0) {
                 BigButton("Save",busy:saving) { start() }
                     .disabled(warning != nil)
+                    .key(.defaultAction,when:!leaving)
                     .padding(.horizontal,Metrics.gap).padding(.vertical,12)
                     .background(.bar)
             }
@@ -74,11 +75,11 @@ struct AccountForm: View {
         .navigationBarBackButtonHidden()
         .toolbar {
             ToolbarItem(placement:.cancellationAction) {
-                Button(leaveTitle) { if draft.hasWork { spot = nil; leaving = true } else { leave() } }.disabled(saving)
+                Button(leaveTitle) { if draft.hasWork { spot = nil; leaving = true } else { leave() } }.disabled(saving).tint(Theme.tint).key(.cancelAction,when:!leaving)
             }
         }
         .alert(draft.isEdit ? "Discard your changes?" : "Discard this account?",isPresented:$leaving) {
-            Button("Keep Editing",role:.cancel) {}
+            Button("Keep Editing",role:.cancel) {}.takesReturn()
             Button("Discard") { leave() }
         } message: { Text("Nothing has been saved yet.") }
         .task {

@@ -5,16 +5,18 @@ import SwiftUI
 struct LockView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.horizontalSizeClass) private var width
+    private var isWide: Bool { Device.isPad && width == .regular }
     @State private var asks = false
     @State private var typed = ""          // here, so it is still there after a look in another app for the rest
     private var problem: LockProblem? {
         if case .locked(let problem) = model.phase { return problem } else { return nil }
     }
-    private var step: LockStep { problem?.step ?? .unlock }
+    private var step: LockStep { problem?.step(with:model.unlockName) ?? .unlock }
     var body: some View {
         Group { if problem == .newFace { NewFaceView(typed:$typed) { asks = true } } else { usual } }
             .alert("Start again without these accounts?",isPresented:$asks) {
-                Button("Cancel",role:.cancel) {}
+                Button("Cancel",role:.cancel) {}.takesReturn()
                 Button("Start Again") { Task { await model.startAgain() } }
             } message: {
                 Text(problem == .newFace ? "The old file is kept, but TouchOTP cannot open it again. You then need the backup password for iCloud, a backup file, or a new setup QR code from each website."
@@ -40,23 +42,31 @@ struct LockView: View {
                         .padding(.top,8)
                         .accessibilityElement(children:.combine)
                     }
+                    if isWide { buttons.padding(.top,24) }       // with the words, not at the far end of an iPad
                 }
                 .multilineTextAlignment(.center)
                 .padding(24)
-                .frame(maxWidth:.infinity,minHeight:space.size.height)      // centered while it fits
+                .column()
+                .frame(minHeight:space.size.height)      // centered while it fits
             }
             .scrollBounceBehavior(.basedOnSize)
         }
         .safeAreaInset(edge:.bottom) {
-            VStack(spacing:Metrics.gap) {
-                BigButton(step.title,symbol:step.symbol(model.unlockName),busy:model.phase == .unlocking,action:go)
-                if problem?.mayStartAgain == true {
-                    BigButton(LockStep.startAgain.title,symbol:LockStep.startAgain.symbol(model.unlockName),kind:.plain) { asks = true }
-                }
+            if !isWide {
+                buttons
+                    .padding(.horizontal,24)
+                    .padding(.vertical,Metrics.gap)
+                    .background(Color(uiColor:.systemBackground))
             }
-            .padding(.horizontal,24)
-            .padding(.vertical,Metrics.gap)
-            .background(Color(uiColor:.systemBackground))
+        }
+    }
+    private var buttons: some View {
+        VStack(spacing:Metrics.gap) {
+            BigButton(step.title,symbol:step.symbol(model.unlockName),busy:model.phase == .unlocking,action:go)
+                .key(.defaultAction,when:!asks && model.notice == nil)
+            if problem?.mayStartAgain == true {
+                BigButton(LockStep.startAgain.title,symbol:LockStep.startAgain.symbol(model.unlockName),kind:.plain) { asks = true }
+            }
         }
     }
     private func go() {

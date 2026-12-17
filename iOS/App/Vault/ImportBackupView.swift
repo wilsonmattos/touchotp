@@ -21,7 +21,7 @@ struct ImportBackupView: View {
             .navigationTitle("Import Backup")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if model.sheet == .restore { ToolbarItem(placement:.cancellationAction) { Button { model.sheet = nil } label: { Text("Close").frame(minWidth:Metrics.target,minHeight:Metrics.target) } } }
+                if model.sheet == .restore { ToolbarItem(placement:.cancellationAction) { Button { model.sheet = nil } label: { Text("Close").frame(minWidth:Metrics.target,minHeight:Metrics.target) }.tint(Theme.tint).key(.cancelAction) } }
             }
             .fileImporter(isPresented:$choosing,allowedContentTypes:[.touchOTPBackup,.data]) { result in
                 switch result {
@@ -75,7 +75,7 @@ struct ImportBackupView: View {
         BackupPage {
             if new == 0 {
                 Text("No new accounts").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text(accounts.isEmpty ? "This backup is empty." : "Every account in this backup is already on this iPhone.")
+                Text(accounts.isEmpty ? "This backup is empty." : "Every account in this backup is already on this \(Device.name).")
             } else {
                 Text("Import \(count(new))?").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Text("Accounts you already have are skipped. Nothing is replaced.")

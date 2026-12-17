@@ -423,7 +423,7 @@ struct Banner: Equatable, Sendable {
         Task {
             try? await Task.sleep(for:.seconds(0.8))        // iOS ends an app whose alert is on a page that closes
             guard turn == visit, isOpen, syncing, notice == nil else { return }
-            notice = Notice(title:Self.advice,text:"TouchOTP made one for you, and asks for it if \(unlockName) on this iPhone changes. Tap Settings, then Show Backup Password. Save it in a password manager that has its own password, not in Apple Passwords on this iPhone.")
+            notice = Notice(title:Self.advice,text:"TouchOTP made one for you, and asks for it if \(unlockName) on this \(Device.name) changes. Tap Settings, then Show Backup Password. Save it in a password manager that has its own password, not in Apple Passwords on this \(Device.name).")
         }
     }
     // Accounts that left the list because iCloud was turned on. Nobody would look for them in
@@ -464,7 +464,7 @@ struct Banner: Equatable, Sendable {
     }
     func turnOffCloud() async throws {                      // asks for Face ID
         // confirm has already said what went wrong, so a "no" is a cancel here.
-        guard await confirm("Turn off iCloud on this iPhone") else { throw LockProblem.canceled }
+        guard await confirm("Turn off iCloud on this \(Device.name)") else { throw LockProblem.canceled }
         try await openSession().disconnect()
         UserDefaults.standard.removeObject(forKey:Self.adviceKey)
         declineCloud()                                      // that was a no, so do not ask again
@@ -532,6 +532,7 @@ struct Banner: Equatable, Sendable {
     }
     func feel(_ haptic: Haptic) { services.phone.feel(haptic) }
     func openSettings() { services.phone.openSettings() }
+    func openPage(_ url: URL) { services.phone.openPage(url) }
     // For a page that shows its errors itself. nil for a cancel.
     func reason(_ error: Error) -> String? {
         if isCancellation(error) { return nil }
@@ -539,13 +540,13 @@ struct Banner: Equatable, Sendable {
         return error.localizedDescription
     }
     // The button that belongs beside that reason, if one helps.
-    func wayOut(_ error: Error) -> LockStep? { (error as? LockProblem)?.wayOut }
+    func wayOut(_ error: Error) -> LockStep? { (error as? LockProblem)?.wayOut(with:unlockName) }
     // An alert over whatever is in front. Nothing at all for a cancel.
     func explain(_ error: Error,_ title: String) {
         if isCancellation(error) { return }
         if let problem = error as? LockProblem {
             guard let words = problem.words(unlockName) else { return }
-            notice = Notice(title:words.title,text:words.text,wayOut:problem.wayOut)
+            notice = Notice(title:words.title,text:words.text,wayOut:problem.wayOut(with:unlockName))
         } else { notice = Notice(title:title,text:error.localizedDescription) }
         services.phone.feel(.warning)
     }

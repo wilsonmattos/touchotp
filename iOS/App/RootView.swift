@@ -9,19 +9,21 @@ struct RootView: View {
             case .starting: Color(uiColor:.systemBackground).ignoresSafeArea()
             case .welcome: NavigationStack { WelcomeView() }
             case .locked, .unlocking, .open:
-                NavigationStack(path:$model.path) {
-                    AccountListView().navigationDestination(for:UUID.self) { AccountDetailView(id:$0) }
+                if Device.isPad { WideView() } else {
+                    NavigationStack(path:$model.path) {
+                        AccountListView().navigationDestination(for:UUID.self) { AccountDetailView(id:$0) }
+                    }
+                    // iOS places the search field once. Added to a list that was empty before,
+                    // it would float over the codes, so the first account gets a new stack.
+                    .id(model.isOpen && model.accounts.isEmpty && model.path.isEmpty)
                 }
-                // iOS places the search field once. Added to a list that was empty before,
-                // it would float over the codes, so the first account gets a new stack.
-                .id(model.isOpen && model.accounts.isEmpty && model.path.isEmpty)
             }
         }
-        .tint(Theme.tint)
+        .tint(Theme.ofViews)
         .messages(when:model.sheet == nil && !model.showsCover)
         .sheet(item:$model.sheet) { sheet in
             NavigationStack { page(sheet) }
-                .tint(Theme.tint)
+                .tint(Theme.ofViews)
                 .messages(when:!model.showsCover)
         }
         .task {
@@ -92,6 +94,7 @@ private struct Messages: ViewModifier {
                         .background(Theme.fill,in:RoundedRectangle(cornerRadius:22,style:.continuous))
                         .shadow(color:.black.opacity(0.2),radius:8,y:3)
                         .padding(.horizontal,Metrics.gap)
+                        .column()
                         .allowsHitTesting(false)
                         .transition(still ? .opacity : .move(edge:.top).combined(with:.opacity))
                         .id(banner.id)

@@ -22,10 +22,16 @@ import UIKit
         let window = UIWindow(windowScene:scene)
         window.windowLevel = .alert+1
         window.backgroundColor = .systemBackground      // opaque even before the first drawing
-        window.rootViewController = UIHostingController(rootView:CoverView().environment(model))
+        window.rootViewController = UIHostingController(rootView:CoverView().environment(model).environment(\.isCover,true))
         self.window = window
+        if Device.isPad { (main.tintColor,window.tintColor) = (Theme.window,Theme.window) }
         let touches = TouchWatcher { [weak model] in model?.touched() }
         main.addGestureRecognizer(touches)
+        if Device.isPad {       // somebody who reads with a pointer is there, too
+            let pointer = UIHoverGestureRecognizer(target:touches,action:#selector(TouchWatcher.moved))
+            pointer.delegate = touches
+            main.addGestureRecognizer(pointer)
+        }
         listen(scene)
         switch scene.activationState {
         case .foregroundActive: model.moved(to:.active)
@@ -74,6 +80,7 @@ import UIKit
             main.makeKey()
         }
         window.isHidden = !needed                   // a hidden window lets every touch through
+        if needed && Device.isPad { window.makeKey() }      // or the keyboard still works on the page behind it
         main.accessibilityElementsHidden = needed
         if needed { window.layoutIfNeeded() }
         UIAccessibility.post(notification:.screenChanged,argument:nil)
@@ -100,7 +107,7 @@ private struct CoverView: View {
                 AppMark(size:96)
             }
         }
-        .tint(Theme.tint)
+        .tint(Theme.ofViews)
         .messages(when:model.showsCover && ready)
         // An alert is lost when its window is only just appearing.
         .task(id:model.showsCover) {
@@ -123,6 +130,7 @@ private final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
         delaysTouchesEnded = false
         delegate = self
     }
+    @objc func moved() { seen() }
     override func touchesBegan(_ touches: Set<UITouch>,with event: UIEvent) {
         seen()
         state = .failed

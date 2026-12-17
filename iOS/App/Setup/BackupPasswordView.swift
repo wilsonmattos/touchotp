@@ -28,8 +28,8 @@ struct BackupPasswordView: View {
                 .accessibilityLabel("Backup password")
                 .accessibilityValue(password.map(String.init).joined(separator:" "))
                 .privacySensitive()
-            Text("This locks your TouchOTP files in iCloud. It is not your Apple password. You need it when \(model.unlockName) on this iPhone changes, or if you ever lose your Apple account.")
-            Text("Save it in a password manager that has its own password, not in Apple Passwords on this iPhone. Anyone who knows your iPhone passcode can open that.")
+            Text("This locks your TouchOTP files in iCloud. It is not your Apple password. You need it when \(model.unlockName) on this \(Device.name) changes, or if you ever lose your Apple account.")
+            Text("Save it in a password manager that has its own password, not in Apple Passwords on this \(Device.name). Anyone who knows your \(Device.name) passcode can open that.")
             BigButton("Copy",symbol:"doc.on.doc") { model.copy(password,saying:"Copied for 30 seconds") }
             Text("This screen hides itself after two minutes.").font(.callout).foregroundStyle(Color.primary.opacity(0.8))
         }

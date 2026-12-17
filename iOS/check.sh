@@ -1,7 +1,7 @@
 #!/bin/bash
-# Checks the iPhone app without building, signing or starting it.
+# Checks the iPhone and iPad app without building, signing or starting it.
 #   bash iOS/check.sh                                                   every check
-#   bash iOS/check.sh debug|release|demo|red|dashes|private|layers|icon|reasons|version   one of them
+#   bash iOS/check.sh debug|release|demo|red|dashes|private|layers|icon|reasons|version|devices   one of them
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode.app/Contents/Developer ]; then
@@ -96,9 +96,22 @@ LIST
         wrong="$(grep -o 'MARKETING_VERSION = [^;]*' iOS/TouchOTP.xcodeproj/project.pbxproj | grep -vxF "MARKETING_VERSION = $line" || true)"
         [ -z "$wrong" ] && grep -q MARKETING_VERSION iOS/TouchOTP.xcodeproj/project.pbxproj || fail "version: the Mac app is $line and the iPhone project says $wrong"
         none version "the build number; the version already ends with it" 'CFBundleVersion' "${app[@]}" ;;
-    *) echo "Usage: bash iOS/check.sh [debug|release|demo|red|dashes|private|layers|icon|reasons|version]" >&2; exit 2 ;;
+    devices)
+        # Upright on the iPhone, every way round on the iPad, and never on a Mac: that has its own app.
+        local project=iOS/TouchOTP.xcodeproj/project.pbxproj plist=iOS/Config/Info.plist setting count
+        for setting in 'TARGETED_DEVICE_FAMILY = "1,2"' 'SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO' 'SUPPORTS_MACCATALYST = NO' 'SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"'; do
+            count="$(grep -cF "${setting%% =*} = " "$project" || true)"
+            [ "$count" = 2 ] && [ "$(grep -cF "$setting;" "$project" || true)" = 2 ] || fail "devices: the project must say $setting for Debug and Release, and nothing else"
+        done
+        [ "$(plutil -extract UISupportedInterfaceOrientations json -o - "$plist")" = '["UIInterfaceOrientationPortrait"]' ] || fail "devices: the iPhone app must stay upright"
+        for setting in Portrait PortraitUpsideDown LandscapeLeft LandscapeRight; do
+            plutil -extract UISupportedInterfaceOrientations~ipad json -o - "$plist" | grep -q "\"UIInterfaceOrientation$setting\"" || fail "devices: the iPad app must turn to $setting"
+        done
+        # With this an iPad would show the app only on the whole screen.
+        if grep -q UIRequiresFullScreen "$plist"; then fail "devices: the iPad app must work beside other apps"; fi ;;
+    *) echo "Usage: bash iOS/check.sh [debug|release|demo|red|dashes|private|layers|icon|reasons|version|devices]" >&2; exit 2 ;;
     esac
     echo "ok     $1"
 }
-if [ $# = 0 ]; then set -- red dashes private layers icon reasons version debug release demo; fi
+if [ $# = 0 ]; then set -- red dashes private layers icon reasons version devices debug release demo; fi
 for word in "$@"; do check "$word"; done

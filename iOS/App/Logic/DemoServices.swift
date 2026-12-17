@@ -27,6 +27,8 @@ enum Demo {
     static var screen: DemoScreen? { UserDefaults.standard.string(forKey:"screen").flatMap(DemoScreen.init) }
     // -link otpauth://…: as if iOS had handed the app this link.
     static var link: URL? { UserDefaults.standard.string(forKey:"link").flatMap { URL(string:$0) } }
+    // -touch YES: a device with Touch ID, as most iPads are. No simulator says so by itself.
+    static var touch: Bool { UserDefaults.standard.bool(forKey:"touch") }
     // The backup password of the made-up Macs.
     static let password = "DEMQ2-DEMR3-DEMS4-DEMT5-DEMU6-DEMV7"
     static let salt = Data(SHA256.hash(data:Data("demo-salt".utf8)))
@@ -186,7 +188,7 @@ final class DemoVault: VaultService, @unchecked Sendable {
         set { lock.withLock { saved = newValue } }
     }
     var exists: Bool { body != nil }
-    var unlockName: String { "Face ID" }
+    var unlockName: String { Demo.touch ? "Touch ID" : "Face ID" }
     func open(_ reason: String) async throws -> any VaultSession {
         // "locked" stays at the question, as if nobody looked at the phone.
         if lock.withLock({ let first = waits; waits = false; return first }) {

@@ -15,7 +15,7 @@ struct EditView: View {
                 AccountForm(draft,leave:"Cancel",warning:gone ? goneText : nil,save:save) { dismiss() }
             } else if gone {
                 EmptyState("Nothing to edit",symbol:"person.crop.circle.badge.questionmark",text:goneText) {
-                    BigButton("Close") { dismiss() }
+                    BigButton("Close") { dismiss() }.key(.cancelAction)
                 }
             } else { Color(uiColor:.systemGroupedBackground).ignoresSafeArea() }
         }
