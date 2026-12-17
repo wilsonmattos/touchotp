@@ -1,0 +1,24 @@
+name: Get help
+description: Ask a question about TouchOTP on iPhone, iPad or Mac
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never post setup keys, QR codes, codes, passwords or backup files, or a picture that shows them.** Everybody can read this page.
+
+        The [support page](https://wilsonmattos.github.io/touchotp/support.html) answers common questions. For a security problem, use the private report link instead.
+  - type: dropdown
+    id: device
+    attributes: { label: Which device?, options: [iPhone, iPad, Mac, Several] }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: TouchOTP version, description: At the bottom of Settings, placeholder: 1.6.25 }
+  - type: input
+    id: system
+    attributes: { label: System version, placeholder: iOS 18.5 or macOS 15.5 }
+  - type: textarea
+    id: question
+    attributes: { label: What do you need help with?, description: Leave out account names that you want to keep private. }
+    validations: { required: true }
