@@ -14,41 +14,57 @@ func expect(_ test: Bool,_ message: String) {
 func rejects(_ body: () throws -> Void) {
     do { try body(); fatalError("Expected rejection") } catch { checks += 1 }
 }
+// Every name starts with a fixed test number, such as T-161. With a number on the command
+// line only its checks run, and it is a failure when there are none.
+let wanted = CommandLine.arguments.dropFirst().first { $0.hasPrefix("T-") }
+func group(_ name: String,_ body: () throws -> Void) rethrows {
+    if let wanted = wanted, !name.hasPrefix(wanted+" ") { return }
+    let before = checks
+    try body()
+    expect(checks > before,"\(name): checks nothing")
+    if wanted != nil { print("ok    ",name) }
+}
 func runSyncTests(_ merged: [Account],_ k: SymmetricKey,_ header: Data) throws {
     // Several Macs sharing one folder.
     func record(_ name: String,_ byte: UInt8) -> Account { Account(site:name,username:"u",url:"",tags:"",notes:"",token:Token(key:Data(repeating:byte,count:20))) }
     func shared(_ a: [Account],_ s: SyncState) -> SharedBody { SharedBody(accounts:a,marks:s.marks,gone:s.gone) }
+    // Without a trash the rules give exactly what earlier versions give.
+    func merge2(_ a: [Account],_ s: SyncState,with others: [SharedBody]) throws -> ([Account],SyncState) {
+        let now = try Sync.merge(VaultBody(accounts:a,sync:s),with:others,now:Trash.began), then = try Earlier.merge(a,s,with:others)
+        expect(now.accounts == then.0 && now.sync == then.1,"same result as earlier versions")
+        return (now.accounts,now.sync!)
+    }
     let secret = Sync.newPassword(), salt = Sync.newSalt()
     try Backup.checkPassword(secret)
     expect(secret.count == 35 && secret != Sync.newPassword(),"generated password")
     var a1 = [record("One",1),record("Two",2)]
     var s1 = Sync.record(a1,over:[],in:SyncState(password:secret,salt:salt))
-    var (a2,s2) = try Sync.merge([],SyncState(password:secret,salt:salt),with:[shared(a1,s1)])
+    var (a2,s2) = try merge2([],SyncState(password:secret,salt:salt),with:[shared(a1,s1)])
     expect(Set(a2) == Set(a1) && s2.marks == s1.marks,"second Mac receives everything")
-    expect(try Sync.merge(a1,s1,with:[shared(a2,s2)]) == (a1,s1),"nothing new, nothing changes")
+    expect(try merge2(a1,s1,with:[shared(a2,s2)]) == (a1,s1),"nothing new, nothing changes")
     // Remove on one Mac, edit and add on the other.
     let removed = a1[0].id, edited = a1[1].id
     var next = a1.filter { $0.id != removed }
     s1 = Sync.record(next,over:a1,in:s1); a1 = next
     next = a2; next[next.firstIndex { $0.id == edited }!].tags = "new"; next.append(record("Three",3))
     s2 = Sync.record(next,over:a2,in:s2); a2 = next
-    let m1 = try Sync.merge(a1,s1,with:[shared(a2,s2)]), m2 = try Sync.merge(a2,s2,with:[shared(a1,s1)])
+    let m1 = try merge2(a1,s1,with:[shared(a2,s2)]), m2 = try merge2(a2,s2,with:[shared(a1,s1)])
     let sameList = Set(m1.0) == Set(m2.0), sameMarks = m1.1.marks == m2.1.marks && m1.1.gone == m2.1.gone
     expect(sameList && sameMarks,"both Macs agree")
     let goneOne = !m1.0.contains { $0.id == removed }, tag = m1.0.first { $0.id == edited }?.tags
     expect(m1.0.count == 2 && goneOne && tag == "new","removal and edit both arrive")
-    expect(try Sync.merge(m1.0,m1.1,with:[shared([record("One",1)],SyncState(password:"",salt:salt)),shared(a2,s2)]) == m1,"an old file cannot undo newer changes")
+    expect(try merge2(m1.0,m1.1,with:[shared([record("One",1)],SyncState(password:"",salt:salt)),shared(a2,s2)]) == m1,"an old file cannot undo newer changes")
     // An edit made after seeing more changes outranks a stale removal.
     var s3 = m1.1, a3 = m1.0
     a3[0].notes = "later"; s3 = Sync.record(a3,over:m1.0,in:s3)
     var stale = m2.1; stale.gone[a3[0].id] = Mark(count:1,device:UUID()); stale.marks[a3[0].id] = nil
-    expect(try Sync.merge(a3,s3,with:[shared(m2.0.filter { $0.id != a3[0].id },stale)]).0.contains(a3[0]),"newer edit survives older removal")
+    expect(try merge2(a3,s3,with:[shared(m2.0.filter { $0.id != a3[0].id },stale)]).0.contains(a3[0]),"newer edit survives older removal")
     // The same account imported separately on each Mac becomes one entry.
     let twinA = record("Twin",9), twinB: Account = { var x = twinA; x.id = UUID(); x.icon = Data([1]); return x }()
     let tA = Sync.record([twinA],over:[],in:SyncState(password:secret,salt:salt)), tB = Sync.record([twinB],over:[],in:SyncState(password:secret,salt:salt))
-    let wA = try Sync.merge([twinA],tA,with:[shared([twinB],tB)]), wB = try Sync.merge([twinB],tB,with:[shared([twinA],tA)])
+    let wA = try merge2([twinA],tA,with:[shared([twinB],tB)]), wB = try merge2([twinB],tB,with:[shared([twinA],tA)])
     expect(wA.0.count == 1 && wA.0 == wB.0 && wA.0[0].icon == Data([1]),"twins collapse the same way on both")
-    let again = try Sync.merge(wA.0,wA.1,with:[shared(wB.0,wB.1)]).0, old = try Sync.merge(wA.0,wA.1,with:[shared([twinA],tA),shared([twinB],tB)]).0
+    let again = try merge2(wA.0,wA.1,with:[shared(wB.0,wB.1)]).0, old = try merge2(wA.0,wA.1,with:[shared([twinA],tA),shared([twinB],tB)]).0
     expect(again == wA.0 && old == wA.0,"twins stay collapsed")
     // Random edits on three Macs always settle on the same answer.
     var seed: UInt64 = 42
@@ -56,7 +72,7 @@ func runSyncTests(_ merged: [Account],_ k: SymmetricKey,_ header: Data) throws {
     var macs: [([Account],SyncState)] = (0..<3).map { _ in ([],SyncState(password:secret,salt:salt)) }
     for step in 0..<400 {
         let i = roll(3)
-        if roll(3) == 0 { macs[i] = try Sync.merge(macs[i].0,macs[i].1,with:macs.enumerated().filter { $0.offset != i && roll(4) > 0 }.map { shared($0.element.0,$0.element.1) }); continue }
+        if roll(3) == 0 { macs[i] = try merge2(macs[i].0,macs[i].1,with:macs.enumerated().filter { $0.offset != i && roll(4) > 0 }.map { shared($0.element.0,$0.element.1) }); continue }
         var list = macs[i].0
         switch roll(3) {
         case 0: var r = record("S\(step)",UInt8(step % 251)); r.notes = "\(step)"; list.append(r)
@@ -65,7 +81,7 @@ func runSyncTests(_ merged: [Account],_ k: SymmetricKey,_ header: Data) throws {
         }
         macs[i].1 = Sync.record(list,over:macs[i].0,in:macs[i].1); macs[i].0 = list
     }
-    for _ in 0..<2 { for i in 0..<3 { macs[i] = try Sync.merge(macs[i].0,macs[i].1,with:macs.enumerated().filter { $0.offset != i }.map { shared($0.element.0,$0.element.1) }) } }
+    for _ in 0..<2 { for i in 0..<3 { macs[i] = try merge2(macs[i].0,macs[i].1,with:macs.enumerated().filter { $0.offset != i }.map { shared($0.element.0,$0.element.1) }) } }
     let sets = macs.map { Set($0.0) }
     expect(!sets[0].isEmpty && sets[0] == sets[1] && sets[1] == sets[2],"three Macs settle")
     expect(macs[0].1.marks == macs[2].1.marks,"three Macs agree on changes")
@@ -94,13 +110,988 @@ func runSyncTests(_ merged: [Account],_ k: SymmetricKey,_ header: Data) throws {
     // Bringing a removed account back from a copy also brings it back elsewhere.
     let lost = record("Lost",4), full = Sync.record([lost],over:[],in:SyncState(password:secret,salt:salt)), emptied = Sync.record([],over:[lost],in:full)
     let restored = try merge([lost],into:[]), after = Sync.record(restored,over:[],in:emptied)
-    expect(try Sync.merge([],emptied,with:[shared(restored,after)]).0 == [lost],"restore wins over the earlier removal")
+    expect(try merge2([],emptied,with:[shared(restored,after)]).0 == [lost],"restore wins over the earlier removal")
     // Vaults: the plain list is unchanged until sync is on.
     let synced = VaultBody(accounts:m1.0,sync:m1.1)
     expect(try decodeBody(encodeBody(synced,key:k,aad:header),key:k,aad:header) == synced,"vault keeps sync state")
     expect(try decodeBody(encodeVault(merged,key:k,aad:header),key:k,aad:header) == VaultBody(accounts:merged,sync:nil),"earlier vault opens")
     expect(try decodeVault(encodeBody(VaultBody(accounts:merged,sync:nil),key:k,aad:header),key:k,aad:header) == merged,"unsynced vault still a plain list")
 }
+
+// The rules of 1.4.22 and of the first iPhone builds, word for word. They play the
+// devices without an update in the tests below. They never change.
+enum Earlier {
+    struct Body: Codable, Equatable {
+        var accounts: [Account]
+        var marks: [UUID:Mark]
+        var gone: [UUID:Mark]
+    }
+    static func record(_ entries: [Account],over old: [Account],in state: SyncState) -> SyncState {
+        var next = state
+        let mark = Mark(count:state.highest+1,device:state.device)
+        let before = Dictionary(old.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
+        for e in entries where before[e.id] != e || next.marks[e.id] == nil {
+            next.marks[e.id] = mark
+            next.gone[e.id] = nil
+        }
+        let kept = Set(entries.map(\.id))
+        for id in Set(before.keys).union(next.marks.keys) where !kept.contains(id) {
+            next.marks[id] = nil
+            next.gone[id] = mark
+        }
+        return next
+    }
+    static func merge(_ accounts: [Account],_ state: SyncState,with others: [SharedBody]) throws -> ([Account],SyncState) {
+        var live: [UUID:(Account,Mark)] = [:], gone = state.gone
+        func offer(_ a: Account,_ m: Mark) {
+            if let now = live[a.id], now.1 >= m { return }
+            live[a.id] = (a,m)
+        }
+        let zero = Mark(count:0,device:state.device)
+        for a in accounts { offer(a,state.marks[a.id] ?? zero) }
+        for body in others {
+            for a in body.accounts { if let m = body.marks[a.id] { offer(a,m) } }
+            for (id,m) in body.gone where gone[id].map({ $0 < m }) ?? true { gone[id] = m }
+        }
+        // An account is removed only by a removal newer than its last change.
+        for (id,m) in gone { if let now = live[id] { if now.1 < m { live[id] = nil } else { gone[id] = nil } } }
+        // Macs that imported the same backup have twins with different IDs. Keep one.
+        var seen: [Account:UUID] = [:]
+        for id in live.keys.sorted(by:{ $0.uuidString < $1.uuidString }) {
+            var plain = live[id]!.0
+            plain.id = zeroID
+            plain.icon = nil
+            if let first = seen[plain] {
+                if live[first]!.0.icon == nil, let icon = live[id]!.0.icon { live[first]!.0.icon = icon }
+                gone[id] = live[id]!.1
+                live[id] = nil
+            } else { seen[plain] = id }
+        }
+        // Keep this Mac's order, then add what is new.
+        let mine = Set(accounts.map(\.id))
+        let order = accounts.map(\.id).filter { live[$0] != nil } + live.keys.filter { !mine.contains($0) }.sorted { $0.uuidString < $1.uuidString }
+        var next = state
+        next.marks = live.mapValues { $0.1 }
+        next.gone = gone
+        return (try checked(order.map { live[$0]!.0 }),next)
+    }
+    private static let zeroID = UUID(uuid:(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0))
+}
+
+// One pretend device. It sees the others only through the bytes of their files.
+struct Device {
+    var body: VaultBody
+    var updated = true
+    var note: ClockNote? = nil
+    // What the rules get as the time, as DeviceVault.time does it.
+    mutating func time(_ clock: Int) -> TrashTime { let all = TrashTime.judge(clock,note); note = all.note; return all.time }
+    var file: Data {
+        guard !updated, let s = body.sync else { return try! JSONEncoder().encode(body.shared!) }
+        return try! JSONEncoder().encode(Earlier.Body(accounts:body.accounts,marks:s.marks,gone:s.gone))
+    }
+    // As both apps do it. Returns the time that the rules got, for what is done in the same visit.
+    @discardableResult mutating func visit(_ files: [Data],_ clock: Int) throws -> Int {
+        guard updated else { try open(files,clock); return clock }
+        let all = time(clock)
+        try open(files,all.now,opened:all.opened)
+        return all.now
+    }
+    // What unlocking does. An earlier version leaves the trash file beside its vault alone.
+    mutating func open(_ files: [Data],_ now: Int,opened: Int = 0) throws {
+        if updated { body = try Sync.merge(body,with:files.map { try JSONDecoder().decode(SharedBody.self,from:$0) },now:now,opened:opened); return }
+        let seen = try files.map { try JSONDecoder().decode(Earlier.Body.self,from:$0) }.map { SharedBody(accounts:$0.accounts,marks:$0.marks,gone:$0.gone) }
+        (body.accounts,body.sync) = try Earlier.merge(body.accounts,body.sync!,with:seen)
+    }
+    mutating func save(_ accounts: [Account],_ now: Int) {
+        if updated { body = Sync.change(body,to:accounts,now:now); return }
+        body.sync = Earlier.record(accounts,over:body.accounts,in:body.sync!)
+        body.accounts = accounts
+    }
+}
+
+func runTrashTests() throws {
+    let day = Trash.day, today = Trash.began+100*day, salt = Data(repeating:9,count:32)
+    func account(_ name: String) -> Account { Account(site:name,username:"u",url:"",tags:"",notes:"",token:Token(key:Data(SHA256.hash(data:Data(name.utf8))))) }
+    func state() -> SyncState { SyncState(password:"DEMO2-ONLY3-NOT45-REAL6-PASS7-WORD8",salt:salt) }
+    func connected(_ accounts: [Account],trash: [UUID:Trashed] = [:],_ now: Int? = nil) throws -> VaultBody {      // as Session.startSync does
+        try Sync.merge(VaultBody(accounts:accounts,sync:Sync.record(accounts,over:[],in:state()),trash:trash),with:[],now:now ?? today,joining:true)
+    }
+    // Turning iCloud on, as a Mac does it (marks from 1) and as a phone does it (no marks yet).
+    func join(_ body: VaultBody,_ files: [VaultBody],_ now: Int,phone: Bool = false) throws -> VaultBody {
+        let read = try files.map { try JSONDecoder().decode(SharedBody.self,from:Device(body:$0).file) }
+        return try Sync.merge(VaultBody(accounts:body.accounts,sync:phone ? state() : Sync.record(body.accounts,over:[],in:state()),trash:body.trash),with:read,now:now,joining:true)
+    }
+    func see(_ body: VaultBody,_ others: [VaultBody],_ now: Int? = nil,opened: Int = 0) throws -> VaultBody {
+        var device = Device(body:body)
+        try device.open(others.map { Device(body:$0).file },now ?? today,opened:opened)
+        return device.body
+    }
+    func earlier(_ body: VaultBody) -> VaultBody { var b = body; b.trash = [:]; return b }      // the file of a device without an update
+    func without(_ body: VaultBody,_ a: Account,_ now: Int? = nil) -> VaultBody { Sync.change(body,to:body.accounts.filter { $0.id != a.id },now:now ?? today) }
+    func tagged(_ body: VaultBody,_ a: Account,_ tag: String) -> VaultBody { Sync.change(body,to:body.accounts.map { var b = $0; if b.id == a.id { b.tags = tag }; return b },now:today) }
+    func live(_ body: VaultBody,_ a: Account) -> Bool { body.accounts.contains { $0.id == a.id } }
+    func copy(_ body: VaultBody,_ a: Account) -> Account? { body.trash[a.id]?.account }
+    var x = account("Demo X"), y = account("Demo Y")
+    x.icon = Data(repeating:3,count:500); x.notes = "kept"; y.username = "other"
+    let both = try connected([x,y]), deleted = without(both,x), second = try see(connected([]),[both])
+
+    try group("T-161 deleting moves an account to the trash") {
+        expect(deleted.accounts == [y] && copy(deleted,x) == x && deleted.trash[x.id]?.at == today && deleted.trash.count == 1,"in the trash, not in the list")
+        expect(deleted.trash[x.id]?.mark == deleted.sync?.gone[x.id] && deleted.trash[x.id]?.was == both.sync?.marks[x.id],"the record belongs to the removal")
+        expect(Sync.items(deleted,now:today).map(\.id) == [x.id] && Sync.items(deleted,now:today)[0].daysLeft == 30,"the screens get it")
+        let all = Sync.change(both,to:[],now:today)
+        expect(all.accounts.isEmpty && Set(all.trash.keys) == [x.id,y.id],"several at once")
+        let file = try JSONDecoder().decode(Earlier.Body.self,from:Device(body:deleted).file)
+        expect(file.accounts == [y] && file.gone[x.id] != nil,"an earlier version sees an ordinary removal")
+    }
+    try group("T-162 an account that was put back equals the deleted one") {
+        let back = try Sync.putBack(x.id,in:deleted,now:today)
+        expect(back.accounts == [y,x] && back.trash.isEmpty && back.sync?.gone[x.id] == nil,"every field, the icon and the ID")
+        expect(back.sync!.marks[x.id]! > deleted.sync!.gone[x.id]!,"it beats the removal")
+        rejects { _ = try Sync.putBack(x.id,in:back,now:today) }
+        rejects { _ = try Sync.putBack(UUID(),in:deleted,now:today) }
+        do { _ = try Sync.putBack(x.id,in:both,now:today) } catch { expect(error.localizedDescription == "This account is no longer in the Trash.","the words") }
+    }
+    try group("T-163 a trashed account can be put back on day 29") {
+        for body in [deleted,Sync.change(VaultBody(accounts:[x,y]),to:[y],now:today)] {
+            let late = try Sync.merge(body,with:[],now:today+29*day)
+            expect(Sync.items(late,now:today+29*day).map(\.daysLeft) == [1],"one day left")
+            expect(try Sync.putBack(x.id,in:late,now:today+30*day-1).accounts == [y,x],"up to the last second")
+        }
+    }
+    try group("T-164 a trashed account is erased at the first unlock after 30 days") {
+        for body in [deleted,Sync.change(VaultBody(accounts:[x,y]),to:[y],now:today)] {
+            expect(try copy(Sync.merge(body,with:[],now:today+30*day-1),x) == x,"not a second early")
+            let after = try Sync.merge(body,with:[],now:today+30*day)
+            expect(copy(after,x) == nil && Sync.items(after,now:today+30*day).isEmpty && after.accounts == [y],"the copy is gone")
+            expect((after.trash[x.id] != nil) == (body.sync != nil),"the note stays only where others need it")
+            expect(Sync.items(body,now:today+30*day).isEmpty,"no screen offers it, even before the file was written")
+            rejects { _ = try Sync.putBack(x.id,in:body,now:today+30*day) }
+        }
+    }
+    try group("T-165 a device that was off for weeks does not start 30 new days") {
+        let expired = try Sync.merge(deleted,with:[],now:today+31*day)
+        expect(try copy(see(second,[deleted],today+day),x) == x,"after a day it takes the copy")
+        let back = try see(second,[expired],today+35*day)
+        expect(live(second,x) && !live(back,x) && copy(back,x) == nil && back.trash[x.id]?.at == today,"live there, deleted elsewhere five weeks ago")
+        let off = try see(second,[deleted],today+day)
+        expect(try copy(Sync.merge(off,with:[],now:today+36*day),x) == nil,"in its own trash, nobody else around")
+        expect(try copy(see(expired,[off],today+36*day),x) == nil,"its old file brings nothing back")
+    }
+    try group("T-166 a clock far ahead does not empty the trash of the others") {
+        let ahead = try see(second,[deleted],today+3*365*day)
+        expect(ahead.trash[x.id] != nil && copy(ahead,x) == nil && !ahead.trash[x.id]!.erased,"it empties its own")
+        let other = try see(deleted,[ahead],today+day)
+        expect(copy(other,x) == x && other.trash[x.id]?.at == today,"the others keep theirs, with the date")
+        expect(try copy(see(ahead,[other],today+day),x) == x,"and give it back once the clock is right")
+    }
+    try group("T-167 a deletion on a clock that was reset keeps its 30 days") {
+        let reset = without(both,x,1_450_000_000)
+        expect(copy(reset,x) == x && reset.trash[x.id]?.at == 0,"no date from a wrong clock")
+        expect(Sync.items(reset,now:1_450_000_000).map(\.daysLeft) == [30],"30 days while nobody knows")
+        let dated = try Sync.merge(reset,with:[],now:today)
+        expect(dated.trash[x.id]?.at == today && copy(dated,x) == x,"its own clock, once it is right")
+        expect(try see(second,[reset],today+3*day).trash[x.id]?.at == today+3*day,"or another device sets the date")
+        let later = try see(second,[reset],today+3*day)
+        expect(try see(dated,[later],today+3*day).trash[x.id]?.at == today+3*day && see(later,[dated],today+3*day).trash[x.id]?.at == today+3*day,"two devices set one: the later counts on both")
+        let behind = try Sync.merge(deleted,with:[],now:0)
+        expect(behind == deleted,"a reset clock changes no date and erases nothing")
+        // A clock that is slow, yet later than the day this feature began. Only what the device
+        // remembers can tell.
+        let before = TrashTime.judge(today-day,TrashTime.judge(today-3*day,nil).note)
+        expect(before.time == TrashTime(now:today-day,opened:today-3*day) && before.note == ClockNote(newest:today-day,earlier:today-3*day),"open three days ago and yesterday")
+        for slow in [2,10,40,60,90] {
+            let then = TrashTime.judge(today-slow*day,before.note)
+            expect(then.time.now == 0 && then.note?.behind == today-slow*day && then.note?.newest == today-day,"\(slow) days slow: it decides nothing")
+            expect(TrashTime.judge(today-slow*day+20*day-1,then.note).time.now == (slow == 2 || slow == 10 ? today-slow*day+20*day-1 : 0),"nor some days later")
+            let right = TrashTime.judge(today,then.note)
+            expect(right.time == TrashTime(now:today,opened:today-3*day) && right.note == before.note,"once it is right everything is as before")
+            // Alone: one visit on that clock, then a deletion on it.
+            let visited = try Sync.merge(Sync.change(VaultBody(accounts:[x,y]),to:[y],now:today),with:[],now:then.time.now)
+            expect(try Sync.merge(visited,with:[],now:today+day).trash[x.id]?.at == today,"a visit takes no day")
+            let made = without(both,x,then.time.now), dated = try see(second,[made],today)
+            expect(made.trash[x.id]?.at == 0 && dated.trash[x.id]?.at == today && copy(dated,x) == x,"another device sets the date")
+            expect(try see(made,[],today).trash[x.id]?.at == today,"or this one, once its clock is right")
+        }
+        // It was ahead once and is right now. That looks the same, so nothing goes early. After 30 days it counts again.
+        let ahead = TrashTime.judge(today,TrashTime.judge(today+400*day,nil).note)
+        expect(ahead.time.now == 0 && TrashTime.judge(today+30*day-1,ahead.note).time.now == 0,"not believed at first")
+        expect(TrashTime.judge(today+30*day,ahead.note).time == TrashTime(now:today+30*day,opened:0) && TrashTime.judge(today+30*day,ahead.note).note == ClockNote(newest:today+30*day),"and then for good")
+        // A few hours back are nothing, and a day backwards is never more than two.
+        expect(TrashTime.judge(today+day,ClockNote(newest:today)).note == ClockNote(newest:today) && TrashTime.judge(today-1,ClockNote(newest:today)).time.now == 0,"written every two days")
+        expect(TrashTime.judge(1_450_000_000,before.note).time.now == 0 && TrashTime.judge(1_450_000_000,before.note).note == before.note && TrashTime.judge(0,nil).note == nil,"a reset clock leaves the note alone")
+        for odd in [ClockNote(newest:.max),ClockNote(newest:.min),ClockNote(newest:0,earlier:.max,behind:.min)] { expect(TrashTime.judge(today,odd).time == TrashTime(now:today,opened:0),"a note that makes no sense is none") }
+        expect(try JSONDecoder().decode(ClockNote.self,from:JSONEncoder().encode(ahead.note)) == ahead.note,"written and read")
+    }
+    try group("T-239 a deletion dated by a slow clock elsewhere costs no days") {
+        // That device was off for 60 days with its clock, so it cannot know. This one had the account
+        // in its list when it was open three days ago. They have shared accounts for longer than that.
+        func long(_ body: VaultBody) -> VaultBody { var b = body; b.sync!.since = today-90*day; return b }
+        let second = long(second), both = long(both)
+        let made = without(both,x,today-60*day), spent = try Sync.merge(made,with:[],now:today)
+        expect(made.trash[x.id]?.at == today-60*day && copy(made,x) == x && spent.trash[x.id]?.account == nil,"a date from then, and gone there once the clock is right")
+        for file in [made,spent] {
+            let here = try see(second,[file],today,opened:today-3*day)
+            expect(copy(here,x) == x && here.trash[x.id]?.at == today,"kept, and counted from today")
+            expect(try see(here,[file],today+day,opened:today-3*day) == here,"the same file again changes nothing")
+            let there = try see(file,[here],today+day)
+            expect(copy(there,x) == x && there.trash[x.id]?.at == today,"the other device gets it back")
+            expect(try copy(see(here,[there],today+30*day,opened:today+20*day),x) == nil && copy(see(there,[here],today+30*day),x) == nil,"and it goes after 30 days")
+            // This clock is not believed either. The last visit is the best that is known.
+            expect(try see(second,[file],0,opened:today-3*day).trash[x.id]?.at == today-3*day,"no date of its own")
+        }
+        // The same when it was in the trash here, or never here at all.
+        let later = try without(Sync.putBack(x.id,in:deleted,now:today-60*day),x,today-60*day), held = try long(see(second,[deleted],today-5*day))
+        for file in [later,try Sync.merge(later,with:[],now:today)] {
+            let here = try see(held,[file],today,opened:today-3*day)
+            expect(copy(held,x) == x && copy(here,x) == x && here.trash[x.id]?.at == today && here.trash[x.id]?.mark == later.sync?.gone[x.id],"in the trash here, put back and deleted again there")
+        }
+        expect(try see(long(connected([y])),[made],today,opened:today-3*day).trash[x.id]?.at == today,"an account that was never here")
+        // What this device could not have seen is believed. It was off, or not connected yet, or a person decided.
+        expect(try copy(see(second,[spent],today,opened:today-61*day),x) == nil,"it was off for two months itself")
+        var young = try connected([y])
+        young.sync!.since = today-1
+        let week = without(both,x,today-7*day), fresh = try see(young,[week],today,opened:today-3*day)
+        expect(fresh.trash[x.id]?.at == today-7*day,"connected yesterday, and the file comes a little later: the days stay")
+        expect(try see(fresh,[week],today+3*day,opened:today).trash[x.id]?.at == today-7*day && see(fresh,[spent],today+3*day,opened:today) == fresh,"also later on")
+        expect(try copy(see(second,[Sync.erase([x.id],in:made)],today,opened:today-3*day),x) == nil,"deleted for good is deleted for good")
+        let near = without(both,x,today-3*day)
+        expect(try see(second,[near],today,opened:today-3*day).trash[x.id]?.at == today-3*day,"deleted after that visit, as always")
+        // The other way round. It was deleted yesterday, with the right clock. A device that was off for 60 days
+        // with its clock hears of it, still has the account, and takes that date for one in the future.
+        let quick = without(both,x,today-day), other = try see(second,[quick],today-day)
+        for files in [[quick],[quick,other]] {
+            let asleep = try see(second,files,today-60*day)
+            expect(!live(asleep,x) && copy(asleep,x) == x && asleep.sync?.gone[x.id] == quick.sync?.gone[x.id],"no new removal, because it has a date")
+            for body in [quick,other] {
+                let after = try see(body,[asleep,quick,other],today,opened:today-3*day)
+                expect(copy(after,x) == x && after.trash[x.id]?.at == today-day,"the old time reaches nobody")
+            }
+            expect(try see(asleep,files,today).trash[x.id]?.at == today-day,"and it has the right date again itself")
+        }
+        // Even with a removal of its own, as when it turns iCloud on again.
+        let woken = try join(Sync.alone(both),[quick,other],today-60*day)
+        expect(woken.trash[x.id]!.at == today-60*day && woken.trash[x.id]!.mark > quick.trash[x.id]!.mark,"dated with the old time")
+        for (body,file) in [(quick,woken),(other,woken),(quick,try Sync.merge(woken,with:[],now:today))] {
+            let after = try see(body,[file],today,opened:today-3*day)
+            expect(copy(after,x) == x && after.trash[x.id]?.at == today,"the others do not believe it, also when it is gone there")
+        }
+        try runClockWorlds()
+    }
+    try group("T-168 a date in the future counts from the day it is noticed") {
+        let future = without(both,x,today+400*day)
+        expect(try see(second,[future],today).trash[x.id]?.at == today,"on another device")
+        expect(try Sync.merge(future,with:[],now:today).trash[x.id]?.at == today,"on the same one")
+        let near = without(both,x,today+2*day)
+        expect(try see(second,[near],today).trash[x.id]?.at == today+2*day && Sync.items(near,now:today)[0].daysLeft == 30,"two days of difference are normal")
+    }
+    try group("T-169 an account deleted on 1.4.22 lands in the trash of an updated device") {
+        var old = Device(body:VaultBody(accounts:[],sync:state()),updated:false)
+        try old.open([Device(body:both).file],today)
+        old.save(old.body.accounts.filter { $0.id != x.id },today)
+        let noticed = try see(both,[earlier(old.body)],today+5*day)
+        expect(!live(noticed,x) && copy(noticed,x) == x && noticed.trash[x.id]?.at == today+5*day,"dated when it was noticed")
+        expect(noticed.trash[x.id]?.mark == old.body.sync?.gone[x.id],"with the removal of the old version")
+        expect(try see(noticed,[earlier(old.body)],today+9*day) == noticed,"the same file again changes nothing")
+        // It was in our trash, somebody put it back, and an old version deleted it again.
+        let again = try see(deleted,[earlier(Sync.change(Sync.putBack(x.id,in:deleted,now:today),to:[y],now:today))],today+20*day)
+        expect(copy(again,x) == x && again.trash[x.id]?.at == today+20*day,"the copy in our own trash serves a later removal too")
+    }
+    try group("T-170 an account deleted before the update stays out of the trash") {
+        var old = Device(body:VaultBody(accounts:[],sync:state()),updated:false)
+        try old.open([Device(body:both).file],today)
+        old.save(old.body.accounts.filter { $0.id != x.id },today)
+        // This device was updated after it had taken in the removal. Another one was off and still has the account.
+        let updated = VaultBody(accounts:old.body.accounts,sync:old.body.sync), result = try see(updated,[earlier(both)])
+        expect(result.accounts == [y] && result.trash.isEmpty,"an old file brings nothing into the trash")
+        expect(try copy(see(both,[updated]),x) == x,"only a device that had it in its own list keeps a copy")
+    }
+    try group("T-171 two copies that become one leave nothing in the trash") {
+        // The lower ID stays, so try both orders.
+        func fixed(_ n: UInt8) -> UUID { UUID(uuid:(n,0,0,0,0,0,0x40,0,0x80,0,0,0,0,0,0,n)) }
+        for (own,other) in [(fixed(1),fixed(2)),(fixed(2),fixed(1))] {
+            var first = y, twin = y
+            (first.id,twin.id) = (own,other)
+            let p = try connected([first]), q = try connected([twin])
+            var a = try see(p,[q]), b = try see(q,[a])
+            for _ in 0..<2 { a = try see(a,[b]); b = try see(b,[a]) }
+            expect(a.accounts.map(\.id) == [fixed(1)] && a.accounts == b.accounts && Set(a.sync!.gone.keys) == [fixed(2)],"they became one")
+            expect(a.trash.isEmpty && b.trash.isEmpty,"nothing in the trash")
+            // A device that was off has the one that went, and the same account is live elsewhere.
+            let late = tagged(try connected([first,twin]),y,"none"), gone = try see(late,[a,b])
+            expect(gone.accounts.count == 1 && gone.trash.isEmpty,"nor on a device that comes later")
+            // 1.4.22 deleted the one copy while the other was still live under its own ID.
+            let pair = VaultBody(accounts:[first,twin],sync:Sync.record([first,twin],over:[],in:state()))
+            let cut = earlier(Sync.change(pair,to:[twin],now:today)), here = try see(pair,[cut])
+            expect(here.accounts == [twin] && here.trash.isEmpty,"nor when an old version removed the spare one")
+            expect(copy(without(a,a.accounts[0]),a.accounts[0]) != nil,"deleting the one that is left does")
+        }
+    }
+    try group("T-172 an account that was put back returns on every device") {
+        let other = try see(second,[deleted]), back = try Sync.putBack(x.id,in:other,now:today)
+        expect(try !live(other,x) && live(see(deleted,[back]),x) && (see(deleted,[back])).trash.isEmpty,"on the device that deleted it")
+        expect(try see(deleted,[back]).accounts.contains(x),"exactly as it was")
+        var old = Device(body:VaultBody(accounts:[],sync:state()),updated:false)
+        try old.open([Device(body:deleted).file],today)
+        expect(!live(old.body,x),"1.4.22 sees the removal")
+        try old.open([Device(body:deleted).file,Device(body:back).file],today)
+        expect(old.body.accounts.contains(x),"and the return")
+    }
+    try group("T-173 putting back wins over deleting for good") {
+        let other = try see(second,[deleted]), erased = Sync.erase([x.id],in:deleted), back = try Sync.putBack(x.id,in:other,now:today)
+        expect(erased.trash[x.id]?.erased == true && copy(erased,x) == nil,"deleted for good here")
+        expect(try live(see(erased,[back]),x) && live(see(back,[erased]),x),"in either order")
+        expect(try live(see(second,[erased,back]),x) && live(see(second,[back,erased]),x),"and on a third device")
+    }
+    try group("T-174 deleting for good reaches the trash of the others") {
+        let other = try see(second,[deleted])
+        expect(copy(other,x) == x,"the copy was there")
+        let after = try see(other,[Sync.erase([x.id],in:deleted)])
+        expect(copy(after,x) == nil && after.trash[x.id]?.erased == true && Sync.items(after,now:today).isEmpty,"and is gone")
+        expect(Sync.erase([x.id],in:Sync.change(VaultBody(accounts:[x,y]),to:[y],now:today)).trash.isEmpty,"without iCloud nothing is left of it")
+    }
+    try group("T-175 an old file does not bring back what was deleted for good") {
+        let erased = Sync.erase([x.id],in:deleted)
+        for file in [both,earlier(both),deleted,second] {
+            let after = try see(erased,[file])
+            expect(!live(after,x) && copy(after,x) == nil && after.trash[x.id]?.erased == true,"live or in the trash there")
+        }
+        let off = try see(second,[erased])
+        expect(!live(off,x) && copy(off,x) == nil,"nor on a device that still had it")
+    }
+    try group("T-176 the trash holds the newest edit") {
+        // One device edits it, the other deletes it before it hears of that.
+        let edited = tagged(second,x,"edited"), busy = without(tagged(tagged(both,y,"1"),y,"2"),x)
+        expect(edited.sync!.marks[x.id]! < busy.sync!.gone[x.id]!,"the removal is the newer change")
+        expect(try copy(see(edited,[busy]),x)?.tags == "edited","on the device that edited")
+        expect(try copy(see(busy,[edited]),x)?.tags == "edited","and on the one that deleted")
+        expect(try copy(see(busy,[see(edited,[busy])]),x)?.tags == "edited","also from the trash of the other")
+        expect(try live(see(deleted,[tagged(edited,x,"again")]),x),"an edit that is newer than the removal keeps the account")
+        expect(copy(without(tagged(both,x,"late"),x),x)?.tags == "late","an edit just before deleting")
+    }
+    try group("T-177 deleting with iCloud off goes to the trash too") {
+        let off = Sync.change(VaultBody(accounts:[x,y]),to:[y],now:today)
+        expect(off.sync == nil && copy(off,x) == x && off.trash[x.id]?.at == today && off.trash[x.id]?.mark.count == -1,"in the trash")
+        expect(try Sync.putBack(x.id,in:off,now:today) == VaultBody(accounts:[y,x]),"and back, with nothing left behind")
+        expect(Sync.tidied(off,now:today+day) == off,"and at rest")
+    }
+    try group("T-178 connecting deletes nothing elsewhere because of this device's trash") {
+        let off = Sync.change(VaultBody(accounts:[x,y]),to:[y],now:today), joined = try connected(off.accounts,trash:off.trash)
+        expect(copy(joined,x) == x && joined.sync?.gone[x.id]?.count == -1,"its trash is shared")
+        expect(try live(see(both,[joined]),x) && live(see(joined,[both]),x) && (see(joined,[both])).trash.isEmpty,"an account that is live elsewhere stays")
+        // A phone's accounts count as 0 at first. The device IDs decide a draw, so try many.
+        for _ in 0..<40 {
+            let again = try connected(off.accounts,trash:Sync.change(VaultBody(accounts:[x,y]),to:[y],now:today).trash)
+            expect(try live(see(VaultBody(accounts:[x],sync:state()),[again]),x),"on an updated phone")
+            var old = Device(body:VaultBody(accounts:[x],sync:state()),updated:false)
+            try old.open([Device(body:again).file],today)
+            expect(live(old.body,x),"on a phone without the update")
+        }
+        // 1.4.22 turned iCloud off on this Mac: its trash still has the marks from before.
+        let left = Sync.tidied(VaultBody(accounts:deleted.accounts,sync:nil,trash:deleted.trash),now:today)
+        expect(copy(left,x) == x && left.trash[x.id]?.mark.count == -1 && Sync.tidied(left,now:today) == left,"marks mean nothing without iCloud")
+        expect(copy(Sync.alone(deleted),x) == x && Sync.alone(Sync.erase([x.id],in:deleted)).trash.isEmpty,"turning iCloud off keeps the copies only")
+    }
+    try group("T-179 importing a trashed account makes it live again") {
+        let imported = Sync.change(deleted,to:try merge([x],into:deleted.accounts),now:today)
+        expect(copy(deleted,x) == x && imported.accounts == [y,x] && imported.trash.isEmpty,"live, and out of the trash")
+        expect(try see(see(second,[deleted]),[imported]).accounts.contains(x),"on the other devices too")
+        // 1.4.22 imported it on this device and left the trash file as it was. The list is right.
+        let left = VaultBody(accounts:[y,x],sync:nil,trash:deleted.trash), joined = try connected(left.accounts,trash:left.trash)
+        let rest = Sync.tidied(left,now:today)
+        expect(live(joined,x) && joined.trash.isEmpty && rest.accounts == [y,x] && copy(rest,x) == nil && Sync.items(rest,now:today).isEmpty,"a record never outranks an account that is live here")
+    }
+    try group("T-180 adding the same setup key again leaves the trash alone") {
+        var again = x; again.id = UUID()
+        let added = Sync.change(deleted,to:deleted.accounts+[again],now:today)
+        expect(live(added,again) && copy(added,x) == x,"the old one is still there")
+        expect(try copy(see(second,[added]),x) == x && copy(see(added,[second]),x) == x,"on every device")
+        expect(try Sync.putBack(x.id,in:added,now:today).accounts.count == 3,"and can be put back beside it")
+    }
+    try group("T-181 a trash full of pictures never stops a deletion") {
+        let many = (0..<120).map { n -> Account in var a = account("Picture \(n)"); a.icon = Data(repeating:UInt8(n),count:Account.iconLimit); return a }
+        for sync in [false,true] {
+            var body = VaultBody(accounts:many,sync:sync ? Sync.record(many,over:[],in:state()) : nil)
+            for (n,a) in many.enumerated() { body = Sync.change(body,to:body.accounts.filter { $0.id != a.id },now:today+n) }
+            let icons = body.trash.values.compactMap { $0.account?.icon?.count }.reduce(0,+)
+            expect(body.accounts.isEmpty && many.allSatisfy { body.trash[$0.id]?.account?.token == $0.token && body.trash[$0.id]?.account?.site == $0.site },"every key and name is kept")
+            expect(icons <= Trash.pictures && icons > Trash.pictures-Account.iconLimit,"pictures up to the limit")
+            expect(copy(body,many[119])?.icon != nil && copy(body,many[0])?.icon == nil,"of the newest")
+            expect(Sync.tidied(body,now:today+200) == body,"and at rest")
+            let key = SymmetricKey(size:.bits256), file = try sealTrash(body.trash,key:key,aad:Data())
+            expect(try file.count < 8 << 20 && openTrash(file,key:key,aad:Data()) == body.trash,"a small file")
+        }
+    }
+    try group("T-182 any mix of old and new devices ends with the same accounts") { try runTrashWorlds(old:true) }
+    try group("T-183 any mix of updated devices ends with the same trash") { try runTrashWorlds(old:false) }
+    try group("T-184 a strange trash list never hides the accounts of a file") {
+        func file(_ change: ([String:Any]) -> Any) throws -> SharedBody {
+            var json = try JSONSerialization.jsonObject(with:Device(body:deleted).file) as! [String:Any]
+            json["trash"] = change((json["trash"] as! [Any])[0] as! [String:Any])
+            return try JSONDecoder().decode(SharedBody.self,from:JSONSerialization.data(withJSONObject:json))
+        }
+        expect(try file { [$0] } == deleted.shared,"as written")
+        for strange in ["nonsense",NSNull(),7,[String:Any](),["x",5],[["id":"bad"]],[[String:Any]()]] as [Any] {
+            let read = try file { _ in strange }
+            expect(read.accounts == [y] && read.marks == deleted.sync!.marks && read.gone == deleted.sync!.gone && read.trash.isEmpty,"accounts, marks and removals stay")
+        }
+        expect(try file { ["x",$0,["id":"bad"]] }.trash == deleted.trash,"a strange record does not hide the others")
+        // A copy that nothing can be done with is no copy. Its record still says that the account was deleted.
+        for (name,value) in [("token",["key":"AAAA","algorithm":"SHA1","digits":6,"period":0]),("token",["key":"","algorithm":"NEW","digits":6,"period":30]),("id",UUID().uuidString)] as [(String,Any)] {
+            let t = try file { r in var r = r, a = r["account"] as! [String:Any]; a[name] = value; r["account"] = a; return [r] }.trash[x.id]
+            expect(t != nil && t!.account == nil && t!.mark == deleted.trash[x.id]!.mark,"a copy that cannot be used")
+        }
+        let unsafe = try file { r in var r = r, a = r["account"] as! [String:Any]; a["notes"] = "a\u{0007}b"; r["account"] = a; return [r] }
+        expect(unsafe.trash[x.id]?.account?.notes == "ab","a copy is repaired like any account")
+        // The same list in this device's own file.
+        let key = SymmetricKey(size:.bits256), head = Data("header".utf8), sealed = try sealTrash(deleted.trash,key:key,aad:head)
+        expect(try openTrash(sealed,key:key,aad:head) == deleted.trash,"sealed and opened")
+        rejects { _ = try openTrash(sealed,key:key,aad:Data("other".utf8)) }
+        rejects { _ = try openTrash(sealed,key:SymmetricKey(size:.bits256),aad:head) }
+        rejects { _ = try openTrash(AES.GCM.seal(Data("[1,2]".utf8),using:key,authenticating:head).combined!,key:key,aad:head) }
+        expect(try openTrash(sealTrash([:],key:key,aad:head),key:key,aad:head).isEmpty,"an empty one is fine")
+        expect(!String(decoding:Device(body:both).file,as:UTF8.self).contains("trash"),"without deleted accounts a file looks as before")
+    }
+    try group("T-185 a screen never receives a setup key from the trash") {
+        let shown = Sync.items(deleted,now:today)
+        expect(shown.count == 1 && shown[0].account.token.key.isEmpty && shown[0].account.site == x.site && shown[0].account.username == x.username && shown[0].account.icon == x.icon,"name and picture only")
+        expect(TrashItem(x,daysLeft:3).account.token.key.isEmpty && !String(reflecting:TrashItem(x,daysLeft:3)).contains(x.token.key.base64EncodedString()),"however it is made")
+        let text = String(decoding:try JSONEncoder().encode(shown.map(\.account)),as:UTF8.self)
+        expect(!text.contains(x.token.key.base64EncodedString()) && text.contains(x.site),"nowhere in it")
+        let more = Sync.change(Sync.change(Sync.change(both,to:[x],now:today),to:[],now:today+day),to:[],now:today+day), order = Sync.items(more,now:today+day)
+        expect(order.map(\.account.site) == [x.site,y.site] && order.map(\.daysLeft) == [30,29],"the newest deletion first")
+        let same = Sync.change(try connected([account("b"),account("C"),account("a")]),to:[],now:today)
+        expect(Sync.items(same,now:today).map(\.account.site) == ["a","b","C"],"then by name")
+        // A device that stopped halfway has an account in both files for a moment.
+        expect(Sync.items(VaultBody(accounts:[x],sync:nil,trash:deleted.trash),now:today).isEmpty,"never one that is live")
+    }
+    // Two devices share x and y. One turns iCloud off and keeps both. Then x is deleted on the other, where it
+    // is still in the trash, or expired, or deleted for good.
+    let back = Sync.alone(both), late = today+40*day
+    let elsewhere = [deleted,Sync.tidied(deleted,now:late),Sync.erase([x.id],in:deleted)]
+    try group("T-232 turning iCloud on never loses an account that is live here") {
+        for (n,file) in elsewhere.enumerated() { for phone in [false,true] {
+            let what = " (file \(n), phone \(phone))"
+            let joined = try join(back,[file],late,phone:phone)
+            expect(live(back,x) && !live(joined,x) && joined.accounts == [y],"the removal counts"+what)
+            expect(Sync.moved(back,joined,now:late).map(\.id) == [x.id] && Sync.moved(joined,joined,now:late).isEmpty,"the app says so"+what)
+            expect(copy(joined,x) == x && Sync.items(joined,now:late).map(\.daysLeft) == [30],"and the account is in the trash for 30 new days"+what)
+            expect(joined.trash[x.id]?.mark == joined.sync?.gone[x.id],"with its removal"+what)
+            expect(try see(joined,[file],late+day) == joined,"the same file again changes nothing"+what)
+            // Everybody else gets it too, and it goes after its own 30 days.
+            let other = try see(file,[joined],late+day)
+            expect(copy(other,x) == x && Sync.items(other,now:late+day).map(\.daysLeft) == [29],"on the device that deleted it"+what)
+            expect(try see(joined,[other],late+day) == joined && see(other,[joined],late+day) == other,"at rest"+what)
+            expect(try copy(see(joined,[other],late+30*day),x) == nil && copy(see(other,[joined],late+30*day),x) == nil,"gone after 30 days"+what)
+            let again = try Sync.putBack(x.id,in:other,now:late+5*day)
+            expect(try see(joined,[again],late+5*day).accounts.contains(x) && see(again,[joined],late+5*day).accounts.contains(x),"put back everywhere"+what)
+            // Off and on again does not start the 30 days once more, with the old files still there.
+            let second = try join(Sync.alone(joined),[file,joined,other],late+10*day,phone:phone)
+            expect(Sync.items(second,now:late+10*day).map(\.daysLeft) == [20] && copy(second,x) == x,"the second time"+what)
+            expect(try copy(join(Sync.alone(second),[file,joined,other,second],late+31*day,phone:phone),x) == nil,"nor the third time"+what)
+            // Deleted for good after that, it stays gone.
+            let gone = Sync.erase([x.id],in:joined)
+            expect(try copy(see(other,[gone],late+2*day),x) == nil && copy(join(Sync.alone(gone),[file,gone],late+2*day,phone:phone),x) == nil,"deleting for good"+what)
+            // Earlier versions see an ordinary removal.
+            var old = Device(body:VaultBody(accounts:[],sync:state()),updated:false)
+            try old.open([Device(body:both).file,Device(body:joined).file],late)
+            expect(old.body.accounts == [y],"1.4.22 does not show it"+what)
+            // The same account is live there under another ID: nothing is lost, so nothing is kept.
+            var twin = x; twin.id = UUID()
+            let there = Sync.change(file,to:file.accounts+[twin],now:late)
+            let pair = try join(back,[there],late,phone:phone)
+            expect(live(pair,twin) && !live(pair,x) && copy(pair,x) == nil && pair.sync?.gone[x.id] == file.sync?.gone[x.id],"a twin makes no new entry"+what)
+            expect(Sync.moved(back,pair,now:late).isEmpty,"and nothing to say"+what)
+        } }
+        // 1.4.22 deleted it: there is no record at all.
+        let bare = try join(back,[earlier(deleted)],late)
+        expect(copy(bare,x) == x && Sync.items(bare,now:late).map(\.daysLeft) == [30],"deleted by an old version")
+    }
+    // Put back on one device while another one connects and keeps its own copy. Both changes have the same
+    // count, so the device IDs decide. Live or in the trash, but the same on both, and never lost.
+    try group("T-232 nor when it is put back elsewhere at the same time") {
+        var live_ = 0, kept = 0
+        for _ in 0..<40 {
+            let file = without(try connected([x,y]),x), returned = try Sync.putBack(x.id,in:file,now:today+2*day), joined = try join(back,[file],today+2*day)
+            expect(returned.sync!.marks[x.id]!.count == joined.sync!.gone[x.id]!.count,"the same count")
+            let a = try see(returned,[joined],today+2*day), b = try see(joined,[returned],today+2*day)
+            expect(live(a,x) == live(b,x) && copy(a,x) == copy(b,x) && (live(a,x) || copy(a,x) == x),"both agree, and it is somewhere")
+            if live(a,x) { live_ += 1 } else { kept += 1 }
+        }
+        expect(live_ > 0 && kept > 0,"both ways happened")
+    }
+    // Deleted here, iCloud off, put back here. Putting back was the last thing anybody did, so it counts.
+    try group("T-237 an account that was put back with iCloud off stays after connecting") {
+        let off = Sync.alone(deleted), put = try Sync.putBack(x.id,in:off,now:today+2*day)
+        expect(put.accounts == [y,x] && copy(put,x) == nil && Sync.items(put,now:today+2*day).isEmpty && put.trash[x.id]?.undone == deleted.sync?.gone[x.id],"back, with nothing left but the removal it took back")
+        expect(Sync.tidied(put,now:late) == put && Sync.alone(put) == put,"and at rest")
+        let key = SymmetricKey(size:.bits256)
+        expect(try openTrash(sealTrash(put.trash,key:key,aad:Data()),key:key,aad:Data()) == put.trash,"written and read")
+        // Also after an edit, after deleting and putting back once more, and after it expired in the meantime elsewhere.
+        let edited = Sync.change(put,to:put.accounts.map { var a = $0; if a.id == x.id { a.tags = "new" }; return a },now:today+3*day)
+        let twice = try Sync.putBack(x.id,in:Sync.change(put,to:[y],now:today+3*day),now:today+4*day)
+        for (n,file) in elsewhere.enumerated() { for body in [put,edited,twice] { for phone in [false,true] {
+            let what = " (file \(n), phone \(phone))", joined = try join(body,[file],late,phone:phone)
+            expect(Set(joined.accounts) == Set(body.accounts) && joined.trash.isEmpty && Sync.moved(body,joined,now:late).isEmpty,"it stays"+what)
+            let other = try see(file,[joined],late+day)
+            expect(Set(other.accounts) == Set(body.accounts) && other.trash.isEmpty,"and comes back everywhere"+what)
+            expect(try see(joined,[other,file],late+day) == joined && see(other,[joined,file],late+day) == other,"at rest, also with the old file"+what)
+            var old = Device(body:VaultBody(accounts:[],sync:state()),updated:false)
+            try old.open([Device(body:file).file,Device(body:joined).file],late)
+            expect(old.body.accounts.contains { $0.id == x.id },"1.4.22 has it, too"+what)
+            // Nothing had arrived yet when it connected.
+            let early = try join(body,[],late,phone:phone), then = try see(early,[file],late+day)
+            expect(then.accounts == early.accounts && then.trash.isEmpty && then.sync?.marks[x.id] == early.sync?.marks[x.id],"nor can a late file take it"+what)
+        } } }
+        // Deleted once more elsewhere since: that is the newer change, and the app says so.
+        let again = without(try Sync.putBack(x.id,in:deleted,now:today+day),x,today+5*day), joined = try join(put,[again],late)
+        expect(!live(joined,x) && copy(joined,x) == x && Sync.moved(put,joined,now:late).map(\.id) == [x.id],"a later deletion counts")
+        // Not put back, so nothing changes: it waits in the trash, and goes for good when somebody says so.
+        expect(try !live(join(off,[deleted],today+5*day),x) && copy(join(off,[deleted],today+5*day),x) == x,"still in the trash")
+        // 1.4.22 brought it back with Import, or deleted it after all. It leaves our file alone, and the list is right.
+        let imported = VaultBody(accounts:[y,x],sync:nil,trash:off.trash), dropped = VaultBody(accounts:[y],sync:nil,trash:put.trash)
+        expect(try live(join(Sync.tidied(imported,now:late),[deleted],late),x),"brought back by 1.4.22")
+        expect(Sync.tidied(dropped,now:late) == VaultBody(accounts:[y]),"a note without its account is nothing")
+        // With iCloud on there are real marks, and nobody else gets to see the note.
+        expect(try !String(decoding:Device(body:join(put,[],late)).file,as:UTF8.self).contains("undone") && !String(decoding:Device(body:deleted).file,as:UTF8.self).contains("undone"),"never in iCloud")
+    }
+    // A wrong clock on the device that deleted it. Such a date is older than any connection, so it errs toward keeping.
+    try group("T-233 also when the deletion has no date") {
+        let joined = try join(back,[],late), file = without(both,x,1_450_000_000)
+        for f in [file,Sync.erase([x.id],in:file)] {
+            let after = try see(joined,[f],late+3600)
+            expect(copy(after,x) == x && Sync.items(after,now:late+3600).map(\.daysLeft) == [30],"kept for 30 days")
+            expect(try see(after,[f],late+day) == after && see(after,[see(f,[after],late+day)],late+day) == after,"and at rest")
+        }
+    }
+    try group("T-233 nor when the other device's file arrives after connecting") {
+        for (n,file) in elsewhere.enumerated() { for phone in [false,true] {
+            let what = " (file \(n), phone \(phone))", joined = try join(back,[],late,phone:phone)
+            expect(live(joined,x),"nothing has arrived yet"+what)
+            let after = try see(joined,[file],late+3600)
+            expect(!live(after,x) && copy(after,x) == x && Sync.items(after,now:late+3600).map(\.daysLeft) == [30],"in the trash for 30 new days"+what)
+            expect(Sync.moved(joined,after,now:late+3600).map(\.id) == [x.id],"and the app says so"+what)
+            expect(try see(after,[file],late+day) == after,"once"+what)
+            // A deletion that was made after connecting is an ordinary one.
+            let other = without(try see(earlier(try connected([y])),[joined],late+day),x,late+day)
+            expect(try copy(see(joined,[other],late+2*day),x) == x && Sync.moved(joined,see(joined,[other],late+2*day),now:late+2*day).isEmpty,"in the trash as always, without a word"+what)
+            expect(try copy(see(joined,[Sync.erase([x.id],in:other)],late+2*day),x) == nil,"deleted for good as always"+what)
+            expect(try copy(see(joined,[Sync.tidied(other,now:late+35*day)],late+35*day),x) == nil,"over as always, also after weeks"+what)
+        } }
+        // Connected while the clock was a year ahead. Once it is right, that date means nothing.
+        let ahead = try join(back,[],late+400*day), other = Sync.erase([x.id],in:without(try see(earlier(try connected([y])),[ahead],late+day),x,late+day))
+        expect(try copy(see(ahead,[other],late+2*day),x) == nil,"a wrong clock keeps nothing for good")
+    }
+    try group("T-250 connecting on a clock that is not believed loses nothing") {
+        for (n,file) in elsewhere.enumerated() { for phone in [false,true] {
+            let what = " (file \(n), phone \(phone))", blind = try join(back,[],0,phone:phone), sure = try join(back,[],late,phone:phone)
+            expect(live(blind,x) && blind.sync?.since == 0 && sure.sync?.since == late,"it remembers that nobody knows when"+what)
+            expect(try see(blind,[],0) == blind,"and rests"+what)
+            for (joined,now) in [(blind,late+3600),(blind,0),(sure,0)] {
+                let after = try see(joined,[file],now)
+                expect(!live(after,x) && copy(after,x) == x && Sync.moved(joined,after,now:now).map(\.id) == [x.id],"kept, and the app says so"+what)
+                let right = try see(after,[file],late+3600)
+                expect(Sync.items(right,now:late+3600).map(\.daysLeft) == [30] && copy(right,x) == x,"30 days once the clock is right"+what)
+                expect(try see(right,[file,see(file,[right],late+day)],late+day) == right,"and at rest"+what)
+            }
+            // The first clock that is believed ends it. From then on a deletion elsewhere is an ordinary one.
+            let settled = try see(blind,[],late), other = without(try see(earlier(connected([y])),[settled],late+day),x,late+day)
+            expect(settled.sync?.since == late && live(settled,x),"connected now"+what)
+            expect(try copy(see(settled,[Sync.erase([x.id],in:other)],late+2*day),x) == nil && Sync.moved(settled,see(settled,[other],late+2*day),now:late+2*day).isEmpty,"deleted for good as always"+what)
+        } }
+    }
+    try group("T-253 a file is replaced only by one that knows as much") {
+        func knows(_ a: VaultBody,_ b: VaultBody) -> Bool { Sync.covers(a.shared!,b.shared!) }
+        let erased = Sync.erase([x.id],in:deleted), over = Sync.tidied(deleted,now:today+31*day), back = try Sync.putBack(x.id,in:deleted,now:today+day), again = without(back,x,today+2*day)
+        // Everything that a person or the calendar can do may follow what was there before.
+        for (a,b) in [(both,both),(deleted,both),(erased,both),(erased,deleted),(over,deleted),(erased,over),(back,deleted),(back,erased),(back,over),(again,back),(again,deleted),(again,erased),(tagged(both,y,"new"),both)] { expect(knows(a,b),"an ordinary change is sent") }
+        // Not the other way round: a vault from an older copy.
+        for (a,b) in [(both,deleted),(deleted,erased),(deleted,back),(back,again),(both,tagged(both,y,"new"))] { expect(!knows(a,b),"an older vault is not") }
+        // The trash could not be read. Whatever else was changed, the file has the last copy, or the note that it is gone for good.
+        for file in [deleted,erased,over] {
+            let blind = earlier(file), more = without(tagged(blind,y,"new"),y)
+            expect(!knows(blind,file) && !knows(more,file),"without its trash it is not sent")
+            expect(try knows(Sync.merge(more,with:[file.shared!],now:today+3*day),file),"after reading that file it is")
+        }
+        // An edit that only the file has, of an account that both have in the trash.
+        var edited = deleted
+        edited.trash[x.id]!.was.count += 1
+        expect(!knows(deleted,edited) && knows(edited,deleted),"the newest edit of a deleted account counts")
+        // A draw: the same mark put it back here and deleted it there. Live wins when they are combined, and here too.
+        var drawn = both
+        drawn.sync!.marks[x.id] = deleted.trash[x.id]!.mark
+        expect(try live(Sync.merge(drawn,with:[deleted.shared!],now:today),x) && knows(drawn,deleted),"a draw that live wins does not hold anything up")
+        try runReadWorlds()
+    }
+    try group("T-234 an account deleted here with iCloud off keeps its 30 days") {
+        // Deleted elsewhere on day 0, and here on day 25 with iCloud off.
+        let here = Sync.change(VaultBody(accounts:[x,y]),to:[y],now:today+25*day), then = today+31*day
+        for (n,file) in [Sync.tidied(deleted,now:then),Sync.erase([x.id],in:deleted)].enumerated() { for phone in [false,true] {
+            let joined = try join(here,[file],then,phone:phone)
+            expect(copy(joined,x) == x && Sync.items(joined,now:then).map(\.daysLeft) == [24],"file \(n), phone \(phone)")
+            let other = try see(file,[joined],then)
+            expect(try Sync.items(other,now:then).map(\.daysLeft) == [24] && see(joined,[other],then) == joined,"and on the other device, at rest")
+            let slow = try see(join(here,[],then-day,phone:phone),[file],then)
+            expect(Sync.items(slow,now:then).map(\.daysLeft) == [24],"also when the file comes later")
+        } }
+        // Both had iCloud off. Their removals have no real marks, so chance decides between them. Try many.
+        for _ in 0..<40 {
+            let first = try join(Sync.change(VaultBody(accounts:[x,y]),to:[y],now:today),[],today)
+            for file in [first,Sync.tidied(first,now:then)] {
+                let joined = try join(Sync.change(VaultBody(accounts:[x,y]),to:[y],now:today+25*day),[file],then)
+                expect(Sync.items(joined,now:then).map(\.daysLeft) == [24],"the later deletion counts")
+                let other = try see(file,[joined],then)
+                expect(try Sync.items(other,now:then).map(\.daysLeft) == [24] && see(joined,[other],then) == joined,"on both, at rest")
+                // Still no removal that deletes an account on a device that connects later.
+                expect(try live(see(VaultBody(accounts:[x],sync:state()),[joined,other],then),x),"a live account elsewhere stays")
+            }
+            // The one that came first is the older one.
+            let newer = try join(Sync.change(VaultBody(accounts:[x,y]),to:[y],now:today+25*day),[],then)
+            let joined = try join(Sync.change(VaultBody(accounts:[x,y]),to:[y],now:today+2*day),[newer],then)
+            let kept = try see(newer,[joined],then)
+            expect(try Sync.items(kept,now:then).map(\.daysLeft) == [24] && Sync.items(see(joined,[kept],then),now:then).map(\.daysLeft) == [24],"whoever connects first")
+        }
+        // One whose 30 days are over changes nothing for the others.
+        let file = Sync.tidied(deleted,now:today+60*day), spent = try join(here,[file],today+60*day)
+        expect(spent.trash == file.trash && spent.sync?.gone == file.sync?.gone,"over is over")
+        // Between devices that share already the removal mark decides, whatever their clocks say.
+        let slower = without(tagged(tagged(both,y,"1"),y,"2"),x,today), quick = without(both,x,today+2*day)
+        expect(slower.sync!.gone[x.id]! > quick.sync!.gone[x.id]!,"the later removal has the earlier date")
+        expect(try see(quick,[slower]).trash == slower.trash && see(quick,[slower]).sync?.gone == slower.sync?.gone,"marks, not dates")
+        // The same deletion, not a later one: what was deleted for good elsewhere stays gone.
+        expect(try copy(join(Sync.alone(deleted),[Sync.erase([x.id],in:deleted)],today+5*day),x) == nil,"deleted for good elsewhere")
+    }
+    try group("T-235 turning iCloud off and on at any time ends with the same accounts") { try runJoinWorlds() }
+}
+
+// Many random lives of three or four devices: edits, deletions, returns, updates, steps back to
+// the old version, late files and wrong clocks. The world number replays one exactly.
+func runTrashWorlds(old: Bool) throws {
+    let day = Trash.day, salt = Data(repeating:9,count:32)
+    var seen = (updates:0,back:0,skewed:0,deleted:0,byOld:0,returned:0,erased:0,trashed:0)
+    for world in 0..<300 {
+        var seed = UInt64(world+1)
+        func roll(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+        func id() -> UUID { let b = (0..<16).map { _ in UInt8(roll(256)) }; return UUID(uuid:(b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7],b[8],b[9],b[10],b[11],b[12],b[13],b[14],b[15])) }
+        func say(_ what: String) -> String { "\(what) (world \(world), \(old ? "old and new" : "new only"))" }
+        let count = 3+roll(2)
+        var devices = (0..<count).map { n in Device(body:VaultBody(accounts:[],sync:SyncState(device:id(),password:"demo",salt:salt)),updated:!old || n == 0 || (n != 1 && roll(2) == 0)) }
+        // Right, three days off either way, reset to 2016, or more than a year ahead.
+        let skew = (0..<count).map { _ in [0,0,0,0,3*day,-3*day,-3650*day,400*day][roll(8)] }
+        if skew.contains(where:{ $0 != 0 }) { seen.skewed += 1 }
+        var now = Trash.began+200*day, files = devices.map(\.file)
+        var made: Set<UUID> = [], erased: Set<UUID> = [], lost: Set<UUID> = [], byOld: Set<UUID> = []
+        func others(_ n: Int,_ all: Bool) -> [Data] { files.indices.filter { $0 != n && (all || roll(4) > 0) }.map { files[$0] } }
+        for step in 0..<60 {
+            now += roll(6)*3600
+            let n = roll(count), clock = now+skew[n], time = devices[n].updated ? devices[n].time(clock).now : clock
+            if roll(3) > 0 { try devices[n].visit(others(n,false),clock) }
+            if roll(4) == 0 { files[n] = devices[n].file; continue }
+            if old, roll(12) == 0 {
+                if !devices[n].updated { devices[n].updated = true; seen.updates += 1 }
+                else if devices.filter(\.updated).count > 1 {      // back to the old version. What it deletes is known to nobody else
+                    lost.formUnion(byOld.intersection(devices[n].body.accounts.map(\.id)))
+                    devices[n].updated = false; seen.back += 1
+                }
+                continue
+            }
+            let body = devices[n].body
+            var list = body.accounts
+            let copies = devices[n].updated ? body.trash.values.filter { t in t.account != nil && !list.contains { $0.id == t.id } && !Trash.over(t.at,time) }.sorted { $0.id.uuidString < $1.id.uuidString } : []
+            switch roll(6) {
+            case 0,1:
+                let a = Account(id:id(),site:"W\(world)-\(step)",username:"u",url:"",tags:"",notes:"",token:Token(key:Data((0..<20).map { UInt8(truncatingIfNeeded:$0+step) })))
+                made.insert(a.id); devices[n].save(list+[a],time)
+            case 2: if !list.isEmpty { list[roll(list.count)].tags = "t\(step)"; devices[n].save(list,time) }
+            case 3: if !list.isEmpty {
+                let a = list.remove(at:roll(list.count))
+                devices[n].save(list,time)
+                if devices[n].updated { seen.deleted += 1 } else {
+                    seen.byOld += 1; byOld.insert(a.id)
+                    // Nobody can keep a copy of it when no updated device has one.
+                    if !devices.contains(where:{ ($0.updated && $0.body.accounts.contains { $0.id == a.id }) || $0.body.trash[a.id]?.account != nil }) { lost.insert(a.id) }
+                } }
+            case 4: if !copies.isEmpty {
+                let t = copies[roll(copies.count)]
+                devices[n].body = try Sync.putBack(t.id,in:body,now:time); seen.returned += 1
+                expect(devices[n].body.accounts.last == t.account,say("not exactly as it was")) }
+            default: if !copies.isEmpty, roll(2) == 0 {
+                let t = copies[roll(copies.count)]
+                devices[n].body = Sync.erase([t.id],in:body); erased.insert(t.id); seen.erased += 1 }
+            }
+            if roll(5) > 0 { files[n] = devices[n].file }       // sometimes iCloud gets it only later
+        }
+        // Everybody is online for a while, and most have the update.
+        for n in 0..<count where !devices[n].updated && roll(2) == 0 { devices[n].updated = true; seen.updates += 1 }
+        for _ in 0..<3 { for n in 0..<count { try devices[n].visit(others(n,true),now+skew[n]); files[n] = devices[n].file } }
+        let rested = devices.map(\.body)
+        for n in 0..<count { try devices[n].visit(others(n,true),now+skew[n]) }
+        func same(_ a: VaultBody,_ b: VaultBody) -> Bool { a.accounts == b.accounts && a.sync == b.sync && a.trash == b.trash }
+        expect(zip(rested,devices).allSatisfy { !$1.updated || same($0,$1.body) },say("merging never comes to rest"))
+        let list = Set(devices[0].body.accounts)
+        expect(devices.allSatisfy { Set($0.body.accounts) == list },say("other accounts"))
+        // A device that is more than a year ahead has emptied its own trash. Its date can differ, too.
+        func plain(_ trash: [UUID:Trashed]) -> [UUID:Trashed] { trash.mapValues { var t = $0; t.at = 0; return t } }
+        let judges = devices.indices.filter { devices[$0].updated && skew[$0] < 30*day }.map { devices[$0].body }
+        if let first = judges.first {
+            expect(judges.allSatisfy { plain($0.trash) == plain(first.trash) && $0.sync!.gone == first.sync!.gone && $0.sync!.marks == first.sync!.marks },say("another trash"))
+            expect(first.trash.allSatisfy { $1.mark == first.sync!.gone[$0] && $1.id == $0 } && first.trash.keys.allSatisfy { k in !list.contains { $0.id == k } },say("a record without its removal"))
+            for id in made where !list.contains(where:{ $0.id == id }) {
+                if devices.contains(where:{ $0.body.trash[id]?.account != nil }) { seen.trashed += 1 }
+                else { expect(erased.contains(id) || lost.contains(id),say("an account disappeared without a trace")) }
+            }
+        }
+        // Forty days later every copy is gone, also from the files, and nothing live went with it.
+        now += 40*day
+        for _ in 0..<2 { for n in 0..<count { try devices[n].visit(others(n,true),now+skew[n]); files[n] = devices[n].file } }
+        expect(devices.allSatisfy { Set($0.body.accounts) == list },say("the end of the 30 days changed the accounts"))
+        for n in 0..<count where devices[n].updated && skew[n] > -365*day {
+            expect(devices[n].body.trash.values.allSatisfy { $0.account == nil },say("a copy is left after 40 days"))
+        }
+    }
+    expect(seen.deleted > 500 && seen.returned > 200 && seen.erased > 100 && seen.trashed > 300 && seen.skewed > 100,"too little happened: \(seen)")
+    if old { expect(seen.updates > 200 && seen.back > 100 && seen.byOld > 200,"too little happened with old versions: \(seen)") }
+    if wanted != nil { print("       \(seen)") }
+}
+
+// Two to four updated devices that turn iCloud off and on while the files of the others come late.
+// In every other world one more device stays connected and has not been updated, and in every
+// third one some clocks are wrong. Then nothing is promised about days, only that nothing is lost.
+// Each connection makes a new device ID, so the file from before stays in iCloud as a stranger.
+func runJoinWorlds() throws {
+    let day = Trash.day, salt = Data(repeating:9,count:32)
+    var seen = (joined:0,rescued:0,late:0,own:0,newer:0,stayed:0,sent:0)
+    for world in 0..<400 {
+        var seed = UInt64(world+1)
+        func roll(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+        func id() -> UUID { let b = (0..<16).map { _ in UInt8(roll(256)) }; return UUID(uuid:(b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7],b[8],b[9],b[10],b[11],b[12],b[13],b[14],b[15])) }
+        func say(_ what: String) -> String { "\(what) (join world \(world))" }
+        let count = 2+roll(3), old = world % 2 == 1
+        var now = Trash.began+200*day, devices = (0..<count).map { _ in Device(body:VaultBody(accounts:[])) }
+        if old { devices[count-1] = Device(body:VaultBody(accounts:[],sync:SyncState(device:id(),password:"demo",salt:salt)),updated:false) }
+        let updated = old ? count-1 : count, wrong = world % 3 == 2
+        let skew = (0..<count).map { _ in wrong ? [0,0,3*day,-3*day,-3650*day,400*day][roll(6)] : 0 }
+        var files: [UUID:Data] = [:], since = [Int](repeating:0,count:count)
+        var had = [Set<UUID>](repeating:[],count:count)       // live here when this device connected
+        var deletedAt: [UUID:Int] = [:], erasedAt: [UUID:Int] = [:]      // the last time somebody did it, anywhere
+        func others(_ n: Int,_ all: Bool) throws -> [SharedBody] {
+            try files.keys.sorted { $0.uuidString < $1.uuidString }.filter { $0 != devices[n].body.sync?.device && (all || roll(4) > 0) }.map { try JSONDecoder().decode(SharedBody.self,from:files[$0]!) }
+        }
+        // Cloud.push writes over the own file only if the new one knows everything in it. That must always be so
+        // in an ordinary life, or a device would stop sending.
+        func send(_ n: Int) { if let s = devices[n].body.sync {
+            if devices[n].updated, let last = files[s.device] { expect(Sync.covers(devices[n].body.shared!,try! JSONDecoder().decode(SharedBody.self,from:last)),say("a device would not send its own change")); seen.sent += 1 }
+            files[s.device] = devices[n].file
+        } }
+        func twin(_ a: Account,in body: VaultBody) -> Bool { body.accounts.contains { $0.token == a.token } }
+        // What was here before and may not vanish.
+        func check(_ before: VaultBody,_ after: VaultBody,_ n: Int,joining: Bool) {
+            for a in before.accounts where !after.accounts.contains(where:{ $0.id == a.id }) && !twin(a,in:after) {
+                let left = Sync.items(after,now:now+skew[n]).first { $0.id == a.id }?.daysLeft ?? 0
+                if joining {
+                    expect(Sync.moved(before,after,now:now+skew[n]).contains { $0.id == a.id },say("nobody said that it moved"))
+                    // Only a deletion that is newer than the one that was taken back here.
+                    if let m = before.trash[a.id]?.undone { expect(after.sync!.gone[a.id]!.count > m.count+1,say("put back here, and connecting took it")); seen.newer += 1 }
+                }
+                if joining { expect(left == 30,say("live here, and connecting left \(left) days")); seen.rescued += 1 }
+                // Another device may have kept it first. Its 30 days started after we connected, too.
+                else if !wrong, had[n].contains(a.id), max(deletedAt[a.id] ?? 0,erasedAt[a.id] ?? 0) < since[n], now < since[n]+30*day {
+                    expect(left > 0 && after.trash[a.id]!.at >= since[n],say("live here, and a late file left \(left) days")); seen.late += 1
+                }
+            }
+            if joining, !wrong { for t in before.trash.values where t.account != nil && !Trash.over(t.at,now) && !after.accounts.contains(where:{ $0.id == t.id }) && t.at >= (deletedAt[t.id] ?? 0) {
+                guard let r = after.trash[t.id], !r.erased else { continue }
+                expect(r.account != nil && r.at >= t.at,say("deleted here, and connecting took days from it"))
+                seen.own += 1
+            } }
+        }
+        func open(_ n: Int,_ all: Bool) throws {
+            let before = devices[n].body
+            if !devices[n].updated { try devices[n].open(files.filter { $0.key != before.sync!.device && (all || roll(4) > 0) }.sorted { $0.key.uuidString < $1.key.uuidString }.map(\.value),now+skew[n]); return }
+            let time = devices[n].time(now+skew[n])
+            let read = before.sync == nil ? [] : try others(n,all)
+            devices[n].body = try Sync.merge(before,with:read,now:time.now,opened:time.opened)
+            for file in read { expect(Sync.covers(devices[n].body.shared!,file),say("it read a file and knows less than that")) }
+            if before.sync != nil { check(before,devices[n].body,n,joining:false) }
+        }
+        func connect(_ n: Int,_ all: Bool) throws {
+            let before = Sync.tidied(devices[n].body,now:now+skew[n]), new = SyncState(device:id(),password:"demo",salt:salt)
+            let mine = VaultBody(accounts:before.accounts,sync:roll(2) == 0 ? new : Sync.record(before.accounts,over:[],in:new),trash:before.trash)
+            devices[n].body = try Sync.merge(mine,with:others(n,all),now:now+skew[n],joining:true)
+            (since[n],had[n]) = (now,Set(devices[n].body.accounts.map(\.id)))
+            check(before,devices[n].body,n,joining:true)
+            seen.stayed += before.accounts.filter { a in before.trash[a.id]?.undone != nil && devices[n].body.accounts.contains { $0.id == a.id } }.count
+            seen.joined += 1
+            send(n)
+        }
+        for step in 0..<60 {
+            now += 60+roll(5)*day/2
+            let n = roll(count)
+            try open(n,false)
+            let body = devices[n].body
+            var list = body.accounts
+            let copies = body.trash.values.filter { $0.account != nil && !Trash.over($0.at,now+skew[n]) }.sorted { $0.id.uuidString < $1.id.uuidString }
+            switch roll(8) {
+            case 0,1: devices[n].save(list+[Account(id:id(),site:"J\(world)-\(step)",username:"u",url:"",tags:"",notes:"",token:Token(key:Data("\(world)-\(step)-demo-key-only".utf8)))],now+skew[n])
+            case 2: if !list.isEmpty { list[roll(list.count)].tags = "t\(step)"; devices[n].save(list,now+skew[n]) }
+            case 3,4: if !list.isEmpty { deletedAt[list.remove(at:roll(list.count)).id] = now; devices[n].save(list,now+skew[n]) }
+            case 5: if !copies.isEmpty { devices[n].body = try Sync.putBack(copies[roll(copies.count)].id,in:body,now:now+skew[n]) }
+            case 6: if !copies.isEmpty, roll(2) == 0 { let t = copies[roll(copies.count)]; erasedAt[t.id] = now; devices[n].body = Sync.erase([t.id],in:body) }
+            case 7 where !devices[n].updated: break
+            default: if body.sync == nil { try connect(n,false) } else { devices[n].body = Sync.alone(body) }
+            }
+            if roll(5) > 0 { send(n) }
+        }
+        for n in 0..<count where devices[n].body.sync == nil { try connect(n,true) }
+        for _ in 0..<5 { for n in 0..<count { try open(n,true); send(n) } }
+        let rested = devices.map(\.body)
+        for n in 0..<count { try open(n,true) }
+        expect(zip(rested,devices).allSatisfy { $0 == $1.body || !$1.updated },say("merging never comes to rest"))
+        // Each device ends the 30 days by its own clock. So with a wrong one a copy may be gone here and not there yet.
+        func plain(_ body: VaultBody) -> [UUID:Trashed] { body.trash.mapValues { var t = $0; t.at = 0; if wrong { (t.account,t.was) = (nil,t.mark) }; return t } }
+        expect(devices.allSatisfy { Set($0.body.accounts) == Set(rested[0].accounts) },say("other accounts"))
+        let judges = devices.prefix(updated)
+        expect(judges.allSatisfy { plain($0.body) == plain(judges[0].body) && $0.body.sync!.gone == judges[0].body.sync!.gone },say("another trash"))
+        now += 31*day
+        for _ in 0..<2 { for n in 0..<count { try open(n,true); send(n) } }
+        expect(devices.allSatisfy { Set($0.body.accounts) == Set(rested[0].accounts) && (wrong || $0.body.trash.values.allSatisfy { $0.account == nil }) },say("after the 30 days"))
+    }
+    expect(seen.joined > 800 && seen.rescued > 100 && seen.late > 20 && seen.own > 100 && seen.stayed > 50 && seen.sent > 5000,"too little happened: \(seen)")
+    if wanted != nil { print("       \(seen)") }
+}
+
+// Any two bodies, with few marks and few accounts, so that draws and copies of one account are common.
+// Whatever a device had, after reading its own file it knows as much as that file. Otherwise it would
+// never send again.
+func runReadWorlds() throws {
+    let day = Trash.day, now = Trash.began+200*day, salt = Data(repeating:9,count:32)
+    var seen = (draws:0,copies:0)
+    for world in 0..<20_000 {
+        var seed = UInt64(world+1)
+        func roll(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+        func id(_ n: Int) -> UUID { UUID(uuid:(UInt8(n),0,0,0,0,0,0,0,0,0,0,0,0,0,0,1)) }
+        func mark() -> Mark { Mark(count:1+roll(3),device:id(100+roll(2))) }
+        func body() -> VaultBody {
+            var b = VaultBody(accounts:[],sync:SyncState(device:id(100),password:"demo",salt:salt))
+            for n in 0..<4 {
+                let a = Account(id:id(n),site:"R\(n/2)",username:"u",url:"",tags:"",notes:"",token:Token(key:Data("read-\(n/2)-demo-key-only".utf8))), m = mark()
+                switch roll(6) {
+                case 0: break
+                case 1,2: b.accounts.append(a); b.sync!.marks[a.id] = m
+                case 3: b.sync!.gone[a.id] = m
+                default:
+                    b.sync!.gone[a.id] = m
+                    let kind = roll(4), was = Mark(count:roll(m.count+1),device:m.device)
+                    b.trash[a.id] = Trashed(id:a.id,mark:m,was:kind < 2 ? was : m,at:now-roll(40)*day,erased:kind == 2,account:kind < 2 ? a : nil)
+                }
+            }
+            return b
+        }
+        let vault = body(), file = body().shared!
+        for time in [now,0] {
+            let read = try Sync.merge(vault,with:[file],now:time)
+            expect(Sync.covers(read.shared!,file),"read its own file and still knows less (read world \(world))")
+        }
+        if vault.sync!.marks.contains(where:{ file.trash[$0.key]?.mark == $0.value }) { seen.draws += 1 }
+        if Set(vault.accounts.map(\.token)).count < vault.accounts.count { seen.copies += 1 }
+    }
+    expect(seen.draws > 500 && seen.copies > 500,"too little happened: \(seen)")
+    if wanted != nil { print("       \(seen)") }
+}
+
+// Two to four updated devices that share accounts for months. Their clocks are right, except that one
+// of them at a time is days slow for a while: suddenly, or because it was off and its clock stood still.
+// Whatever happens, an account that was deleted less than 30 real days ago is in the trash of all of
+// them, unless somebody deleted it for good or no other device ever had it. Later it is in none.
+func runClockWorlds() throws {
+    let day = Trash.day, salt = Data(repeating:9,count:32)
+    var seen = (slow:0,stood:0,deleted:0,wrong:0,back:0,kept:0,alone:0)
+    for world in 0..<300 {
+        var seed = UInt64(world+1)
+        func roll(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+        func id() -> UUID { let b = (0..<16).map { _ in UInt8(roll(256)) }; return UUID(uuid:(b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7],b[8],b[9],b[10],b[11],b[12],b[13],b[14],b[15])) }
+        func say(_ what: String) -> String { "\(what) (clock world \(world))" }
+        let count = 2+roll(3)
+        var now = Trash.began+200*day
+        // Half of them know since when they share accounts. The others were connected by 1.4.22.
+        var devices = (0..<count).map { n in Device(body:VaultBody(accounts:[],sync:SyncState(device:id(),password:"demo",salt:salt,since:(world+n) % 2 == 0 ? now : nil))) }
+        var files = devices.map(\.file)
+        var skew = [Int](repeating:0,count:count), off: (device: Int,since: Int,until: Int)?
+        var deletedAt: [UUID:Int] = [:], erased: Set<UUID> = [], cost: [UUID:Int] = [:]     // days that nobody could save
+        func visit(_ n: Int,_ all: Bool) throws -> Int {
+            let time = devices[n].time(now+skew[n])
+            try devices[n].open(files.indices.filter { $0 != n && (all || roll(6) > 0) }.map { files[$0] },time.now,opened:time.opened)
+            // It knew better than the date it was told, but its own clock is wrong as well. Then the
+            // best it has is the time it was open before, a few days ago.
+            if time.now == 0 { for (id,t) in devices[n].body.trash where t.at == time.opened { cost[id] = max(cost[id] ?? 0,(deletedAt[id] ?? t.at)-t.at) } }
+            return time.now
+        }
+        func check(_ when: String) {
+            for (id,then) in deletedAt where !erased.contains(id) && now < then+30*day-cost[id,default:0] {
+                for n in 0..<count {
+                    let left = Sync.items(devices[n].body,now:devices[n].time(now).now).first { $0.id == id }?.daysLeft ?? 0
+                    expect(left >= (then+30*day-cost[id,default:0]-now)/day,say("\(when): deleted \((now-then)/day) days ago, and device \(n) has \(left) days left"))
+                    seen.kept += 1
+                }
+            }
+        }
+        for step in 0..<80 {
+            now += 3600+roll(3)*day/2
+            // One device gets a slow clock, or is off for weeks and wakes up with the time of back then.
+            if off == nil, skew.allSatisfy({ $0 == 0 }), roll(6) == 0 {
+                let n = roll(count)
+                if roll(2) == 0 { skew[n] = -(1+roll(90))*day; seen.slow += 1 }
+                else { off = (n,now,now+(5+roll(80))*day) }
+            } else if let n = skew.firstIndex(where:{ $0 != 0 }), roll(5) == 0 { skew[n] = 0 }
+            var n = roll(count)
+            if let asleep = off {
+                if now >= asleep.until { (skew[asleep.device],off,n) = (asleep.since-now,nil,asleep.device); seen.stood += 1 }
+                else if n == asleep.device { continue }
+            }
+            let time = try visit(n,false), body = devices[n].body
+            var list = body.accounts
+            let copies = Sync.items(body,now:time)
+            switch roll(6) {
+            case 0,1: devices[n].save(list+[Account(id:id(),site:"C\(world)-\(step)",username:"u",url:"",tags:"",notes:"",token:Token(key:Data("\(world)-\(step)-demo-key-only".utf8)))],time)
+            case 2,3: if !list.isEmpty {
+                let a = list.remove(at:roll(list.count))
+                devices[n].save(list,time)
+                // Another device may have deleted it before, unheard of here. Then either date can win.
+                // And one that somebody ever deleted for good may stay gone, so nothing is claimed about it.
+                if deletedAt[a.id] == nil { (deletedAt[a.id],cost[a.id]) = (now,nil) }
+                seen.deleted += 1
+                let at = devices[n].body.trash[a.id]!.at
+                if at != 0 && at < now {
+                    if at < now-2*day { seen.wrong += 1 }
+                    // It cannot know that its clock is slow. So it takes another device that has the
+                    // account and was open in the meantime, two days ago or more.
+                    if !devices.indices.contains(where:{ k in k != n && devices[k].body.accounts.contains { $0.id == a.id } && (devices[k].note.map { $0.newest <= now-2*day ? $0.newest : $0.earlier } ?? 0) > at }) { cost[a.id] = max(cost[a.id] ?? 0,now-at); seen.alone += 1 }
+                } }
+            case 4: if !copies.isEmpty { let t = copies[roll(copies.count)]; devices[n].body = try Sync.putBack(t.id,in:body,now:time); deletedAt[t.id] = nil; seen.back += 1 }
+            default: if !copies.isEmpty, roll(3) == 0 { let t = copies[roll(copies.count)]; erased.insert(t.id); devices[n].body = Sync.erase([t.id],in:body) }
+            }
+            if roll(5) > 0 {
+                expect(Sync.covers(devices[n].body.shared!,try JSONDecoder().decode(SharedBody.self,from:files[n])),say("a device would not send its own change"))
+                files[n] = devices[n].file
+            }
+        }
+        // All clocks are right, and everybody is online.
+        skew = skew.map { _ in 0 }
+        for _ in 0..<3 { for n in 0..<count { _ = try visit(n,true); files[n] = devices[n].file } }
+        let rested = devices.map(\.body), list = Set(rested[0].accounts)
+        for n in 0..<count { _ = try visit(n,true) }
+        expect(zip(rested,devices).allSatisfy { $0 == $1.body },say("merging never comes to rest"))
+        expect(devices.allSatisfy { Set($0.body.accounts) == list && $0.body.trash == rested[0].trash && $0.body.sync!.gone == rested[0].sync!.gone },say("the devices differ"))
+        for id in deletedAt.keys where list.contains(where:{ $0.id == id }) { deletedAt[id] = nil }       // a change elsewhere kept it
+        check("at the end")
+        now += 31*day
+        for _ in 0..<2 { for n in 0..<count { _ = try visit(n,true); files[n] = devices[n].file } }
+        expect(devices.allSatisfy { Set($0.body.accounts) == list && $0.body.trash.values.allSatisfy { $0.account == nil } },say("a copy is left after 30 more days, or an account went with it"))
+    }
+    expect(seen.slow > 300 && seen.stood > 100 && seen.deleted > 3000 && seen.wrong > 20 && seen.back > 500 && seen.kept > 1000,"too little happened: \(seen)")
+    if wanted != nil { print("       \(seen)") }
+}
+
 func runTests() throws {
     let s = "12345678901234567890"
     let key = Data(s.utf8)
@@ -326,6 +1317,10 @@ func runTests() throws {
     pictured.icon = Data(count:Account.iconLimit+1)
     expect(pictured.repaired().icon == nil && pictured.repaired().token == pictured.token,"drop an oversized icon only")
     try runSyncTests(merged,k,header)
+    try runTrashTests()
     print("PASS \(checks) checks")
 }
-try runTests()
+if let wanted = wanted {
+    try runTrashTests()
+    if checks == 0 { print("FAILED no check is called \(wanted)"); exit(1) }
+} else { try runTests() }

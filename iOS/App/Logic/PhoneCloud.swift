@@ -1,0 +1,376 @@
+import CryptoKit
+import Foundation
+
+// The backup password in iCloud Keychain. Passed in, because a test program
+// cannot use the real Keychain and must not.
+struct CloudKeys: Sendable {
+    var load: @Sendable () -> CloudKey?
+    var share: @Sendable (SyncState) -> Bool
+    #if TESTING
+    static let live = CloudKeys(load:{ nil },share:{ _ in false })
+    #else
+    static let live = CloudKeys(load:{ CloudKey.load() },share:{ CloudKey.share($0) })
+    #endif
+}
+
+// How this phone sees iCloud's folder. Tests pretend to be a slow iCloud.
+struct CloudSight: Sendable {
+    enum Copy: Sendable { case missing, older, newest }
+    var signedIn: @Sendable () -> Bool
+    // Keeps reporting the device files iCloud knows of, on the given queue, and
+    // whether its first list is complete. The result stops it.
+    var watch: @Sendable (DispatchQueue,@escaping @Sendable (Set<String>,Bool) -> Void) -> @Sendable () -> Void
+    var copy: @Sendable (URL) -> Copy = CloudSight.here
+    static let here: @Sendable (URL) -> Copy = { url in
+        guard FileManager.default.fileExists(atPath:url.path) else { return .missing }
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        switch try? fresh.resourceValues(forKeys:[.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus {
+        case .some(.notDownloaded): return .missing
+        case .some(.downloaded): return .older
+        default: return .newest
+        }
+    }
+    var fetch: @Sendable (URL) -> Void = { try? FileManager.default.startDownloadingUbiquitousItem(at:$0) }
+    #if TESTING
+    // Only the scratch folder, which is listed anyway. Never this Mac's iCloud.
+    static let live = CloudSight(signedIn:{ true },watch:{ _,report in report([],true); return {} })
+    #else
+    static let live = CloudSight(signedIn:{ FileManager.default.ubiquityIdentityToken != nil },watch:{ queue,report in
+        let query = CloudQuery(queue,report)
+        return { query.stop() }
+    })
+    #endif
+}
+
+// iCloud for the phone. All file work, key derivation and the container lookup
+// run on one queue of their own, never on the main thread. Everything below
+// that is not async runs on that queue.
+final class PhoneCloud: CloudService, @unchecked Sendable {
+    private let queue = DispatchQueue(label:"com.rapidcrush.touchotp.icloud",qos:.userInitiated)
+    private let keys: CloudKeys, sight: CloudSight, faces: FaceGuard
+    private let clock: @Sendable () -> TimeInterval, pace: TimeInterval, limit: TimeInterval
+    // Looking
+    private var readers = 0, round = 0, stop: (() -> Void)?
+    private var listed: Set<String> = [], gathered = false
+    private var looked: TimeInterval = 0, last: TimeInterval?
+    // What the last visit learned. File names only, never a password or a key.
+    private var mine: String?
+    private var strangers: Set<String> = []
+    private var split = false, heard = 0
+    private var read: [String:Stamp] = [:]      // the files as they were when others() last read them
+    private struct Stamp: Equatable { var date: Date?, size: Int? }
+    // Password and file pairs that were tried, so a wrong one costs its second only once.
+    private var tried: [Data:Bool] = [:]
+
+    init(keys: CloudKeys = .live,sight: CloudSight = .live,clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         pace: TimeInterval = 1,limit: TimeInterval = 5,faces: FaceGuard = .live) {
+        self.faces = faces
+        self.keys = keys; self.sight = sight; self.clock = clock; self.pace = pace; self.limit = limit
+    }
+    private func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { done in queue.async { done.resume(with:Result(catching:work)) } }
+    }
+    private func run<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { done in queue.async { done.resume(returning:work()) } }
+    }
+
+    // MARK: What is there
+
+    private var reachable: Bool { sight.signedIn() && Cloud.available }
+    private func url(_ name: String) -> URL { Cloud.folder.url.appendingPathComponent(name) }
+    private func name(_ state: SyncState) -> String { Cloud.folder.file(state.device).lastPathComponent }
+    // iOS may not show a file that has not been downloaded, so iCloud's own list
+    // counts as much as the folder. The folder is read raw, with hidden names.
+    private func everyone() -> Set<String> {
+        let here = (try? FileManager.default.contentsOfDirectory(atPath:Cloud.folder.url.path)) ?? []
+        return listed.union(here.compactMap(deviceFileName))
+    }
+    // The files a password has to open. Our own proves nothing, and once some
+    // refuse our password, only those matter: the others are connected already.
+    private func wanted() -> [String] {
+        let all = everyone(), closed = all.intersection(strangers)
+        return (closed.isEmpty ? all.filter { $0 != mine } : closed).sorted()
+    }
+    private func watch() {
+        guard stop == nil, reachable else { return }
+        round += 1
+        let now = round
+        stop = sight.watch(queue) { [weak self] names,done in
+            guard let self = self, self.round == now else { return }
+            self.listed = names
+            self.gathered = done
+            if self.mine != nil { self.ask(names.filter { $0 != self.mine }) }      // here before the next unlock
+        }
+    }
+    private func rest() {
+        guard readers == 0, mine == nil, let stop = stop else { return }
+        stop()
+        self.stop = nil
+        round += 1
+        (listed,gathered,looked,last) = ([],false,0,nil)
+    }
+    private func ask(_ names: some Sequence<String>) {
+        for url in names.map(url) where sight.copy(url) != .newest { sight.fetch(url) }
+    }
+    private func look() -> CloudFinding {
+        guard reachable else { return cloudFinding(CloudKnown(reachable:false)) }
+        watch()
+        // Time while iOS had paused the app does not count as looking.
+        let now = clock()
+        if let last = last { looked += min(max(now-last,0),3) }
+        last = now
+        let files = wanted()
+        ask(files)
+        var known = CloudKnown(files:files.count,waiting:files.filter { sight.copy(url($0)) == .missing }.count,gathered:gathered,looked:looked)
+        if let shared = keys.load() {
+            known.password = true
+            known.opens = known.waiting == 0 && files.contains { opens($0,shared.password) }
+            // When Face ID cannot be asked, Connect says why. That is another problem.
+            known.sameFace = (try? faces.mayTake(shared.password)) ?? true
+        }
+        return cloudFinding(known)
+    }
+    func search() -> AsyncStream<CloudFinding> {
+        AsyncStream(bufferingPolicy:.bufferingNewest(1)) { out in
+            let task = Task {
+                await run { self.readers += 1 }
+                var before: CloudFinding?
+                // Nothing announces the Keychain item or a finished download, so ask again.
+                while !Task.isCancelled {
+                    let now = await run { self.look() }
+                    if now != before { out.yield(now); before = now }
+                    try? await Task.sleep(for:.seconds(pace))
+                }
+                await run { self.readers -= 1; self.rest() }
+            }
+            out.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func stamp(_ name: String) -> Stamp {
+        let facts = try? FileManager.default.attributesOfItem(atPath:url(name).path)
+        return Stamp(date:facts?[.modificationDate] as? Date,size:facts?[.size] as? Int)
+    }
+
+    // MARK: Opening files
+
+    private func mark(_ password: String,_ file: Data) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for:file,using:SymmetricKey(data:Data(password.utf8))))
+    }
+    private func opens(_ name: String,_ password: String) -> Bool {
+        if let data = try? readLimited(url(name)), let known = tried[mark(password,data)] { return known }
+        return !open([name],password).bodies.isEmpty
+    }
+    private struct Opened {
+        var bodies: [SharedBody] = [], closed: Set<String> = []
+        var salt: Data?, key: Data?         // of the first file that opened
+    }
+    private func open(_ names: [String],_ password: String,salt: Data? = nil,key: Data? = nil) -> Opened {
+        var found = Opened(), derived: [Data:SymmetricKey] = [:]
+        if let salt = salt, let key = key { derived[salt] = SymmetricKey(data:key) }
+        for name in names where sight.copy(url(name)) != .missing {
+            guard let data = try? readLimited(url(name)), let salt = Backup.salt(of:data) else { continue }
+            let pair = mark(password,data)
+            if tried[pair] == false { found.closed.insert(name); continue }
+            guard let key = derived[salt] ?? (try? Backup.derive(password,salt:salt)) else { found.closed.insert(name); continue }
+            derived[salt] = key
+            do {
+                found.bodies.append(try Backup.openShared(data,key:key))
+                tried[pair] = true
+                if found.salt == nil { (found.salt,found.key) = (salt,key.withUnsafeBytes { Data($0) }) }
+            } catch is CryptoKitError {
+                tried[pair] = false
+                found.closed.insert(name)
+            } catch {}      // the password fits, but a newer app wrote it: not a stranger
+        }
+        return found
+    }
+
+    // MARK: Connecting
+
+    func join(password: String?) async throws -> SyncState {
+        try await run { [self] in
+            guard reachable else { throw Problem(CloudWords.off) }
+            let shared = keys.load(), typed = password?.trimmed
+            guard let secret = typed ?? shared?.password else { throw Problem(CloudWords.late) }
+            if typed == nil { try untyped(secret) }
+            let files = wanted()
+            guard !files.isEmpty else {
+                // Before the files, only the password the other devices use is safe.
+                guard let shared = shared else { throw Problem(CloudWords.nothing) }
+                guard samePassword(secret,shared.password) else { throw Problem(CloudWords.wrong) }
+                let key = try derive(shared.password,shared.salt)
+                if typed != nil { faces.typed(shared.password) }
+                return SyncState(password:shared.password,salt:shared.salt,key:key)
+            }
+            var found = open(files,secret), opened = secret
+            if found.salt == nil, let typed = typed, let made = madePassword(typed), made != typed { (found,opened) = (open(files,made),made) }
+            guard let salt = found.salt, let key = found.key else {
+                ask(files)
+                if files.contains(where:{ sight.copy(url($0)) == .missing }) { throw Problem(CloudWords.downloading) }
+                throw Problem(typed == nil ? CloudWords.late : CloudWords.wrong)
+            }
+            if typed != nil { faces.typed(opened) }
+            return SyncState(password:opened,salt:salt,key:key)
+        }
+    }
+    // Nobody typed it. That is only for the faces that were enrolled when it was trusted.
+    private func untyped(_ password: String) throws {
+        let may: Bool
+        do { may = try faces.mayTake(password) } catch { throw LockProblem(error) ?? .faceUnread }
+        if !may { throw LockProblem.newFace }
+    }
+    private func derive(_ password: String,_ salt: Data) throws -> Data {
+        try Backup.derive(password,salt:salt).withUnsafeBytes { Data($0) }
+    }
+    // The only place that makes a backup password.
+    func startNew(noOtherDevice: Bool) async throws -> SyncState {
+        guard noOtherDevice else { throw Problem(CloudWords.ask) }
+        await run { self.readers += 1 }
+        defer { queue.async { self.readers -= 1; self.rest() } }
+        for _ in 0..<30 {
+            // Look and make in one step, so nothing can arrive in between.
+            let made = try await run { [self] () -> SyncState? in
+                let finding = look()
+                if finding == .off { throw Problem(CloudWords.off) }
+                guard everyone().isEmpty, keys.load() == nil else { throw Problem(CloudWords.taken) }
+                guard finding == .nothing else { return nil }
+                let password = Sync.newPassword(), salt = Sync.newSalt()
+                return SyncState(password:password,salt:salt,key:try derive(password,salt))
+            }
+            if let made = made { return made }
+            try await Task.sleep(for:.seconds(pace))
+        }
+        throw Problem(CloudWords.slow)
+    }
+    func connected(_ state: SyncState) async {
+        await run { [self] in
+            Cloud.note(enabled:true)
+            mine = name(state)
+            share(state)
+            watch()
+        }
+    }
+    func disconnected() async {
+        await run { [self] in
+            Cloud.note(enabled:false)
+            (mine,strangers,split,heard,read) = (nil,[],false,0,[:])
+            tried = [:]
+            rest()
+        }
+    }
+    // A different password in the Keychain, and no device that uses ours, means
+    // that the other devices' files are only late.
+    private func share(_ state: SyncState) {
+        split = !keys.share(state) && heard == 0 && keys.load().map { $0.password != state.password } ?? false
+    }
+
+    // MARK: Syncing
+
+    func others(_ state: SyncState) async -> [SharedBody] {
+        let end = clock()+limit
+        // Give a late file a few seconds. The accounts on this phone are already showing.
+        while await !run({ self.upToDate(state) }) && clock() < end { try? await Task.sleep(for:.seconds(min(pace,0.2))) }
+        return await run { [self] in
+            guard reachable else {
+                if Cloud.enabled { Cloud.note(problem:CloudWords.off) }
+                return []
+            }
+            mine = name(state)
+            let files = everyone().filter { $0 != mine }.sorted().filter { sight.copy(url($0)) != .missing }
+            read = Dictionary(uniqueKeysWithValues:files.map { ($0,stamp($0)) })       // before reading: a newer one must show
+            let found = open(files,state.password,salt:state.salt,key:state.key)
+            strangers = found.closed
+            heard = found.bodies.count
+            if Cloud.enabled { share(state) }       // tried again at each visit, as on the Mac
+            // And our own, which is newer than the vault when the trash beside it cannot be read. It is no
+            // other device, so it counts for nothing above.
+            return found.bodies+open([name(state)],state.password,salt:state.salt,key:state.key).bodies
+        }
+    }
+    private func upToDate(_ state: SyncState) -> Bool {
+        guard reachable else { return true }
+        watch()
+        let files = everyone()
+        ask(files)
+        return gathered && files.allSatisfy { sight.copy(url($0)) == .newest }
+    }
+    func send(_ body: VaultBody) async {
+        guard let state = body.sync else { return }
+        await run { [self] in
+            // Only a synced vault sends, so the switch is wrong if it says otherwise.
+            if !Cloud.enabled { Cloud.note(enabled:true) }
+            guard reachable else { Cloud.note(problem:CloudWords.off); return }
+            let own = name(state)
+            mine = own
+            // iOS may name a file only in iCloud's own list. Not here is not the same as not there.
+            if everyone().contains(own), sight.copy(url(own)) == .missing { ask([own]); Cloud.note(problem:Cloud.waiting); return }
+            Cloud.push(body)
+        }
+    }
+
+    func status() async -> CloudStatus {
+        await run { [self] in
+            guard Cloud.enabled else { return CloudStatus() }
+            var all = everyone()
+            // Before others() has run, nobody knows which file is ours.
+            let theirs: Set<String> = mine == nil || !reachable ? [] : all.filter { $0 != mine }
+            let late: Set<String> = theirs.filter { sight.copy(url($0)) == .missing }
+            ask(theirs)         // a download that failed is not announced
+            // Our own file was away when something had to be sent. Once it is here, that can go on.
+            let owed = Cloud.problem == Cloud.waiting ? mine : nil
+            if let owed = owed { ask([owed]) }
+            if let mine = mine { all.insert(mine) }
+            let closed = all.intersection(strangers).count
+            return CloudStatus(on:true,devices:max(all.count-closed,1),updated:Cloud.updated,
+                               problem:!reachable ? CloudWords.off : Cloud.problem ?? notLeaving() ?? (split ? CloudWords.split : nil),
+                               strangers:closed,waiting:late.count,news:theirs.subtracting(late).contains { read[$0] != stamp($0) } || owed.map { reachable && sight.copy(url($0)) != .missing } ?? false)
+        }
+    }
+    // iCloud takes a file first and uploads it later. A full iCloud shows only then.
+    private func notLeaving() -> String? {
+        guard let mine = mine, let error = try? url(mine).resourceValues(forKeys:[.ubiquitousItemUploadingErrorKey]).ubiquitousItemUploadingError
+            else { return nil }
+        return error.code == NSUbiquitousFileNotUploadedDueToQuotaError ? CloudWords.full : error.localizedDescription
+    }
+}
+
+#if !TESTING
+// iCloud's own list of files, which also names those that are not here yet.
+private final class CloudQuery: @unchecked Sendable {
+    private let query = NSMetadataQuery(), line = OperationQueue()
+    private var listeners: [NSObjectProtocol] = []
+    private var done = false
+    init(_ queue: DispatchQueue,_ report: @escaping @Sendable (Set<String>,Bool) -> Void) {
+        line.underlyingQueue = queue
+        line.maxConcurrentOperationCount = 1
+        query.operationQueue = line
+        query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
+        query.predicate = NSPredicate(format:"%K LIKE %@ OR %K LIKE %@",NSMetadataItemFSNameKey,"TouchOTP-*",NSMetadataItemFSNameKey,".TouchOTP-*")
+        for name in [Notification.Name.NSMetadataQueryDidFinishGathering,.NSMetadataQueryDidUpdate,.NSMetadataQueryGatheringProgress] {
+            listeners.append(NotificationCenter.default.addObserver(forName:name,object:query,queue:nil) { [weak self] note in
+                guard let self = self else { return }
+                if note.name == .NSMetadataQueryDidFinishGathering { self.done = true }
+                report(self.names(),self.done)
+            })
+        }
+        line.addOperation { [self] in query.start() }
+    }
+    private func names() -> Set<String> {
+        var found: Set<String> = []
+        query.enumerateResults { item,_,_ in
+            // The search goes into History too. Only the top folder has device files.
+            guard let url = (item as? NSMetadataItem)?.value(forAttribute:NSMetadataItemURLKey) as? URL,
+                  url.deletingLastPathComponent().lastPathComponent == "Documents", let name = deviceFileName(url.lastPathComponent) else { return }
+            found.insert(name)
+        }
+        return found
+    }
+    func stop() {
+        listeners.forEach(NotificationCenter.default.removeObserver)
+        listeners = []
+        line.addOperation { [self] in query.stop() }
+    }
+}
+#endif

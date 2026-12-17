@@ -33,10 +33,13 @@ TouchOTP   1 / 1
 - **Touch ID every time.** Your accounts are encrypted with a key held by your Mac's security chip.
 - **Finds the right code.** It matches the website in front of you.
 - **Adds accounts quickly.** Drag a box around a QR code on your screen, pick an image, or paste a key.
+- **Forgives a wrong click.** A deleted account waits in TouchOTP's own Trash for 30 days, and one click puts it back.
 - **Works with your other Macs.** Optional encrypted backup and sync through your own iCloud, with 30 days of copies.
 - **Works offline.** Codes never need the internet.
 
-**Contents:** [Install](#install) · [First account](#add-your-first-account) · [Get a code](#get-a-code) · [The vault](#the-vault) · [Icons](#account-icons) · [Settings](#settings) · [iCloud and other Macs](#icloud-backup-and-several-macs) · [Backups](#backups-you-keep-yourself) · [Phone](#put-an-account-on-your-phone) · [Terminal](#using-touchotp-in-terminal) · [Troubleshooting](#troubleshooting) · [Security](#security-decisions) · [Build it yourself](#build-it-yourself)
+There is also an [iPhone app](#the-iphone-app). It is in private testing and cannot be downloaded yet.
+
+**Contents:** [Install](#install) · [First account](#add-your-first-account) · [Get a code](#get-a-code) · [The vault](#the-vault) · [The Trash](#the-trash) · [Icons](#account-icons) · [Settings](#settings) · [iCloud and other Macs](#icloud-backup-and-several-macs) · [Backups](#backups-you-keep-yourself) · [Phone](#put-an-account-on-your-phone) · [iPhone app](#the-iphone-app) · [Terminal](#using-touchotp-in-terminal) · [Troubleshooting](#troubleshooting) · [Security](#security-decisions) · [Build it yourself](#build-it-yourself)
 
 ## Install
 
@@ -48,7 +51,7 @@ You need an Apple silicon Mac with Touch ID and macOS 13 or newer. Scanning a QR
 
 The app is signed by Rapid Crush, Inc. and checked by Apple.
 
-**To update,** quit TouchOTP from the shield, then install the new version the same way and choose **Replace**. Your accounts and settings stay. The version you have is at the bottom of the shield menu.
+**To update,** quit TouchOTP from the shield, then install the new version the same way and choose **Replace**. Your accounts and settings stay. The version you have is at the bottom of the shield menu. If several Macs share your accounts, update all of them at the same time. Versions before 1.6 have no [Trash](#the-trash), so an account you delete there can only be put back from a Mac that has 1.6 and still had the account.
 
 > [!IMPORTANT]
 > Keep your current authenticator until a TouchOTP code has signed you in, and save each site's recovery codes. Then turn on [iCloud Backup & Sync](#icloud-backup-and-several-macs) or [export a backup](#backups-you-keep-yourself). If Touch ID or your Mac is lost, nothing else opens your accounts.
@@ -58,7 +61,8 @@ The app is signed by Rapid Crush, Inc. and checked by Apple.
 | Menu item | What it does |
 | --- | --- |
 | **Find a code** | Search all your accounts and copy a code |
-| **Open vault** | See every account, then open one to edit, share or remove it |
+| **Open vault** | See every account, then open one to edit, share or delete it |
+| **Trash** | See the accounts you deleted in the last 30 days and put one back |
 | **Add account** | Type or paste a setup key |
 | **Scan QR from screen** | Drag a box around a QR code you can see |
 | **Add from QR image** | Pick a saved picture of a QR code |
@@ -142,18 +146,54 @@ Some companies sign in through a separate address, such as `sso.example.net/team
 
 Choose **Open vault** from the shield. One touch shows every account. The list holds names only, so it stays open for three minutes even when you switch apps.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/vault-dark.png"><img src="Design/screenshots/vault.png" width="640" alt="The vault, listing every account"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/vault-dark.png"><img src="Design/screenshots/vault.png" width="640" alt="The vault, listing every account, with a Trash button beside the filter"></picture>
 
 Choose an account and touch the sensor again to see its code and everything you can do with it:
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/account-dark.png"><img src="Design/screenshots/account.png" width="640" alt="An account page with its code, Edit, Show setup QR and Remove"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/account-dark.png"><img src="Design/screenshots/account.png" width="640" alt="An account page with its code, Edit, Show setup QR and Delete"></picture>
 
 - **Copy code** copies it, like Return in the code finder.
 - **Edit…** changes its name, address, tags or notes.
 - **Show setup QR…** displays the QR code to add this account to your phone.
-- **Remove…** deletes it from TouchOTP after asking. This does not turn off two-factor sign-in on the website, so do that first or you may be locked out.
+- **Delete…** asks first, then moves it to TouchOTP's own [Trash](#the-trash). This does not turn off two-factor sign-in on the website, so do that first or you may be locked out.
 
-**To change an account's key,** for example after resetting it on the website, add the new QR code as a new account, sign in with it, and then remove the old one.
+**To change an account's key,** for example after resetting it on the website, add the new QR code as a new account, sign in with it, and then delete the old one.
+
+## The Trash
+
+A deleted account stays in TouchOTP for 30 days, so a mistake is easy to undo. This is a list inside the app. It has nothing to do with your Mac's Trash, and emptying one does not touch the other.
+
+Choose **Trash** from the shield, click **Trash** in the vault window, or type `otp trash`. One touch opens it. **← Vault** at the top takes you to the vault without another touch. Opening an account there still asks for one.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/trash-dark.png"><img src="Design/screenshots/trash.png" width="640" alt="The Trash, listing three deleted accounts with their days left, each with Put Back and Delete for Good, and a Vault button at the top"></picture>
+
+- **Put Back** returns the account exactly as it was, in one click. A line at the top then says that it is back in your list.
+- **Delete for Good…** asks, then erases that account now.
+- **Empty Trash…** asks, then erases all of them now.
+
+| Key | In the Trash |
+| --- | --- |
+| ↑ ↓ | Select an account |
+| Return | Put it back |
+| Delete | Delete it for good, after asking |
+| ← | Go to the vault |
+| Esc | Close |
+
+After 30 days an account is erased the next time you open TouchOTP. Accounts in the Trash give no codes, and they are not in the code finder or in backups you export. If a search in the code finder finds nothing but the Trash has a match, it says how many and offers **Open Trash**. The window closes after two minutes, or when you switch to another app.
+
+With [iCloud](#icloud-backup-and-several-macs) on, all your connected Macs share the Trash, so you can delete on one and put back on another. A Mac that still has TouchOTP 1.4 has no Trash. What you delete there goes to the Trash of an updated Mac that still has the account, once you open TouchOTP on it.
+
+**What "for good" means.** When you delete for good, this Mac keeps nothing of the account in its vault, its Trash or its iCloud file. Older copies can be in other places:
+
+| Place | Until when |
+| --- | --- |
+| Your other connected Macs | You open TouchOTP there |
+| Daily copies in iCloud, from days when you still had the account | That Mac has made 30 newer ones. It makes one on each day with changes, so a Mac that is never used keeps its copies |
+| The iCloud file of a Mac you disconnected or sold | You delete the file |
+| Backups you exported, and Time Machine | You delete them |
+| A Mac with iCloud turned off that still has the account | You delete it there too. If you turn iCloud on there first, the account comes back to the Trash of every connected Mac for 30 days |
+
+So daily copies can still hold an account that you deleted for good. If someone may have seen its key, reset two-factor sign-in on the website. That makes every old copy useless.
 
 ## Account icons
 
@@ -206,17 +246,20 @@ If the new Mac asks for a password, enter the backup password from **Show Backup
 
 - Files are encrypted on your Mac before they reach iCloud. The backup password is not your Apple password.
 - Changes arrive when you open the vault on the other Mac, usually within a minute of being made.
-- **Removing an account removes it on every connected Mac.**
+- **Deleting an account moves it to the [Trash](#the-trash) on every connected Mac.** Putting it back returns it on all of them.
+- **Connecting a Mac never takes an account away for good.** If that Mac still has an account that you deleted on another one, the account goes to the Trash for 30 days, even if you had deleted it for good. TouchOTP tells you and offers to open the Trash. An account that you put back on that Mac while iCloud was off stays in the list.
 - Each Mac keeps its own vault, so your codes work without iCloud or the internet.
 - The files are in **iCloud Drive → TouchOTP**. Please leave them where they are.
 
 ### Bring back an account
 
-TouchOTP keeps one copy for each day with changes, up to the newest 30, in **iCloud Drive → TouchOTP → History**.
+**Deleted in the last 30 days?** Choose **Trash** from the shield, then **Put Back**. That is all.
+
+**No longer in the Trash?** With iCloud on, TouchOTP also keeps one copy for each day with changes, up to the newest 30, in **iCloud Drive → TouchOTP → History**.
 
 1. Choose **Import encrypted backup** from the shield. It opens the History folder.
 2. Pick a file from a day when you still had the account. The password is filled in for you on a connected Mac.
-3. Missing accounts are added. Accounts you have changed since that day appear a second time, so you can compare them and remove the one you don't want.
+3. Missing accounts are added. Accounts you have changed since that day appear a second time, so you can compare them and delete the one you don't want.
 
 The full rules are in [Design/SYNC.md](Design/SYNC.md).
 
@@ -240,6 +283,28 @@ Keep the file and its password in separate places. To use it, choose **Import en
 The QR code hides after 30 seconds, or when you switch apps. **Anyone who photographs it can make your codes,** so stop any screen sharing first. If someone may have seen it, reset two-factor sign-in on the website.
 
 Some apps ignore unusual settings. If the codes differ, check the number of digits and seconds.
+
+## The iPhone app
+
+TouchOTP for iPhone shows the same accounts as your Macs. **It is in private testing and cannot be downloaded yet.** Its code is in [`iOS/`](iOS), and you can [build it yourself](#build-the-iphone-app). It needs iOS 18 or newer, a passcode, and Face ID or Touch ID.
+
+<p>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-codes-dark.png"><img src="Design/screenshots/iphone-codes.png" width="230" alt="The iPhone app, listing accounts with their codes"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-trash-dark.png"><img src="Design/screenshots/iphone-trash.png" width="230" alt="The Trash on the iPhone, with Put Back and Delete for Good for each account"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-face-changed-dark.png"><img src="Design/screenshots/iphone-face-changed.png" width="230" alt="The iPhone app asking for the backup password because Face ID changed"></picture>
+</p>
+
+- **Get a code.** Touch an account anywhere to copy its code. iOS clears it after 30 seconds. Touch the **i** to see the account, edit it, show its setup QR or delete it.
+- **Add an account.** Point the camera at a QR code, choose a photo, paste, or type the key.
+- **Locked when you are not using it.** Face ID or Touch ID opens it. It locks when you leave the app, and after three minutes without a touch.
+- **The same Trash.** A deleted account waits for 30 days. With iCloud on, you can delete it on the iPhone and put it back on a Mac, or the other way round.
+- **The same backups.** It exports and imports the same `.touchotp` files.
+
+**How it syncs.** It uses the same encrypted files in your own iCloud as [your Macs](#icloud-backup-and-several-macs), with the same backup password. Each device writes only its own file and reads the others. The iPhone keeps its own vault, so codes work without the internet. iCloud is optional. Without it, the iPhone app works on its own.
+
+**When Face ID changes.** Someone who knows your iPhone passcode could add their own face and open your apps with it. So TouchOTP remembers which faces were set up. If that changes, it asks for your backup password once before it opens. Your Mac shows it under **Settings → Show Backup Password**. An iOS update can also cause the question. With iCloud off there is no backup password, so TouchOTP waits one hour instead. The same goes for fingers on an iPhone with Touch ID.
+
+Keep the backup password somewhere that has its own password. A password manager on the same iPhone that opens with the same face does not help.
 
 ## Using TouchOTP in Terminal
 
@@ -295,13 +360,14 @@ The list closes after 60 seconds.
 | --- | --- |
 | `otp` or `otp list` | List every account |
 | `otp words` | Search names, usernames, addresses, tags and notes |
-| `otp search words` | Search for a word that is also a command, such as `otp search export` |
+| `otp search words` | Search for a word that is also a command, such as `otp search trash` |
 | `otp vault` | Open the vault window |
+| `otp trash` | Open the Trash window, to put a deleted account back |
 | `otp add` | Add an account with a setup key or link |
 | `otp scan` | Drag a box around a QR code on screen (macOS 14) |
 | `otp qr` | Add an account from a picture of a QR code |
 | `otp edit` | Choose an account and edit it |
-| `otp remove` | Choose an account and remove it |
+| `otp remove` | Choose an account and move it to TouchOTP's Trash |
 | `otp show-qr words` | Choose an account and show its setup QR code |
 | `otp export` | Save an encrypted backup |
 | `otp import` | Add accounts from an encrypted backup |
@@ -328,15 +394,15 @@ Commands that need a form or a file open a normal window. `otp scan` asks for Sc
 | A website refuses the code | Wait for the next code, and check that your Mac sets its clock automatically in **General → Date & Time** |
 | Touch ID is unavailable | Open the lid or use a keyboard with Touch ID. Unlock your Mac with its password first if it has just restarted |
 | A new Mac doesn't offer to connect | Check that both Macs use the same Apple account with iCloud Drive on, then wait a few minutes |
-| Settings says the iCloud update failed | Your accounts are safe on this Mac. TouchOTP tries again the next time you open the vault or make a change |
+| Settings says the iCloud update failed | Your accounts are safe on this Mac. TouchOTP tries again the next time you open the vault or make a change. If it says that a file is still downloading, or that iCloud has newer changes, wait a minute and open the vault again |
 
 Still stuck? [Open an issue](https://github.com/wilsonmattos/touchotp/issues/new/choose), and never include setup keys, QR codes, live codes or backup files.
 
 ### Uninstall
 
 1. Make sure you can sign in to every account another way.
-2. Turn off **Start at login** in Settings, quit TouchOTP, and move it from Applications to the Trash.
-3. To erase your accounts as well, delete the folder `~/Library/Application Support/TouchOTP`, and the TouchOTP folder in iCloud Drive if no other Mac uses it. This cannot be undone.
+2. Turn off **Start at login** in Settings, quit TouchOTP, and move it from Applications to the Mac's Trash.
+3. To erase your accounts as well, including those in TouchOTP's own Trash, delete the folder `~/Library/Application Support/TouchOTP`, and the TouchOTP folder in iCloud Drive if no other Mac uses it. This cannot be undone.
 
 ## Build it yourself
 
@@ -350,6 +416,27 @@ otp doctor
 The installer builds for your Mac, runs the tests, signs the app, and puts it in Applications, which needs an administrator account but no sudo. It also installs the `otp` command. `bash install.sh --test` builds and tests without installing, and `--dmg` makes a disk image in `dist/`.
 
 Your build is signed only for your Mac. macOS may ask for browser and screen access again after each rebuild, and a new Mac asks for the backup password instead of connecting through iCloud Keychain. It also keeps its iCloud files in a separate folder from released versions. Set `TOUCHOTP_SIGN_IDENTITY` to use your own signing identity.
+
+### Build the iPhone app
+
+Everything below runs on a Mac with macOS 15 or newer, uses demo accounts only, and needs no Apple account.
+
+```bash
+bash iOS/test.sh                     # tests the app's logic; Command Line Tools are enough
+bash iOS/check.sh                    # compiles the app and checks its rules; needs Xcode
+bash iOS/sim.sh shot full list       # a picture from the iOS simulator; needs Xcode
+bash iOS/sim.sh stop
+```
+
+`sim.sh` uses the iPhone 18 Pro simulator and puts its pictures in `.build/shots`. The names of the demo accounts and screens are at the top of `iOS/App/Logic/DemoServices.swift`.
+
+**To run it on your own iPhone** you need a paid Apple Developer membership, because iCloud is not available to free accounts. The names in this project belong to the released app, so use your own:
+
+1. Open `iOS/TouchOTP.xcodeproj` in Xcode and choose your own team and bundle identifier.
+2. Create an iCloud container of your own. Put its name in `iOS/Config/TouchOTP.entitlements`, `iOS/Config/Info.plist` and `Sources/Cloud.swift`, in place of `iCloud.com.rapidcrush.touchotp`.
+3. Change the Keychain group in `iOS/Config/TouchOTP.entitlements` to your bundle identifier.
+
+Such a build has its own iCloud folder. It does not share accounts with released versions, or with a Mac app that `install.sh` built. Use an exported backup to move accounts. `iOS/archive.sh` makes the maintainer's test builds and is not needed for this.
 
 ## Security decisions
 

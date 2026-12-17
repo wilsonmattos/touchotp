@@ -3,21 +3,30 @@ import SwiftUI
 
 // The whole vault in one window. Listing needs one unlock, and the window then
 // holds names only: keys are dropped before it opens. Opening an entry unlocks
-// the vault again and shows its code with Edit, Show setup QR and Remove.
+// the vault again and shows its code with Edit, Show setup QR and Delete.
 enum EntryChoice { case back, copied, edit, showQR, remove }
 
 func withoutKeys(_ accounts: [Account]) -> [Account] {
     accounts.map { var copy = $0; copy.token = Token(key:Data()); return copy }
 }
 
+// What the vault window may know. The keys are dropped here, before it opens.
+struct VaultList {
+    let names: [Account], trashed: Int
+    init(_ session: Session?) { names = withoutKeys(session?.accounts ?? []); trashed = session?.trash.count ?? 0 }
+    init(_ accounts: [Account],trashed: Int) { names = withoutKeys(accounts); self.trashed = trashed }
+}
+
 @MainActor final class VaultModel: ObservableObject {
-    let all: [Account]
+    let all: [Account], trashed: Int
     @Published var query = "" { didSet { index = 0 } }
     @Published var index = 0
     var choice: UUID?
+    var trash = false
     var rows: [Account] { matches(all,query:query) }
-    init(_ names: [Account]) { all = names }
+    init(_ list: VaultList) { all = list.names; trashed = list.trashed }
     func open(_ id: UUID) { choice = id; NSApp.stopModal() }
+    func openTrash() { trash = true; NSApp.stopModal() }
     func key(_ event: NSEvent) -> NSEvent? {
         let list = rows
         switch event.keyCode {
@@ -43,9 +52,14 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
     private var content: some View {
         let rows = model.rows
         return VStack(alignment:.leading,spacing:14) {
-            TextField("Filter",text:$model.query)
-                .textFieldStyle(.roundedBorder).font(.system(size:15)).focused($typing)
-                .onAppear { DispatchQueue.main.async { typing = true } }
+            HStack(spacing:14) {
+                TextField("Filter",text:$model.query)
+                    .textFieldStyle(.roundedBorder).font(.system(size:15)).focused($typing)
+                    .onAppear { DispatchQueue.main.async { typing = true } }
+                Button { model.openTrash() } label: {
+                    Label(model.trashed == 0 ? "Trash" : "Trash (\(model.trashed))",systemImage:"trash").frame(minWidth:90,minHeight:26)
+                }.controlSize(.large).help("Accounts you deleted in the last 30 days")
+            }
             if rows.isEmpty {
                 Text(model.all.isEmpty ? "Your vault is empty.\nChoose Add account or Scan QR from the shield in the menu bar." : "No matching accounts")
                     .multilineTextAlignment(.center).foregroundColor(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -171,41 +185,55 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
                 Button("Edit…") { model.finish(.edit) }
                 Button("Show setup QR…") { model.finish(.showQR) }
                 Spacer()
-                Button("Remove…") { model.finish(.remove) }
+                Button("Delete…") { model.finish(.remove) }
             }.controlSize(.large)
         }.padding(EdgeInsets(top:10,leading:22,bottom:20,trailing:22))
     }
 }
 
-@MainActor private func removeConfirmed(_ account: Account) -> Bool {
-    confirm("Remove \(account.site)?","\(account.username)\nThis only deletes the local entry. Verify another sign-in method before continuing.","Remove")
+// Asked before every deletion. The trash is TouchOTP's own, so the text says whose.
+@MainActor func deleteConfirmed(_ account: Account,shared: Bool) -> Bool {
+    let place = shared ? "on all your connected devices" : "on this Mac"
+    return confirm("Delete \(account.site)?",(account.username.isEmpty ? "" : account.username+"\n") +
+        "It goes to the Trash in TouchOTP \(place). You can put it back for 30 days.\n\n" +
+        "First make sure you can still sign in to \(account.site) without these codes.","Delete")
 }
 
-// Each step runs in its own modal, outside the main queue.
-@MainActor func showVault() async throws {
-    var names = try await onRunLoop { () -> [Account] in
+@MainActor private func unlockedList() async throws -> VaultList {
+    try await onRunLoop {
         NSApp.activate(ignoringOtherApps:true)
         // A new Mac: offer the accounts waiting in iCloud, or show an empty vault.
         if !Session.exists {
             if Cloud.found && confirm("Use your accounts from iCloud?","Another Mac keeps an encrypted copy of your TouchOTP accounts in iCloud. Connect to use them on this Mac too.","Connect") { try setUpCloud() }
-            if !Session.exists { return [] }
+            if !Session.exists { return VaultList(nil) }
         }
-        return withoutKeys(try Session(reason:"Show your TouchOTP vault").accounts)
+        return VaultList(try Session(reason:"Show your TouchOTP vault"))
     }
+}
+// Each step runs in its own modal, outside the main queue. A list from the Trash saves the unlock.
+@MainActor func showVault(_ known: VaultList? = nil) async throws {
+    var current: VaultList
+    if let known = known { current = known } else { current = try await unlockedList() }
     let size = NSSize(width:640,height:500)
     while true {
-        let list = names
-        let choice = try await onRunLoop { () -> UUID? in
+        let list = current
+        let model = try await onRunLoop { () -> VaultModel in
             let model = VaultModel(list)
             runWindow(VaultView(model:model),size,title:"Vault",lifetime:180,secret:false) { model.key($0) }
-            return model.choice
+            return model
         }
-        guard let id = choice else { return }
+        if model.trash {
+            // Back again when asked for, with what was put back.
+            guard let next = try await onRunLoop({ try trashWindow() }) else { return }
+            current = next
+            continue
+        }
+        guard let id = model.choice else { return }
         do {
-            let updated = try await onRunLoop { () -> [Account]? in
-                let session = try Session(reason:"Open \(list.first(where:{ $0.id == id })?.site ?? "this account")")
+            let updated = try await onRunLoop { () -> VaultList? in
+                let session = try Session(reason:"Open \(list.names.first(where:{ $0.id == id })?.site ?? "this account")")
                 var entries = session.accounts
-                guard let index = entries.firstIndex(where:{ $0.id == id }) else { return withoutKeys(entries) }
+                guard let index = entries.firstIndex(where:{ $0.id == id }) else { return VaultList(session) }
                 let model = EntryModel(entries[index])
                 runWindow(EntryView(model:model),size,title:"Account",lifetime:60,secret:true) { model.key($0) }
                 // One save per unlock, so a new icon and an edit go in together.
@@ -216,7 +244,7 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
                         changed.icon = changed.icon ?? SiteIcon.begin(for:changed)?.wait()
                         entries[index] = changed
                     }
-                case .remove: if removeConfirmed(entries[index]) { entries.remove(at:index) }
+                case .remove: if deleteConfirmed(entries[index],shared:session.sync != nil) { entries.remove(at:index) }
                 default: break
                 }
                 if entries != session.accounts { try session.save(entries) }
@@ -225,10 +253,10 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
                 case .copied,nil: return nil
                 default: break
                 }
-                return withoutKeys(entries)
+                return VaultList(entries,trashed:session.trash.count + session.accounts.count - entries.count)
             }
             guard let updated = updated else { return }
-            names = updated
+            current = updated
         } catch {
             // Canceling Touch ID goes back to the list without another message.
             if !isCancellation(error) {

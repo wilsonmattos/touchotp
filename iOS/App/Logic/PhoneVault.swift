@@ -1,0 +1,230 @@
+import CryptoKit
+import Foundation
+
+// Reading, writing and deriving keys can take a second. On the main thread that
+// would freeze the screen, so it is refused there instead of being slow.
+func offMain() throws {
+    if Thread.isMainThread { throw Problem("The vault was used from the wrong place. Nothing was changed.") }
+}
+
+// One unlocked visit to this phone's vault. Runs on its own queue, so waiting
+// for a file or a key never holds up the screens or Swift's shared threads.
+//
+// Other calls run during every await. So nothing read before one is trusted
+// after it, and there is none between reading the body and writing the file.
+actor PhoneVault: VaultSession {
+    private let queue = DispatchSerialQueue(label:"com.rapidcrush.touchotp.vault",qos:.userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+    #if os(iOS)
+    static let writing: Data.WritingOptions = [.atomic,.completeFileProtection]     // unreadable while the phone is locked
+    #else
+    static let writing: Data.WritingOptions = .atomic       // tests on a Mac, which refuses the other one
+    #endif
+    private let file: URL, envelope: DeviceFile, key: SymmetricKey, cloud: any CloudService
+    private let iCloudHas: @Sendable (VaultBody) -> Bool
+    private let clock: @Sendable () -> Int      // seconds since 1970. It decides only about the trash
+    private var body: VaultBody
+    private var moved: [TrashItem] = []         // see taken()
+    private var disk: Data?
+    private var unsent = false, sending: Task<Void,Never>?
+    private var earlier: Task<Void,Never>?      // what the visit before this one is still sending
+    private var retired = false
+    // Tests pass a random key and any envelope. The app passes what DeviceVault.open returned.
+    init(file: URL,envelope: DeviceFile,key: SymmetricKey,disk: Data?,cloud: any CloudService,after earlier: Task<Void,Never>? = nil,
+         clock: @escaping @Sendable () -> Int = { Trash.now },iCloudHas: @escaping @Sendable (VaultBody) -> Bool = { Cloud.holds($0) }) throws {
+        try offMain()
+        body = disk == nil ? VaultBody(accounts:[],sync:nil) : try DeviceVault.read(file,envelope:envelope,key:key)
+        self.file = file; self.envelope = envelope; self.key = key; self.disk = disk; self.cloud = cloud
+        self.earlier = earlier; self.clock = clock; self.iCloudHas = iCloudHas
+    }
+
+    func accounts() -> [Account] { body.accounts }
+    private func time() -> TrashTime { DeviceVault.time(beside:file,clock(),options:Self.writing) }
+    func trash() -> [TrashItem] { Sync.items(body,now:time().now) }
+    func taken() -> [TrashItem] { defer { moved = [] }; return moved }
+    func syncing() -> Bool { body.sync != nil }
+    func backupPassword() -> String? { body.sync?.password }
+
+    // Accounts
+    func add(_ entry: Account) async throws -> [Account] {
+        try entry.validate()
+        guard !body.accounts.contains(where:{ $0.token.key == entry.token.key }) else {
+            throw Problem("This account is already in TouchOTP. Open it to make changes.")
+        }
+        return try save(body.accounts+[entry])
+    }
+    func replace(_ old: Account,with new: Account) async throws -> [Account] {
+        let i = try place(old), stored = body.accounts[i]
+        var kept = new
+        kept.id = stored.id
+        kept.token = stored.token
+        if new.icon == old.icon { kept.icon = stored.icon }     // it may have arrived while the form was open
+        try kept.validate()
+        var next = body.accounts
+        next[i] = kept
+        return try save(next)
+    }
+    func remove(_ account: Account) async throws -> [Account] {
+        var next = body.accounts
+        next.remove(at:try place(account))
+        return try save(next)
+    }
+    // Neither asks whether the accounts changed, as a save does: the trash is a change too.
+    func putBack(_ id: UUID) async throws -> [Account] { try put(Sync.putBack(id,in:body,now:time().now,from:2)) }
+    func erase(_ ids: Set<UUID>) async throws -> [Account] { try put(Sync.erase(ids,in:body)) }
+    func fillIcon(_ icon: Data,for id: UUID) async throws -> [Account] {
+        guard !icon.isEmpty, icon.count <= Account.iconLimit,
+              let i = body.accounts.firstIndex(where:{ $0.id == id && $0.icon == nil }) else { return body.accounts }
+        var next = body.accounts
+        next[i].icon = icon
+        return try save(next)
+    }
+    func importAccounts(_ incoming: [Account]) async throws -> [Account] { try save(adding(incoming,to:body.accounts)) }
+
+    // Backup files
+    func backup(password: String) async throws -> Data {
+        try offMain()
+        // A file that may be handed to somebody must not open everything in iCloud too.
+        guard password != body.sync?.password else { throw Problem("This is your iCloud backup password. Use a different one for this file.") }
+        return try Backup.seal(body.accounts,password:password)
+    }
+    func openBackup(_ file: Data,password: String?) async throws -> [Account] {
+        try openBackupFile(file,password:password ?? body.sync?.password)
+    }
+
+    // iCloud
+    func refresh() async -> [Account] {
+        let status = await cloud.status()
+        guard !retired else { return body.accounts }
+        guard let before = body.sync else {
+            // Without iCloud only the 30 days can change something.
+            let tidy = Sync.tidied(body,now:time().now)
+            if tidy != body { try? store(tidy) }
+            if status.on { await cloud.disconnected() }     // the app was closed halfway through turning it off
+            return body.accounts
+        }
+        if !status.on { await cloud.connected(before) }     // or halfway through connecting
+        let others = await cloud.others(before)
+        guard !retired, body.sync != nil else { return body.accounts }
+        // Any problem leaves the accounts as they were, and the next refresh tries again.
+        // The 30 days end all the same.
+        let today = time(), old = body
+        let merged = (try? Sync.merge(old,with:others,now:today.now,opened:today.opened)) ?? Sync.tidied(old,now:today.now)
+        if merged != old, (try? store(merged,keepPrevious:true)) != nil {
+            moved += Sync.moved(old,body,now:today.now)
+            send()
+            return body.accounts
+        }
+        // The last update never arrived, the app ended before it was sent, or somebody
+        // deleted our file in iCloud. Comparing needs no note that could get lost too.
+        if status.problem != nil || !iCloudHas(body) {
+            send()
+            await finishSending()       // so Settings can say whether it worked this time
+        }
+        return body.accounts
+    }
+    func connect(_ state: SyncState) async throws -> [Account] {
+        let others = await cloud.others(joined(state))
+        // From the vault as it is now: an account may have been saved during the wait.
+        var mine = body
+        mine.sync = joined(state)
+        let now = time().now, old = body
+        try store(Sync.merge(mine,with:others,now:now,joining:true),keepPrevious:true)
+        moved += Sync.moved(old,body,now:now)
+        if let now = body.sync { await cloud.connected(now) }
+        send()
+        return body.accounts
+    }
+    // Connecting again changes only the password. The device keeps its name in
+    // iCloud and everything it knows about changes and removals.
+    //
+    // The first time, every account here starts without a mark, which counts as 0.
+    // It may come from an old backup, and the Macs' accounts start at 1. So what
+    // iCloud has wins, also when its file arrives only after connecting.
+    private func joined(_ state: SyncState) -> SyncState {
+        guard var now = body.sync else { return state }
+        (now.password,now.salt,now.key) = (state.password,state.salt,state.key)
+        return now
+    }
+    func disconnect() async throws {
+        if body.sync != nil { try store(Sync.alone(body)) }      // the trash stays too
+        await finishSending()           // a late one would note a new date after the note below
+        await cloud.disconnected()
+    }
+
+    // Returns when the newest change has been handed over, or has failed.
+    func finishSending() async { while let now = sending { await now.value } }
+    // Always the newest body, so two quick saves cannot arrive in the wrong order.
+    private func send() {
+        unsent = body.sync != nil
+        guard unsent, sending == nil else { return }
+        sending = Task { await sendAll() }
+    }
+    private func sendAll() async {
+        await earlier?.value
+        earlier = nil
+        while unsent, body.sync != nil {
+            unsent = false
+            await cloud.send(body)
+        }
+        sending = nil
+    }
+    // Called before the next visit reads the file. From then on this one writes
+    // nothing, or the next one could not save anymore. What it already wrote is
+    // still sent, and the next visit waits for that before it sends its own.
+    func retire() -> Task<Void,Never>? {
+        retired = true
+        return sending
+    }
+
+    // A picture that arrived meanwhile is not a change somebody made.
+    private func place(_ account: Account) throws -> Int {
+        guard let i = body.accounts.firstIndex(where:{ stored in
+            var same = account
+            same.icon = stored.icon
+            return same == stored
+        }) else { throw Problem("This account changed on another device. Nothing was saved. Open it again.") }
+        return i
+    }
+    private func save(_ accounts: [Account]) throws -> [Account] {
+        if accounts == body.accounts { return accounts }
+        // A change made here is newer than what another device had when it connected.
+        // Those start at 1, so the first change after our zeros has to skip it.
+        return try put(Sync.change(body,to:accounts,now:time().now,from:2))
+    }
+    private func put(_ next: VaultBody) throws -> [Account] {
+        if next != body {
+            try store(next)
+            send()
+        }
+        return body.accounts
+    }
+    // Memory follows the file, never the other way around.
+    private func store(_ next: VaultBody,keepPrevious: Bool = false) throws {
+        try offMain()
+        guard !retired else { throw LockProblem.canceled }
+        (disk,body) = try DeviceVault.write(next,over:body,to:file,envelope:envelope,key:key,expecting:disk,
+                                            keepPrevious:keepPrevious,options:Self.writing)
+    }
+}
+
+// What an import makes of the list. The setup key decides, as it does when adding
+// by hand: an older version of an account that was edited since is not a second one.
+func adding(_ incoming: [Account],to local: [Account]) throws -> [Account] {
+    let here = Set(local.map(\.token.key))
+    return try merge(incoming.filter { !here.contains($0.token.key) },into:local)
+}
+
+// Needs no vault, so a new iPhone can look into a backup before it saves anything.
+func openBackupFile(_ file: Data,password: String?) throws -> [Account] {
+    try offMain()
+    guard let given = password else { throw Problem("Enter the password of this backup.") }
+    do { return try Backup.open(file,password:given) } catch {
+        // Copying a password often takes a space or a line break along.
+        guard given.trimmed != given, !given.trimmed.isEmpty else { throw error }
+        return try Backup.open(file,password:given.trimmed)
+    }
+}
+
+// Only the start of the file. Whether a password opens it is another question.
+func looksLikeBackup(_ file: Data) -> Bool { Backup.salt(of:file) != nil }

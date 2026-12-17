@@ -4,12 +4,13 @@ import SwiftUI
 enum Action: String, CaseIterable {
     case browse = "Find a code"
     case vault = "Open vault"
+    case trash = "Trash"
     case add = "Add account"
     case scan = "Scan QR from screen"
     case qr = "Add from QR image"
     case showQR = "Show setup QR"
     case edit = "Edit account"
-    case remove = "Remove account"
+    case remove = "Delete account"
     case backup = "Export encrypted backup"
     case restore = "Import encrypted backup"
 }
@@ -19,10 +20,11 @@ enum PickerResult {
     case account(Account)
     case edit(Account)
     case add(EnrollmentMethod,EnrollmentSite)
+    case trash
 }
 
 @MainActor final class Selection: ObservableObject {
-    let accounts: [Account]
+    let accounts: [Account], deleted: [Account]     // the second from TouchOTP's Trash, without keys
     let context: SiteContext
     let action: Action
     @Published var query = "" { didSet { index = 0; refresh() } }
@@ -35,7 +37,8 @@ enum PickerResult {
     @Published var adding = false
     var result: PickerResult?
     var deadline = ProcessInfo.processInfo.systemUptime + 60
-    init(_ accounts: [Account],_ context: SiteContext,_ action: Action) {
+    init(_ accounts: [Account],_ context: SiteContext,_ action: Action,deleted: [Account] = []) {
+        self.deleted = deleted
         self.site = EnrollmentSite(host:context.host,accounts:accounts,path:context.path)
         self.accounts = accounts
         self.context = context
@@ -43,7 +46,11 @@ enum PickerResult {
         self.scoped = context.host != nil
         refresh()
     }
-    func refresh() { rows = matches(accounts,query:query,host:scoped ? context.host : nil,path:scoped ? context.path : "") }
+    private func found(_ list: [Account]) -> [Account] { matches(list,query:query,host:scoped ? context.host : nil,path:scoped ? context.path : "") }
+    func refresh() { rows = found(accounts) }
+    // Only a number. A deleted account is never in this list, and has no code here.
+    var inTrash: Int { rows.isEmpty ? found(deleted).count : 0 }
+    func openTrash() { result = .trash; NSApp.stopModal() }
     func choose(_ row: Account) {
         if action == .browse { preview = row }
         else { result = .account(row); NSApp.stopModal() }
@@ -158,6 +165,11 @@ enum PickerResult {
                     VStack(spacing:10) {
                         Image(systemName:"magnifyingglass").font(.largeTitle)
                         Text(model.scoped && !model.site.hasAccounts ? "No codes saved for this site" : "No matching accounts")
+                        if model.inTrash > 0 {
+                            Text("Found \(model.inTrash) deleted \(model.inTrash == 1 ? "account" : "accounts") in TouchOTP's Trash.").foregroundColor(.primary)
+                            Button { model.openTrash() } label: { Label("Open Trash",systemImage:"trash").frame(minWidth:120,minHeight:26) }
+                                .controlSize(.large).foregroundColor(.primary)
+                        }
                     }.foregroundColor(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
                 } else {
                     ScrollViewReader { proxy in
@@ -209,8 +221,8 @@ enum PickerResult {
     }
 }
 
-@MainActor func selectAccount(_ entries: [Account],context: SiteContext,action: Action,query: String = "") -> PickerResult? {
-    let model = Selection(entries,context,action)
+@MainActor func selectAccount(_ entries: [Account],context: SiteContext,action: Action,query: String = "",deleted: [Account] = []) -> PickerResult? {
+    let model = Selection(entries,context,action,deleted:deleted)
     model.query = query
     runWindow(PickerView(model:model),NSSize(width:530,height:410),title:action.rawValue,lifetime:60,secret:true) { model.key($0) }
     return model.result

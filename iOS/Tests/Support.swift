@@ -1,0 +1,44 @@
+import Foundation
+
+// Each file named <Something>Tests.swift holds enum <Something>Tests with
+// static func run() async. test.sh finds them, so nobody edits a shared list.
+// Every name starts with a fixed test number, so one can be run alone: test("T-46 one tap copies") { … }
+// Takes the place of the system's settings store in test builds. The real one is
+// saved by a system service in the real home folder, whatever folder a test uses.
+final class UserDefaults: @unchecked Sendable {
+    static let standard = UserDefaults()
+    private let lock = NSLock()
+    private var values: [String:Any] = [:]
+    func object(forKey key: String) -> Any? { lock.withLock { values[key] } }
+    func set(_ value: Any?,forKey key: String) { lock.withLock { values[key] = value } }
+    func removeObject(forKey key: String) { set(nil,forKey:key) }
+    func string(forKey key: String) -> String? { object(forKey:key) as? String }
+    func bool(forKey key: String) -> Bool { object(forKey:key) as? Bool ?? false }
+}
+
+struct Failed: Error { let message: String }
+func expect(_ ok: Bool,_ message: String) throws { if !ok { throw Failed(message:message) } }
+func refuses(_ message: String,_ body: () async throws -> Void) async throws {
+    do { try await body() } catch { return }
+    throw Failed(message:message)
+}
+
+@MainActor enum Checks {
+    static let wanted = CommandLine.arguments.dropFirst().first
+    static var passed = 0, failed = 0
+}
+@MainActor func test(_ name: String,_ body: @MainActor () async throws -> Void) async {
+    if let wanted = Checks.wanted, name != wanted, !name.hasPrefix(wanted+" ") { return }
+    do { try await body(); Checks.passed += 1; print("ok    ",name) }
+    catch { Checks.failed += 1; print("FAILED",name,"-",(error as? Failed)?.message ?? error.localizedDescription) }
+}
+// A new empty folder inside this run's scratch home.
+func scratchFolder() throws -> URL {
+    let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(UUID().uuidString,isDirectory:true)
+    try FileManager.default.createDirectory(at:url,withIntermediateDirectories:true)
+    return url
+}
+func demoAccount(_ site: String,digits: Int = 6,period: Int = 30) -> Account {
+    Account(site:site,username:"demo@example.com",url:"",tags:"",notes:"",
+            token:Token(key:Data((site+"-demo-only-not-a-real-key").utf8),digits:digits,period:period))
+}

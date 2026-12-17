@@ -1,5 +1,5 @@
 import Foundation
-#if os(macOS)
+#if canImport(CryptoKit)
 import CryptoKit
 #else
 import Crypto
@@ -30,20 +30,144 @@ struct SyncState: Codable, Equatable {
     var key: Data? = nil   // derived from the password once, to keep saving quick
     var marks: [UUID:Mark] = [:]
     var gone: [UUID:Mark] = [:]
+    var since: Int? = nil  // when iCloud was turned on here. 0: no believed clock has said so yet. Earlier versions drop it
     var highest: Int { max(marks.values.map(\.count).max() ?? 0,gone.values.map(\.count).max() ?? 0) }
 }
 
-// What a vault or a shared file holds. Without sync it is written as the plain
-// account list that earlier versions read.
+// How long a deleted account can be put back. Only `now` reads the clock. The
+// rules get the time passed in, so a test can be any day it likes.
+enum Trash {
+    static let days = 30, day = 86_400
+    static let began = 1_797_465_600                // 2026-12-17 UTC. No deletion can be older
+    static let pictures = 4 << 20                   // bytes of icons kept for deleted accounts
+    static var now: Int { Int(Date().timeIntervalSince1970) }
+    // A clock from before this feature existed is wrong. It decides nothing.
+    static func sensible(_ now: Int) -> Bool { now >= began }
+    // Two days of room for clocks that differ. Any other date counts as unknown.
+    static func known(_ at: Int,_ now: Int) -> Bool { at >= began && at <= now+2*day }
+    static func over(_ at: Int,_ now: Int) -> Bool { sensible(now) && known(at,now) && now >= at+days*day }
+}
+
+// What a device remembers about its own clock, in a small file beside the vault. A clock that is
+// behind a time it has shown before is slow now, or was ahead then. Nobody can say which, so it
+// decides nothing until it has passed that time again or has run on for 30 days.
+struct ClockNote: Codable, Equatable {
+    var newest: Int                 // a time this clock has shown. It moves on every two days
+    var earlier = 0                 // the one before that, so at least two days older
+    var behind: Int? = nil          // the first time it showed while it was behind `newest`
+}
+// What the rules get in place of the clock: the time, or 0 when it is not to be believed, and
+// a time at least two days ago when this device was open. 0 when there is none.
+struct TrashTime: Equatable {
+    var now: Int, opened: Int
+    static func judge(_ clock: Int,_ note: ClockNote?) -> (time: TrashTime,note: ClockNote?) {
+        guard Trash.sensible(clock) else { return (TrashTime(now:0,opened:note?.earlier ?? 0),note) }
+        // A note that makes no sense is no note. The upper end is in the year 36812.
+        guard let old = note, (Trash.began..<1 << 40).contains(old.newest) else { return (TrashTime(now:clock,opened:0),ClockNote(newest:clock)) }
+        if clock >= old.newest {
+            if clock < old.newest+2*Trash.day { return (TrashTime(now:clock,opened:old.earlier),ClockNote(newest:old.newest,earlier:old.earlier)) }
+            return (TrashTime(now:clock,opened:old.newest),ClockNote(newest:clock,earlier:old.newest))
+        }
+        let first = min(old.behind ?? clock,clock)
+        if clock >= first+Trash.days*Trash.day { return (TrashTime(now:clock,opened:0),ClockNote(newest:clock)) }
+        return (TrashTime(now:0,opened:old.earlier),ClockNote(newest:old.newest,earlier:old.earlier,behind:first))
+    }
+}
+
+// A deleted account. The copy stays for 30 days. The rest stays as long as the
+// removal mark does: it keeps a device that was off for weeks from starting over.
+struct Trashed: Codable, Equatable {
+    var id: UUID
+    var mark: Mark          // the removal it belongs to: always equal to gone[id]
+    var was: Mark           // the last change of the copy. Equal to mark when there is no copy
+    var at: Int             // when it was deleted, in seconds since 1970. 0: no sensible clock has said so yet
+    var erased = false      // deleted for good by a person. No copy may come back for this mark
+    var account: Account?   // nil: erased, or the 30 days are over
+    // With iCloud off: the removal mark it had in iCloud. It stays behind without a copy when the
+    // account is put back, so that iCloud does not delete it once more when it is turned on.
+    var undone: Mark? = nil
+}
+
+// What a screen may know. The key is taken out here, so no screen can make a code.
+struct TrashItem: Identifiable, Equatable, Sendable {
+    let account: Account, daysLeft: Int             // 1...30, rounded up. 30 while the date is unknown
+    var id: UUID { account.id }
+    init(_ account: Account,daysLeft: Int) {
+        var plain = account
+        plain.token = Token(key:Data())
+        self.account = plain
+        self.daysLeft = daysLeft
+    }
+}
+
+// The trash as it is written: a list, read record by record. A strange record
+// never hides the others, and a copy that cannot be used is no copy.
+struct TrashList: Codable {
+    var trash: [UUID:Trashed]
+    init(_ trash: [UUID:Trashed]) { self.trash = trash }
+    private struct Record: Decodable {
+        private enum Key: String, CodingKey { case id, mark, was, at, erased }
+        var value: Trashed?
+        init(from d: Decoder) {
+            if var whole = try? Trashed(from:d) {
+                let copy = whole.account?.repaired()
+                whole.account = copy?.id == whole.id && (try? copy?.validateStored()) != nil ? copy : nil
+                value = whole
+            } else if let c = try? d.container(keyedBy:Key.self), let id = try? c.decode(UUID.self,forKey:.id), let mark = try? c.decode(Mark.self,forKey:.mark),
+                      let was = try? c.decode(Mark.self,forKey:.was), let at = try? c.decode(Int.self,forKey:.at), let erased = try? c.decode(Bool.self,forKey:.erased) {
+                value = Trashed(id:id,mark:mark,was:was,at:at,erased:erased,account:nil)
+            }
+        }
+    }
+    // Throws only when nothing can be read.
+    init(from d: Decoder) throws {
+        let found = try d.singleValueContainer().decode([Record].self), records = found.compactMap(\.value)
+        guard !records.isEmpty || found.isEmpty else {
+            throw DecodingError.dataCorrupted(.init(codingPath:d.codingPath,debugDescription:"No readable record"))
+        }
+        trash = Dictionary(records.map { ($0.id,$0) },uniquingKeysWith:{ Sync.together($0,$1,now:0) })
+    }
+    func encode(to e: Encoder) throws {
+        var c = e.singleValueContainer()
+        try c.encode(trash.values.sorted { $0.id.uuidString < $1.id.uuidString })
+    }
+}
+
+// What a device keeps. Without sync the vault is written as the plain account
+// list that earlier versions read. The trash has a file of its own there, see
+// DeviceVault. Deleted accounts are never in `accounts`, in any file: earlier
+// versions show a code for everything they find in it.
 struct VaultBody: Equatable {
     var accounts: [Account]
     var sync: SyncState?
+    var trash: [UUID:Trashed] = [:]
+    // What the other devices get to read. Nothing without sync.
+    var shared: SharedBody? { sync.map { SharedBody(accounts:accounts,marks:$0.marks,gone:$0.gone,trash:trash) } }
 }
 
-struct SharedBody: Codable, Equatable {
+struct SharedBody: Equatable {
     var accounts: [Account]
     var marks: [UUID:Mark]
     var gone: [UUID:Mark]
+    var trash: [UUID:Trashed] = [:]
+}
+// Earlier versions skip the trash. Without one the file looks as they write it.
+extension SharedBody: Codable {
+    private enum Key: String, CodingKey { case accounts, marks, gone, trash }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy:Key.self)
+        accounts = try c.decode([Account].self,forKey:.accounts)
+        marks = try c.decode([UUID:Mark].self,forKey:.marks)
+        gone = try c.decode([UUID:Mark].self,forKey:.gone)
+        trash = (try? c.decode(TrashList.self,forKey:.trash))?.trash ?? [:]     // a strange one never costs the accounts
+    }
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy:Key.self)
+        try c.encode(accounts,forKey:.accounts)
+        try c.encode(marks,forKey:.marks)
+        try c.encode(gone,forKey:.gone)
+        if !trash.isEmpty { try c.encode(TrashList(trash),forKey:.trash) }
+    }
 }
 
 enum Sync {
@@ -55,9 +179,10 @@ enum Sync {
     static func newSalt() -> Data { SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) } }
 
     // Record a local change: mark what is new or different, and remember removals.
-    static func record(_ entries: [Account],over old: [Account],in state: SyncState) -> SyncState {
+    // The marks start at `first`. Only the phone asks for more than 1.
+    static func record(_ entries: [Account],over old: [Account],in state: SyncState,from first: Int = 1) -> SyncState {
         var next = state
-        let mark = Mark(count:state.highest+1,device:state.device)
+        let mark = Mark(count:max(state.highest+1,first),device:state.device)
         let before = Dictionary(old.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
         for e in entries where before[e.id] != e || next.marks[e.id] == nil {
             next.marks[e.id] = mark
@@ -71,21 +196,41 @@ enum Sync {
         return next
     }
 
-    // The same inputs give the same result on every Mac, in any order.
-    static func merge(_ accounts: [Account],_ state: SyncState,with others: [SharedBody]) throws -> ([Account],SyncState) {
+    // The same inputs lead to the same result on every device, in any order.
+    //
+    // `joining`: iCloud is being turned on here. What is live on this device must not vanish
+    // because it was deleted elsewhere in the meantime, however long ago or for good. It goes
+    // to the trash with 30 days of its own.
+    // `opened`: this device was open then, at least two days ago. See TrashTime.
+    static func merge(_ body: VaultBody,with others: [SharedBody],now time: Int,opened: Int = 0,joining first: Bool = false) throws -> VaultBody {
+        guard let state = body.sync else { return tidied(body,now:time) }
+        // Turned on with a clock that is not believed. Nobody can say what is older than that, so it
+        // is still being turned on until a clock is believed.
+        let joining = first || state.since == 0
+        let accounts = body.accounts, mine = Set(accounts.map(\.id))
         var live: [UUID:(Account,Mark)] = [:], gone = state.gone
         func offer(_ a: Account,_ m: Mark) {
             if let now = live[a.id], now.1 >= m { return }
             live[a.id] = (a,m)
         }
         let zero = Mark(count:0,device:state.device)
-        for a in accounts { offer(a,state.marks[a.id] ?? zero) }
+        for a in accounts {
+            let own = state.marks[a.id] ?? zero
+            // Put back here while iCloud was off. That is newer than the deletion it took back.
+            offer(a,body.trash[a.id]?.undone.map { max(own,Mark(count:$0.count+1,device:state.device)) } ?? own)
+        }
         for body in others {
             for a in body.accounts { if let m = body.marks[a.id] { offer(a,m) } }
             for (id,m) in body.gone where gone[id].map({ $0 < m }) ?? true { gone[id] = m }
         }
+        // The newest record of each deletion. The vault is right about what is live here.
+        let held = body.trash.filter { !mine.contains($0.key) }
+        var records = held
+        for body in others { for (id,t) in body.trash { records[id] = records[id].map { together($0,t,now:time) } ?? t } }
+        for (id,t) in records where gone[id].map({ $0 < t.mark }) ?? true { gone[id] = t.mark }
         // An account is removed only by a removal newer than its last change.
-        for (id,m) in gone { if let now = live[id] { if now.1 < m { live[id] = nil } else { gone[id] = nil } } }
+        var dropped: [UUID:(Account,Mark)] = [:]
+        for (id,m) in gone { if let now = live[id] { if now.1 < m { live[id] = nil; dropped[id] = now } else { gone[id] = nil } } }
         // Macs that imported the same backup have twins with different IDs. Keep one.
         var seen: [Account:UUID] = [:]
         for id in live.keys.sorted(by:{ $0.uuidString < $1.uuidString }) {
@@ -98,15 +243,181 @@ enum Sync {
                 live[id] = nil
             } else { seen[plain] = id }
         }
+        // When iCloud was turned on here. A date from a wrong clock means nothing. If it is this clock
+        // that is wrong, the date still counts.
+        let since = state.since.flatMap { !Trash.sensible(time) || Trash.known($0,time) ? $0 : nil } ?? 0
+        // Every deletion that counts has its record. A twin that went just now has none.
+        var trash: [UUID:Trashed] = [:]
+        for (id,m) in gone {
+            if var t = records[id], t.mark == m {
+                // Edited on one device and deleted on another: keep the edited version.
+                if let last = dropped[id], t.account == nil || t.was < last.1 { (t.account,t.was) = last }
+                // News of a deletion that is dated before this device was open, two days ago or more, although
+                // it shared accounts even then. So the clock over there was slow, or its file took that
+                // long. Then it counts from now. What is older than the connection comes further down.
+                if !joining, opened >= since, state.gone[id] != m, !t.erased, t.at < opened, t.at >= (mine.contains(id) ? max(Trash.began,since) : Trash.began) {
+                    if t.account == nil, let old = held[id], old.account != nil { (t.account,t.was) = (old.account,old.was) }
+                    if t.account != nil { t.at = max(time,opened) }
+                }
+                trash[id] = t
+            } else if let last = mine.contains(id) ? dropped[id] : held[id].flatMap({ t in t.account.map { ($0,t.was) } }) {
+                // No record: an earlier version deleted it. Keep what this device had, and only
+                // that. Files of others may still hold accounts that were deleted long ago.
+                var plain = last.0
+                plain.id = zeroID
+                plain.icon = nil
+                if seen[plain] == nil { trash[id] = Trashed(id:id,mark:m,was:last.1,at:Trash.sensible(time) ? time : 0,account:last.0) }
+            }
+        }
+        // Deleted once more, as a change of this device. The new removal outranks only the one it
+        // replaces. Without real marks it stays below every real one: see unshared().
+        func renew(_ id: UUID,_ copy: Account,_ was: Mark,_ at: Int) {
+            let m = gone[id]!, mark = m.count < 0 ? Mark(count:-1,device:lastID) : Mark(count:m.count+1,device:state.device)
+            gone[id] = mark
+            trash[id] = Trashed(id:id,mark:mark,was:was,at:at,account:copy)
+        }
+        // A file that arrives only after connecting counts as well, if the deletion in it is older.
+        for id in mine {
+            guard let last = dropped[id], joining || trash[id].map({ $0.at < since }) ?? false else { continue }
+            var plain = last.0
+            plain.id = zeroID
+            plain.icon = nil
+            if seen[plain] == nil { renew(id,last.0,last.1,Trash.sensible(time) ? time : 0) }
+        }
+        // Deleted here while iCloud was off, and elsewhere before that: the later one counts.
+        for (id,t) in held where t.mark.count < 0 && !Trash.over(t.at,time) {
+            guard let copy = t.account, let now = trash[id], now.mark != t.mark, t.at > now.at || (now.account == nil && !now.erased) else { continue }
+            renew(id,copy,t.was,t.at)
+        }
         // Keep this Mac's order, then add what is new.
-        let mine = Set(accounts.map(\.id))
         let order = accounts.map(\.id).filter { live[$0] != nil } + live.keys.filter { !mine.contains($0) }.sorted { $0.uuidString < $1.uuidString }
         var next = state
         next.marks = live.mapValues { $0.1 }
         next.gone = gone
-        return (try checked(order.map { live[$0]!.0 }),next)
+        if joining { next.since = Trash.sensible(time) ? time : 0 }
+        return tidied(VaultBody(accounts:try checked(order.map { live[$0]!.0 }),sync:next,trash:trash),now:time)
+    }
+    // Whether `body` knows everything that `file` does, so that it may take its place. A device whose vault
+    // was restored, or whose trash cannot be read, knows less than its own file in iCloud. No clock is asked.
+    static func covers(_ body: SharedBody,_ file: SharedBody) -> Bool {
+        func last(_ b: SharedBody,_ id: UUID) -> Mark? { [b.marks[id],b.gone[id]].compactMap { $0 }.max() }
+        for id in Set(file.marks.keys).union(file.gone.keys) {
+            guard let here = last(body,id), here >= last(file,id)! else { return false }
+        }
+        return file.trash.values.allSatisfy { t in
+            // Put back, or deleted once more. With equal marks live wins, as in merge.
+            if let here = last(body,t.id), here > t.mark || body.marks[t.id] == here { return true }
+            guard let own = body.trash[t.id], own.erased || !t.erased else { return false }
+            return own.account == nil || t.account == nil || own.was >= t.was
+        }
+    }
+    // What was live here before a merge and is in the trash now, although nobody deleted it here:
+    // another device did, before iCloud was turned on. Nobody would look for it there, so the app
+    // has to say so. Only such a removal has the mark that `renew` makes.
+    static func moved(_ before: VaultBody,_ after: VaultBody,now: Int) -> [TrashItem] {
+        let had = Set(before.accounts.map(\.id))
+        return items(after,now:now).filter { item in
+            guard had.contains(item.id), let mark = after.trash[item.id]?.mark else { return false }
+            return mark.count < 0 || mark.device == after.sync?.device
+        }
+    }
+    // Two records of one account, in any order. Each device judges the dates by its own clock.
+    static func together(_ a: Trashed,_ b: Trashed,now: Int) -> Trashed {
+        if a.mark != b.mark { return a.mark < b.mark ? b : a }
+        var t = a
+        if b.account != nil, a.account == nil || a.was < b.was { (t.account,t.was) = (b.account,b.was) }
+        t.erased = a.erased || b.erased
+        if t.erased { t.account = nil }
+        // A date that this clock does not believe is still a date. It may be this clock that is wrong.
+        let dates = [a.at,b.at], known = Trash.sensible(now) ? dates.filter { Trash.known($0,now) } : []
+        t.at = (known.isEmpty ? dates : known).max()!
+        return t
+    }
+
+    // A change somebody made here. Deleting is leaving an account out, so every
+    // way of saving ends in the trash. An account that is live has no record.
+    static func change(_ body: VaultBody,to accounts: [Account],now: Int,from first: Int = 1) -> VaultBody {
+        var next = VaultBody(accounts:accounts,sync:body.sync.map { record(accounts,over:body.accounts,in:$0,from:first) },trash:body.trash)
+        let kept = Set(accounts.map(\.id))
+        for a in body.accounts where !kept.contains(a.id) {
+            let none = unshared()
+            next.trash[a.id] = Trashed(id:a.id,mark:next.sync?.gone[a.id] ?? none,was:body.sync.map { $0.marks[a.id] ?? Mark(count:0,device:$0.device) } ?? none,
+                                       at:Trash.sensible(now) ? now : 0,account:a,undone:body.sync == nil ? body.trash[a.id]?.undone : nil)
+        }
+        return tidied(next,now:now)
+    }
+    // An ordinary add of the copy with its old ID. The new mark beats the removal on
+    // every device, also one that knows no trash, and a deletion for good.
+    static func putBack(_ id: UUID,in body: VaultBody,now: Int,from first: Int = 1) throws -> VaultBody {
+        guard let t = body.trash[id], let copy = t.account, !Trash.over(t.at,now), !body.accounts.contains(where:{ $0.id == id }) else {
+            throw Problem("This account is no longer in the Trash.")
+        }
+        return change(body,to:try checked(body.accounts+[copy]),now:now,from:first)
+    }
+    // The mark stays as it is. So an account that was put back somewhere stays, whichever came first.
+    static func erase(_ ids: Set<UUID>,in body: VaultBody) -> VaultBody {
+        var next = body
+        for id in ids {
+            guard var t = body.trash[id] else { continue }
+            (t.erased,t.account,t.was) = (true,nil,t.mark)
+            next.trash[id] = body.sync == nil ? nil : t     // nobody else has to hear of it
+        }
+        return next
+    }
+    // iCloud is off: there are no marks to compare with. This one loses to every
+    // real one, so connecting never deletes an account on another device.
+    private static func unshared() -> Mark { Mark(count:-1,device:UUID()) }
+    static func alone(_ body: VaultBody) -> VaultBody {
+        let live = Set(body.accounts.map(\.id))
+        return VaultBody(accounts:body.accounts,sync:nil,trash:body.trash.compactMapValues { old in
+            var t = old
+            if t.mark.count >= 0 { (t.undone,t.mark) = (t.mark,unshared()); t.was = t.mark }
+            guard live.contains(t.id) else { return t.account == nil ? nil : t }
+            // Live again: only the removal that was taken back is worth remembering.
+            (t.account,t.was,t.at,t.erased) = (nil,t.mark,0,false)
+            return t.undone == nil ? nil : t
+        })
+    }
+    // What the list and the clock decide: no copy of a live account is in the trash, and
+    // a copy goes after 30 days. Doing it twice changes nothing more.
+    static func tidied(_ body: VaultBody,now: Int) -> VaultBody {
+        var next = body.sync == nil ? alone(body) : body
+        let live = Set(body.accounts.map(\.id))
+        if body.sync != nil { for id in live { next.trash[id] = nil } }
+        for var t in next.trash.values where !live.contains(t.id) {
+            if body.sync != nil { t.undone = nil }
+            if Trash.sensible(now), !Trash.known(t.at,now) { t.at = now }
+            if t.erased || Trash.over(t.at,now) { t.account = nil }
+            if t.account == nil { t.was = t.mark }
+            next.trash[t.id] = t.account == nil && body.sync == nil ? nil : t
+        }
+        // Keys and text always stay. Pictures can be fetched again, and many of them would make the files slow.
+        var room = Trash.pictures
+        for t in next.trash.values.sorted(by:newer) {
+            guard let size = t.account?.icon?.count else { continue }
+            room -= size
+            if room < 0 { next.trash[t.id]!.account!.icon = nil }
+        }
+        return next
+    }
+    // The newest deletion first. One without a date was made just now, on a wrong clock.
+    private static func age(_ t: Trashed) -> Int { t.at == 0 ? Int.max : t.at }
+    private static func newer(_ a: Trashed,_ b: Trashed) -> Bool {
+        age(a) != age(b) ? age(a) > age(b) : a.id.uuidString < b.id.uuidString
+    }
+    // For the screens: copies that can still be put back, the newest deletion first, then by name.
+    static func items(_ body: VaultBody,now: Int) -> [TrashItem] {
+        let live = Set(body.accounts.map(\.id))
+        return body.trash.values.filter { !live.contains($0.id) && !Trash.over($0.at,now) }.sorted { a,b in
+            let names = (a.account?.label ?? "").localizedStandardCompare(b.account?.label ?? "")
+            return age(a) != age(b) || names == .orderedSame ? newer(a,b) : names == .orderedAscending
+        }.compactMap { t in
+            let known = Trash.sensible(now) && Trash.known(t.at,now), left = known ? t.at+Trash.days*Trash.day-now : Int.max
+            return t.account.map { TrashItem($0,daysLeft:left < Trash.days*Trash.day ? (left+Trash.day-1)/Trash.day : Trash.days) }
+        }
     }
     private static let zeroID = UUID(uuid:(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0))
+    private static let lastID = UUID(uuid:(255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255))
 }
 
 // One folder of files named by device. The folder is passed in, so tests never

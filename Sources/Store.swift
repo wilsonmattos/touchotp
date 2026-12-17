@@ -4,37 +4,6 @@ import LocalAuthentication
 import Security
 import Darwin
 
-func readLimited(_ url: URL) throws -> Data {
-    let values = try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey])
-    guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= sizeLimit
-        else { throw Problem("Select a regular nonempty file up to 48 MiB.") }
-    let f = try FileHandle(forReadingFrom:url)
-    defer { try? f.close() }
-    var bytes = Data()
-    while let part = try f.read(upToCount:1 << 20), !part.isEmpty {
-        bytes.append(part)
-        guard bytes.count <= sizeLimit else { throw Problem("File is too large.") }
-    }
-    return bytes
-}
-
-// The user pressed Cancel on Touch ID. LocalAuthentication reports it directly or
-// wrapped inside a CryptoTokenKit or CryptoKit error.
-func isCancellation(_ error: Error) -> Bool {
-    let e = error as NSError
-    if e.domain == LAError.errorDomain, [LAError.Code.userCancel.rawValue,LAError.Code.appCancel.rawValue,LAError.Code.systemCancel.rawValue].contains(e.code) { return true }
-    if e.domain == "CryptoTokenKit" && e.code == -4 { return true }
-    return (e.userInfo[NSUnderlyingErrorKey] as? Error).map(isCancellation) ?? false
-}
-
-struct DeviceFile: Codable {
-    let version: Int
-    let wrapped: Data
-    let peer: Data
-    var box: Data
-    var header: Data { Data("TouchOTP/device/1".utf8) + wrapped + peer }
-}
-
 // Only a device-wrapped key reference leaves the Secure Enclave. A new
 // context is created for each user operation. Never cache it in the menu bar.
 struct Session {
@@ -44,16 +13,17 @@ struct Session {
     // Do not create an empty device key or require an unlock just to offer
     // the first enrollment. Existing vaults must still authenticate normally.
     static var exists: Bool { FileManager.default.fileExists(atPath:directory.appendingPathComponent("vault.v1").path) }
-    static func browseAccounts() throws -> [Account] {
-        guard FileManager.default.fileExists(atPath:directory.appendingPathComponent("vault.v1").path) else { return [] }
-        return try Session(reason:"Find a code").accounts
-    }
     private let url: URL
     private let original: Data?
     private let envelope: DeviceFile
     private let key: SymmetricKey
-    let accounts: [Account]
-    let sync: SyncState?
+    private let body: VaultBody
+    var accounts: [Account] { body.accounts }
+    var sync: SyncState? { body.sync }
+    var trash: [TrashItem] { Sync.items(body,now:time.now) }
+    private var time: TrashTime { DeviceVault.time(beside:url) }
+    // What iCloud took out of the list here, until the app has said so. Names only.
+    static var moved: [TrashItem] = []
     private let shares: Bool   // false for the disposable vault in otp doctor
 
     init(create: Bool = false, reason: String = "View your TouchOTP accounts", testDirectory: URL? = nil) throws {
@@ -73,97 +43,62 @@ struct Session {
         guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,error:&err), ctx.biometryType == .touchID else {
             throw Problem("Touch ID is unavailable. Check fingerprint enrollment or unlock the Mac and try again.")
         }
-        let device: SecureEnclave.P256.KeyAgreement.PrivateKey
-        let env: DeviceFile
-        let bytes: Data?
-        if exists {
-            let raw = try readLimited(file)
-            env = try JSONDecoder().decode(DeviceFile.self,from:raw)
-            guard env.version == 1, env.peer.count == 65, env.wrapped.count <= 32768 else {
-                throw Problem("Unsupported device vault. No changes made.")
-            }
-            bytes = raw
-            device = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation:env.wrapped,authenticationContext:ctx)
-        } else {
-            var error: Unmanaged<CFError>?
-            guard let access = SecAccessControlCreateWithFlags(nil,kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-                [.privateKeyUsage,.biometryAny],&error) else {
-                _ = error?.takeRetainedValue()
-                throw Problem("Unable to enforce biometric access.")
-            }
-            device = try SecureEnclave.P256.KeyAgreement.PrivateKey(compactRepresentable:false,accessControl:access,authenticationContext:ctx)
-            let peer = P256.KeyAgreement.PrivateKey().publicKey.x963Representation
-            env = DeviceFile(version:1,wrapped:device.dataRepresentation,peer:peer,box:Data())
-            bytes = nil
-        }
-        let publicKey = try P256.KeyAgreement.PublicKey(x963Representation:env.peer)
-        let shared = try device.sharedSecretFromKeyAgreement(with:publicKey)
-        let derived = vaultKey(shared,peer:env.peer)
-        var body = exists ? try decodeBody(env.box,key:derived,aad:env.header) : VaultBody(accounts:[],sync:nil)
+        let (bytes,env,derived) = try DeviceVault.open(file,create:create,context:ctx)
+        // Go by what was read, not by the check above: a vault made in between must never look empty.
+        var body = bytes == nil ? VaultBody(accounts:[],sync:nil) : try DeviceVault.read(file,envelope:env,key:derived)
         var current = bytes
         self.url = file
         self.envelope = env
         self.key = derived
         self.shares = testDirectory == nil
-        // Bring in changes from other Macs. Any problem leaves this vault as it was.
+        let today = DeviceVault.time(beside:file)
+        // Bring in changes from other Macs. Any problem leaves the accounts as they were. The 30 days end all the same.
         if testDirectory == nil, let state = body.sync {
-            if let (list,next) = try? Sync.merge(body.accounts,state,with:Cloud.others(state)) {
-                let merged = VaultBody(accounts:list,sync:next)
-                if merged != body, let saved = try? Self.write(merged,to:file,envelope:env,key:derived,expecting:bytes,keepPrevious:true) {
-                    body = merged
-                    current = saved
-                    Cloud.push(list,next)
-                } else if Cloud.problem != nil || !Cloud.hasOwnFile(state) { Cloud.push(body.accounts,state) }
-            }
+            let merged = (try? Sync.merge(body,with:Cloud.others(state),now:today.now,opened:today.opened)) ?? Sync.tidied(body,now:today.now)
+            if merged != body, let saved = try? DeviceVault.write(merged,over:body,to:file,envelope:env,key:derived,expecting:bytes,keepPrevious:true) {
+                Self.moved += Sync.moved(body,saved.body,now:today.now)
+                (current,body) = saved
+                Cloud.push(body)
+            // The last change never arrived, or the app ended before it was sent. Comparing needs no
+            // note that could get lost too.
+            } else if Cloud.problem != nil || !Cloud.holds(body) { Cloud.push(body) }
+        } else if bytes != nil {
+            // Without iCloud only the 30 days can change something.
+            let tidy = Sync.tidied(body,now:today.now)
+            if tidy != body, let saved = try? DeviceVault.write(tidy,over:body,to:file,envelope:env,key:derived,expecting:bytes) { (current,body) = saved }
         }
         if testDirectory == nil, let state = body.sync { CloudKey.share(state) }
         if testDirectory == nil && Cloud.enabled != (body.sync != nil) { Cloud.note(enabled:body.sync != nil) }
         self.original = current
-        self.accounts = body.accounts
-        self.sync = body.sync
+        self.body = body
+    }
+    // The same visit after a change. No second Touch ID.
+    private init(_ last: Session,_ body: VaultBody,_ bytes: Data) {
+        (url,original,envelope,key,self.body,shares) = (last.url,bytes,last.envelope,last.key,body,last.shares)
     }
 
-    func save(_ entries: [Account]) throws {
-        let next = sync.map { Sync.record(entries,over:accounts,in:$0) }
-        try Self.write(VaultBody(accounts:entries,sync:next),to:url,envelope:envelope,key:key,expecting:original)
-        if shares, let next = next { Cloud.push(entries,next) }
+    // What is missing from `entries` goes to the trash.
+    func save(_ entries: [Account]) throws { _ = try saved(Sync.change(body,to:entries,now:time.now)) }
+    // Both are saved at once. The next change goes through the returned session.
+    func putBack(_ id: UUID) throws -> Session { try saved(Sync.putBack(id,in:body,now:time.now)) }
+    func erase(_ ids: Set<UUID>) throws -> Session { try saved(Sync.erase(ids,in:body)) }
+    private func saved(_ next: VaultBody) throws -> Session {
+        let saved = try DeviceVault.write(next,over:body,to:url,envelope:envelope,key:key,expecting:original)
+        if shares { Cloud.push(saved.body) }
+        return Session(self,saved.body,saved.bytes)
     }
     func startSync(_ state: SyncState) throws {
-        let mine = Sync.record(accounts,over:[],in:state)
-        let (list,next) = try Sync.merge(accounts,mine,with:Cloud.others(mine))
-        try Self.write(VaultBody(accounts:list,sync:next),to:url,envelope:envelope,key:key,expecting:original,keepPrevious:true)
+        let mine = Sync.record(accounts,over:[],in:state), now = time.now
+        let next = try Sync.merge(VaultBody(accounts:accounts,sync:mine,trash:body.trash),with:Cloud.others(mine),now:now,joining:true)
+        let saved = try DeviceVault.write(next,over:body,to:url,envelope:envelope,key:key,expecting:original,keepPrevious:true).body
+        Self.moved += Sync.moved(body,saved,now:now)
         Cloud.note(enabled:true)
-        CloudKey.share(next)
-        Cloud.push(list,next)
+        CloudKey.share(mine)
+        Cloud.push(saved)
     }
     func stopSync() throws {
-        try Self.write(VaultBody(accounts:accounts,sync:nil),to:url,envelope:envelope,key:key,expecting:original)
+        try DeviceVault.write(Sync.alone(body),over:body,to:url,envelope:envelope,key:key,expecting:original)
         Cloud.note(enabled:false)
-    }
-
-    // The only place the vault file is written. Returns the bytes now on disk.
-    @discardableResult private static func write(_ body: VaultBody,to url: URL,envelope: DeviceFile,key: SymmetricKey,
-                                                expecting original: Data?,keepPrevious: Bool = false) throws -> Data {
-        let lock = url.deletingLastPathComponent().appendingPathComponent("writer.lock")
-        let fd = Darwin.open(lock.path,O_CREAT | O_RDWR | O_NOFOLLOW,0o600)
-        guard fd >= 0 else { throw Problem("Could not open the vault lock.") }
-        defer { Darwin.close(fd) }
-        guard flock(fd,LOCK_EX | LOCK_NB) == 0 else { throw Problem("Another change is in progress. Try again.") }
-        let disk = FileManager.default.fileExists(atPath:url.path) ? try readLimited(url) : nil
-        guard disk == original else { throw Problem("Vault changed in another window. Reopen and retry.") }
-        var env = envelope
-        env.box = try encodeBody(body,key:key,aad:env.header)
-        let data = try JSONEncoder().encode(env)
-        guard data.count <= sizeLimit,
-              try decodeBody(env.box,key:key,aad:env.header) == body else {
-            throw Problem("Vault too large or verification failed. Previous data preserved.")
-        }
-        // Same device key, so this copy is as protected as the vault itself.
-        if keepPrevious, let original = original {
-            try original.write(to:url.deletingLastPathComponent().appendingPathComponent("vault.previous"),options:.atomic)
-        }
-        try data.write(to:url,options:.atomic)
-        return data
     }
 }
 

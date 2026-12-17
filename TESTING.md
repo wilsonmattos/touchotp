@@ -13,6 +13,55 @@ The build workspace was Linux x86-64. The portable Swift code was compiled with 
 
 The Mac build passes 227 checks and the four terminal tests. The real menu controller, picker and setup QR window were also run on a Mac with demo accounts and no Touch ID. A second shortcut press while the picker is open no longer opens a second one, and the search field takes focus. Issuer variants, leftover Base32 bits and vaults or backups with one odd record are covered by the portable checks. The 30-second clipboard clear, focus after a Touch ID prompt, screen scanning and the Secure Enclave still need the manual checks below.
 
+## Trash in 1.6
+
+The portable checks cover the trash rules: 30 days, wrong clocks, deleting on one device and putting back on another, deleting for good, and old files. They also play thousands of random histories with several devices and check that all of them end with the same accounts. The windows need a Mac. Use demo accounts such as the public RFC test key below, never a real one.
+
+**On one Mac**
+
+1. Open the vault and delete a demo account. The question must say that it goes to the Trash in TouchOTP and that you have 30 days. Press Return: nothing is deleted. Ask again and press Esc: the same. Then choose **Delete**.
+2. The button beside the filter now says **Trash (1)**. The account is not in the code finder, in `otp list` or in a new exported backup. The Mac's own Trash in the Dock has nothing new.
+3. Choose **Trash** from the shield. Expect one Touch ID prompt and **30 days left**. Choose **Put Back**. There must be no second prompt, the window stays open, and a line at the top says that the account **is back in your list**. Choose **← Vault**: the vault opens without a prompt and lists the account. Opening it asks for Touch ID, and it gives the same code as before.
+4. Delete it again and search for it with **Find a code**. It is not listed, and **Open Trash** is offered below. Then open the Trash with `otp trash`. Choose **Delete for Good…**, then Cancel. The account must still be there, and the arrow keys and Esc must still work. Do it again and confirm. It is gone, and the window says **Trash is empty**.
+5. Delete two accounts and choose **Empty Trash…**. The question must name TouchOTP's Trash and say how many accounts will be deleted. Confirm it.
+6. Open the Trash and switch to another app. It must close. Open it again and wait two minutes. It must close. Do both once more with a question open: the question closes too, and nothing is deleted.
+7. Cancel the Touch ID prompt of the Trash. Nothing opens and no message appears.
+
+**On two devices with iCloud on**
+
+1. Delete a demo account on the first. Wait a minute and open the Trash on the second. The account is there with the same days left.
+2. Put it back on the second. Open the vault on the first: it is back, with the same code.
+3. Delete it again and delete it for good on the first. After the second has been opened once, it is in neither Trash.
+4. Turn iCloud off on one device. Its Trash must keep its accounts. Put one back there, then turn iCloud on again: it stays in the list, and comes back on the other device.
+5. Turn iCloud off on one device, delete an account on the other, and turn iCloud on again. A message must say that the account went to the Trash, and its button must open the Trash.
+
+**With a device that still has 1.4**
+
+1. Delete a demo account on the updated device. On the old one it disappears from the list, as before.
+2. Put it back on the updated device. It returns on the old one.
+3. Delete it on the old device, then open TouchOTP on the updated one. The account is in the Trash there, with 30 days left.
+4. Add and edit an account on the old device. Nothing in the Trash of the updated one may change.
+
+## The iPhone app
+
+GitHub runs the first two of these for every pull request.
+
+- `bash iOS/test.sh` runs the app's logic on a Mac without a phone: locking, the vault file, iCloud, adding accounts, the Trash and the Face ID check. Every test has a number, and `bash iOS/test.sh T-137` runs only the ones with that number.
+- `bash iOS/check.sh` compiles the app for a real iPhone without signing it. It also checks that the release build has no demo accounts, that no screen uses red, and that Apple's privacy list is complete.
+- `bash iOS/sim.sh shot <accounts> <screen> [dark] [big]` takes a picture in the simulator, for example `shot trash trash dark`. A picture proves nothing until somebody has looked at it.
+
+The simulator has no security chip, no camera and no real iCloud. So these need a signed build on a real iPhone. Use demo accounts.
+
+1. Open the app. It must ask for Face ID before any code is visible. Cancel: no code, and a button to try again. Open the app switcher: the preview must show no codes.
+2. Leave the app and come back. It asks again. Leave it in front for three minutes without touching it. It locks.
+3. Scan `Tests/Public-demo-only.png` from another screen and save the account. Compare its code with the Mac app across a change of code.
+4. Touch the account, wait 30 seconds and paste. Nothing may be pasted, unless you copied something else.
+5. Choose **Show setup QR**. It asks for Face ID again and hides after 30 seconds, and when you leave the app or record the screen.
+6. Turn iCloud on with a Mac that already uses it. The accounts of both must be on both. Then go through **On two devices with iCloud on** above, with the iPhone as one of them.
+7. Turn on Airplane Mode. Codes still work. Edit an account, then go online and open the app again. The change reaches the Mac.
+8. Add another face in the iPhone's settings. TouchOTP must ask for the backup password and must not open with a wrong one. With the right one it opens, and does not ask again. Repeat with iCloud off: it opens after one hour. Remove the extra face afterward.
+9. Set the largest text size. Every button can be reached, and no code is cut off.
+
 ## Login matching in 1.3
 
 Checked decoding of a synthetic 1.2 encrypted vault payload and a 1.2 password backup using the 1.3 portable core. Verified an encrypted backup round trip with the new login match, removal of query and fragment, path boundaries, case sensitivity, ranking, matching on an alternate host, search and QR exclusion. No real user data or Apple device key was used.

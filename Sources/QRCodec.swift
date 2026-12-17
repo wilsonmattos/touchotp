@@ -1,5 +1,5 @@
 import Foundation
-#if os(macOS)
+#if canImport(Vision)
 import CoreImage
 import Vision
 #endif
@@ -57,7 +57,7 @@ enum QRCodec {
         return link
     }
 
-    #if os(macOS)
+    #if canImport(Vision)
     static func detect(_ image: CIImage) throws -> String {
         guard !image.extent.isEmpty, image.extent.width <= 10000, image.extent.height <= 10000,
               image.extent.width * image.extent.height <= 40_000_000 else {

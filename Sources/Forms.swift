@@ -190,13 +190,30 @@ private struct FormFields: NSViewRepresentable {
     return nil
 }
 
-@MainActor func confirm(_ title: String,_ detail: String,_ yes: String) -> Bool {
+@MainActor func question(_ title: String,_ detail: String,_ yes: String,no: String = "Cancel") -> NSAlert {
     let alert = NSAlert()
     alert.messageText = title
     alert.informativeText = detail
-    alert.addButton(withTitle:"Cancel")
+    // macOS gives a Cancel button only Esc, and then Return does nothing.
+    alert.addButton(withTitle:no).keyEquivalent = "\r"
     alert.addButton(withTitle:yes)
+    return alert
+}
+// Return and Esc both cancel.
+@MainActor func confirm(_ title: String,_ detail: String,_ yes: String,no: String = "Cancel") -> Bool {
+    let alert = question(title,detail,yes,no:no)
+    let esc = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { event in
+        let used = MainActor.assumeIsolated { cancelled(alert,event) }
+        return used ? nil : event
+    }
+    defer { if let esc = esc { NSEvent.removeMonitor(esc) } }
     return alert.runModal() == .alertSecondButtonReturn
+}
+// A button has one key, and Cancel has Return. So Esc is handled here.
+@MainActor func cancelled(_ alert: NSAlert,_ event: NSEvent) -> Bool {
+    guard event.keyCode == 53 else { return false }
+    alert.buttons[0].performClick(nil)
+    return true
 }
 
 @MainActor func addAccount(from qr: String?,enrollment: EnrollmentSite? = nil) throws {
@@ -219,7 +236,7 @@ private struct FormFields: NSViewRepresentable {
         if action == .qr { guard let link = try scanFile() else { return }; qr = link }
         else { qr = nil }
         try addAccount(from:qr)
-    case .scan,.browse,.vault:
+    case .scan,.browse,.vault,.trash:
         throw Problem("Use the menu bar to launch this action.")
     case .edit,.remove,.showQR:
         let session = try Session(reason:action.rawValue)
@@ -236,7 +253,7 @@ private struct FormFields: NSViewRepresentable {
             updated.icon = updated.icon ?? SiteIcon.begin(for:updated)?.wait()
             entries[index] = updated
         } else if action == .remove {
-            guard confirm("Remove \(selected.site)?","\(selected.username)\nThis only deletes the local entry. Verify another sign-in method before continuing.","Remove") else { return }
+            guard deleteConfirmed(selected,shared:session.sync != nil) else { return }
             entries.remove(at:index)
         } else { return }
         try session.save(entries)
@@ -295,7 +312,15 @@ private struct FormFields: NSViewRepresentable {
 // results before showing the scanner or form. Saving always reopens the vault.
 @MainActor private func browseChoice(_ context: SiteContext) throws -> PickerResult? {
     NSApp.activate(ignoringOtherApps:true)
-    return try selectAccount(Session.browseAccounts(),context:context,action:.browse)
+    // Without a vault there is nothing to unlock, and the first account can be added from here.
+    // The window gets the two lists. The session with the vault's key ends before it opens.
+    func lists() throws -> (live: [Account],deleted: [Account]) {
+        guard Session.exists else { return ([],[]) }
+        let session = try Session(reason:"Find a code")
+        return (session.accounts,session.trash.map(\.account))
+    }
+    let (live,deleted) = try lists()
+    return selectAccount(live,context:context,action:.browse,deleted:deleted)
 }
 
 @MainActor func browse(_ context: SiteContext) async throws {
@@ -303,6 +328,7 @@ private struct FormFields: NSViewRepresentable {
     switch choice {
     case .account(let selected): try await onRunLoop { try revealSetup(selected) }
     case .edit(let selected): try await onRunLoop { try editAccount(selected) }
+    case .trash: try await showTrash()
     case .add(let method,let site):
         switch method {
         case .screen: try await scanFromScreen(enrollment:site)

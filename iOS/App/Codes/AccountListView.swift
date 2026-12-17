@@ -1,0 +1,162 @@
+import SwiftUI
+
+struct AccountListView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var type
+    var body: some View {
+        @Bindable var model = model
+        Group {
+            // A locked app has no accounts to show. That is not an empty vault.
+            if model.isOpen && model.accounts.isEmpty { empty } else {
+                list.searchable(text:$model.query,placement:.navigationBarDrawer(displayMode:.always),prompt:"Search accounts")
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+            }
+        }
+        .navigationTitle("TouchOTP")
+        .toolbar {
+            ToolbarItem(placement:.topBarLeading) { tool("Settings","gearshape") { model.sheet = .settings } }
+            ToolbarItem(placement:.topBarTrailing) { tool("Add account","plus") { model.sheet = .add(link:nil) } }
+        }
+        #if DEBUG
+        .task(id:model.isOpen) { if model.isOpen, Demo.screen == .search { model.query = model.trash.isEmpty ? "no such site" : "willow" } }
+        #endif
+    }
+    private func tool(_ title: String,_ symbol: String,_ action: @escaping () -> Void) -> some View {
+        Button(action:action) {
+            Image(systemName:symbol).font(.system(size:21,weight:.semibold))
+                .frame(minWidth:Metrics.target,minHeight:Metrics.target)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+    }
+
+    private var list: some View {
+        let found = model.results
+        let searches = !model.query.trimmed.isEmpty, offers = model.offersCloud && !searches
+        // In the largest letters the offer fills the whole screen. The codes come first.
+        let below = type.isAccessibilitySize
+        return List {
+            if offers && !below { Section { offer } }
+            Section {
+                ForEach(found) { AccountRow(account:$0).listRowInsets(EdgeInsets()) }
+            }
+            if offers && below { Section { offer } }
+            if !searches && !model.trash.isEmpty { Section { trash } }
+        }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(Metrics.gap)
+        .contentMargins(.top,8,for:.scrollContent)
+        .scrollDismissesKeyboard(.immediately)
+        .refreshable { await refresh() }
+        .overlay {
+            if found.isEmpty && model.isOpen {
+                nothing(inTrash:model.foundInTrash)
+            }
+        }
+    }
+    // It scrolls, because two buttons in the largest letters do not fit above the keyboard.
+    private func nothing(inTrash count: Int) -> some View {
+        GeometryReader { space in
+            ScrollView {
+                EmptyState("No matching accounts",symbol:"magnifyingglass",text:TrashWords.found(count)) {
+                    if count > 0 { BigButton("Open Trash",symbol:"trash") { model.sheet = .trash } }
+                    BigButton("Clear Search",kind:.plain) { model.query = "" }
+                }
+                .frame(minHeight:space.size.height)
+            }
+            .scrollDismissesKeyboard(.immediately)
+        }
+    }
+    private var trash: some View {
+        Button { model.sheet = .trash } label: {
+            HStack(spacing:12) {
+                TrashLabel(count:model.trash.count)
+                Image(systemName:"chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.45))
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight:Metrics.target)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Trash")
+        .accessibilityValue(TrashWords.count(model.trash.count))
+    }
+    // A pull is a question, so it gets an answer when iCloud has a problem. The
+    // task of its own finishes even when the list is redrawn in the middle.
+    private func refresh() async {
+        await Task {
+            await model.refresh()
+            if model.isOpen, model.cloud.problem != nil { model.say("iCloud has a problem. See Settings.") }
+        }.value
+    }
+
+    private var offer: some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack(spacing:10) {
+                Image(systemName:"icloud").foregroundStyle(Theme.tint).accessibilityHidden(true)
+                Text("Keep a copy in iCloud").accessibilityAddTraits(.isHeader)
+            }
+            .font(.headline)
+            Text("If this iPhone is lost, your accounts are lost with it. iCloud keeps them encrypted and shares them with your other devices.")
+                .font(.subheadline)
+            let buttons = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:12)) : AnyLayout(HStackLayout(spacing:12))
+            buttons {
+                BigButton("Turn On") { model.sheet = .connect }
+                BigButton("Not Now",kind:.plain) { model.declineCloud() }
+            }
+        }
+        .padding(.vertical,8)
+    }
+
+    private var empty: some View {
+        ScrollView {
+            Group { if model.awaitsAccounts { coming } else { first } }.padding(.top,24)
+        }
+        .scrollBounceBehavior(model.syncing ? .always : .basedOnSize)      // or there is nothing to pull
+        .refreshable { await refresh() }
+    }
+    // Connected, and the other devices' files are not here yet.
+    private var coming: some View {
+        EmptyState("Getting your accounts…",symbol:"icloud.and.arrow.down",
+                   text:"iCloud can take a few minutes. Your accounts appear here by themselves.") {
+            trouble
+            check("Check Again",.main)
+            add(.plain)
+            openTrash(.plain)
+        }
+    }
+    // Somebody who just deleted the only account is not new here. The way back comes first.
+    private var first: some View {
+        let deleted = model.trash.count
+        return EmptyState(deleted > 0 ? TrashWords.noneLeft : "Add your first account",symbol:deleted > 0 ? "trash" : "qrcode.viewfinder",
+                          text:deleted > 0 ? TrashWords.waiting(deleted) : "Scan the QR code that a website shows when you turn on two-factor sign-in.") {
+            openTrash(.main)
+            trouble
+            add(deleted > 0 ? .plain : .main)
+            if model.syncing { check("Check iCloud Again",.plain) }
+            else { BigButton("Connect to iCloud",symbol:"icloud",kind:.plain) { model.sheet = .connect } }
+        }
+    }
+    @ViewBuilder private func openTrash(_ kind: BigButton.Kind) -> some View {
+        if !model.trash.isEmpty { BigButton("Open Trash",symbol:"trash",kind:kind) { model.sheet = .trash } }
+    }
+    @ViewBuilder private var trouble: some View {
+        if model.syncing, let problem = model.cloud.problem { ProblemLabel(problem) }
+    }
+    private func check(_ title: String,_ kind: BigButton.Kind) -> some View {
+        BigButton(title,symbol:"arrow.clockwise",kind:kind,busy:model.refreshing) { Task { await refresh() } }
+    }
+    @ViewBuilder private func add(_ kind: BigButton.Kind) -> some View {
+        BigButton("Scan QR Code",symbol:"camera",kind:kind) { model.sheet = .add(link:nil) }
+        BigPasteButton([.image,.plainText,.url]) { take($0) }
+    }
+    // What was copied is checked here, so a wrong copy gets its answer at once.
+    private func take(_ copied: [NSItemProvider]) {
+        Task {
+            do {
+                let found = try await Pasted.setup(in:copied)
+                if model.isOpen, model.sheet == nil { model.sheet = .add(link:found) }
+            } catch { model.explain(error,"Nothing to add") }
+        }
+    }
+}

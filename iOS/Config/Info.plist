@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleName</key><string>TouchOTP</string>
+<key>CFBundleDisplayName</key><string>TouchOTP</string>
+<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+<key>LSRequiresIPhoneOS</key><true/>
+<key>ITSAppUsesNonExemptEncryption</key><false/>
+<key>UILaunchScreen</key><dict/>
+<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+<key>NSFaceIDUsageDescription</key><string>Face ID unlocks your codes.</string>
+<key>NSCameraUsageDescription</key><string>The camera reads the setup QR code for a new account.</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>com.rapidcrush.touchotp.setup</string>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>CFBundleURLSchemes</key><array><string>otpauth</string></array>
+</dict></array>
+<key>UTExportedTypeDeclarations</key><array><dict>
+<key>UTTypeIdentifier</key><string>com.rapidcrush.touchotp.backup</string>
+<key>UTTypeDescription</key><string>TouchOTP Encrypted Backup</string>
+<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>touchotp</string></array></dict>
+</dict></array>
+<key>NSUbiquitousContainers</key><dict><key>iCloud.com.rapidcrush.touchotp</key><dict>
+<key>NSUbiquitousContainerIsDocumentScopePublic</key><true/>
+<key>NSUbiquitousContainerName</key><string>TouchOTP</string>
+<key>NSUbiquitousContainerSupportedFolderLevels</key><string>Any</string>
+</dict></dict>
+</dict></plist>
