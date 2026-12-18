@@ -60,13 +60,32 @@ import UniformTypeIdentifiers
         }
         fields.last?.nextKeyView = fields.first
     }
+    // The window height is the sum of its parts, added one typed step at a time.
+    private func windowSize(text: CGFloat) -> NSSize {
+        let bodyHeight: CGFloat = body.frame.height
+        if wide {
+            let headingHeight: CGFloat = heading == nil ? 0 : 70
+            var tall: CGFloat = 42
+            tall += headingHeight
+            tall += text
+            tall += 14
+            tall += bodyHeight
+            tall += 28 + 1 + 14 + 32 + 20
+            return NSSize(width:640,height:max(500,tall))
+        }
+        var tall: CGFloat = 44
+        tall += text
+        tall += 14
+        tall += bodyHeight
+        tall += 18 + 32 + 20
+        return NSSize(width:540,height:tall)
+    }
     func ask() -> Bool {
         build()
         accepted = false
         let text = (detail as NSString).boundingRect(with:NSSize(width:width-4,height:1000),options:.usesLineFragmentOrigin,
                                                      attributes:[.font:NSFont.systemFont(ofSize:13)]).height.rounded(.up) + 4
-        let size = wide ? NSSize(width:640,height:max(500,32+10+(heading == nil ? 0 : 56+14)+text+14+body.frame.height+28+1+14+32+20))
-                        : NSSize(width:540,height:32+12+text+14+body.frame.height+18+32+20)
+        let size = windowSize(text:text)
         runWindow(FormView(form:self,text:text),size,title:title,lifetime:.infinity,secret:false,resizable:false,first:fields.first) { event in
             // Let an input method finish a word before Return saves.
             if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
@@ -141,13 +160,27 @@ private struct FormFields: NSViewRepresentable {
     return try QRCodec.detect(image)
 }
 
+// The sentence under the title of the account form, chosen step by step.
+private func accountFormDetail(existing: Account?,qr: String?,enrollment: EnrollmentSite?,note: String?) -> String {
+    let lead: String = note.map { $0 + " " } ?? ""
+    let sentence: String
+    if enrollment != nil {
+        if qr != nil { sentence = "Check the issuer and username. The browser fills only the host." }
+        else { sentence = "Enter a setup key or TOTP link. The browser fills only the host." }
+    } else if qr != nil {
+        sentence = "Check the issuer and username against the website. Enter its sign-in URL to enable browser matching."
+    } else if existing == nil {
+        sentence = "Use a setup key or standard TOTP link. Link settings override the defaults. Enter a URL for browser matching."
+    } else {
+        sentence = "Edit searchable details. To rotate the setup key, add a new entry and test it before deleting the old one."
+    }
+    return lead + sentence
+}
+
 @MainActor func accountForm(existing: Account?,qr: String? = nil,enrollment: EnrollmentSite? = nil,note: String? = nil) throws -> Account? {
-    let form = Form(existing == nil ? "Add account" : "Edit account",(note.map { $0 + " " } ?? "") + (
-        enrollment != nil ? (qr != nil ? "Check the issuer and username. The browser fills only the host." :
-                             "Enter a setup key or TOTP link. The browser fills only the host.") :
-        qr != nil ? "Check the issuer and username against the website. Enter its sign-in URL to enable browser matching." :
-        existing == nil ? "Use a setup key or standard TOTP link. Link settings override the defaults. Enter a URL for browser matching." :
-        "Edit searchable details. To rotate the setup key, add a new entry and test it before deleting the old one."), "Save")
+    let title: String = existing == nil ? "Add account" : "Edit account"
+    let detail = accountFormDetail(existing:existing,qr:qr,enrollment:enrollment,note:note)
+    let form = Form(title,detail,"Save")
     form.wide = true
     form.heading = existing
     var prefill: (Token,String,String)?

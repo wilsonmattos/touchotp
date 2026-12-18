@@ -116,7 +116,9 @@ struct VaultFilter { var query = "", scoped = false }
     // empty filter, lists every account.
     // A very long host keeps its two ends, so the tag never pushes the filter out of the field.
     private func shortened(_ host: String) -> String {
-        host.count <= 34 ? host : host.prefix(18) + "…" + host.suffix(15)
+        if host.count <= 34 { return host }
+        let front = String(host.prefix(18)), back = String(host.suffix(15))
+        return "\(front)…\(back)"
     }
     private func siteTag(_ host: String) -> some View {
         HStack(spacing:5) {
@@ -131,24 +133,34 @@ struct VaultFilter { var query = "", scoped = false }
         .background(Capsule().fill(Color.secondary.opacity(0.2)))
         .fixedSize()
     }
-    private var filterField: some View {
-        HStack(spacing:8) {
-            if model.scoped, let host = model.context?.host { siteTag(host) }
-            TextField("Filter",text:$model.query)
-                .textFieldStyle(.plain).frame(maxWidth:.infinity,alignment:.leading).font(.system(size:15)).focused($typing)
-                .onAppear { DispatchQueue.main.async { typing = true } }
-            // Takes off the site tag and the typed text together, only when there is something to take off.
-            if model.canClear {
-                Button { model.clear(); typing = true } label: {
-                    Text("Clear").padding(EdgeInsets(top:2,leading:8,bottom:2,trailing:2)).contentShape(Rectangle())
-                }.buttonStyle(.plain).font(.system(size:13)).foregroundColor(.secondary)
-                    .help("Remove the site tag and the filter text")
-            }
+    private var queryField: some View {
+        TextField("Filter",text:$model.query)
+            .textFieldStyle(.plain).frame(maxWidth:.infinity,alignment:.leading).font(.system(size:15)).focused($typing)
+            .onAppear { DispatchQueue.main.async { typing = true } }
+    }
+    // Takes off the site tag and the typed text together, only when there is something to take off.
+    @ViewBuilder private var clearButton: some View {
+        if model.canClear {
+            Button { model.clear(); typing = true } label: {
+                Text("Clear").padding(EdgeInsets(top:2,leading:8,bottom:2,trailing:2)).contentShape(Rectangle())
+            }.buttonStyle(.plain).font(.system(size:13)).foregroundColor(.secondary)
+                .help("Remove the site tag and the filter text")
         }
-        .padding(EdgeInsets(top:5,leading:8,bottom:5,trailing:10)).frame(minHeight:30)
-        .background(RoundedRectangle(cornerRadius:7,style:.continuous).fill(Color(nsColor:.textBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius:7,style:.continuous).stroke(Color(nsColor:.separatorColor),lineWidth:1))
-        .contentShape(Rectangle()).onTapGesture { typing = true }
+    }
+    @ViewBuilder private var scopeTag: some View {
+        if model.scoped, let host = model.context?.host { siteTag(host) }
+    }
+    private var filterShape: RoundedRectangle { RoundedRectangle(cornerRadius:7,style:.continuous) }
+    private var filterField: some View {
+        let row = HStack(spacing:8) {
+            scopeTag
+            queryField
+            clearButton
+        }
+        let padded = row.padding(EdgeInsets(top:5,leading:8,bottom:5,trailing:10)).frame(minHeight:30)
+        let filled = padded.background(filterShape.fill(Color(nsColor:.textBackgroundColor)))
+        let outlined = filled.overlay(filterShape.stroke(Color(nsColor:.separatorColor),lineWidth:1))
+        return outlined.contentShape(Rectangle()).onTapGesture { typing = true }
     }
     private var content: some View {
         let rows = model.rows
@@ -292,6 +304,13 @@ struct VaultFilter { var query = "", scoped = false }
             content
         }.frame(minWidth:640,maxWidth:.infinity,minHeight:500,maxHeight:.infinity)
     }
+    // Username, host and tags, whichever there are.
+    private func detailLine(_ a: Account) -> String {
+        var parts: [String] = [a.username]
+        parts.append(a.host ?? "")
+        parts.append(a.tags)
+        return parts.filter { !$0.isEmpty }.joined(separator:"  ·  ")
+    }
     private var content: some View {
         let a = model.account
         return VStack(spacing:14) {
@@ -310,8 +329,7 @@ struct VaultFilter { var query = "", scoped = false }
                 }.controlSize(.large)
             }
             Text(a.site).font(.title2.bold()).lineLimit(1)
-            Text([a.username,a.host ?? "",a.tags].filter{ !$0.isEmpty }.joined(separator:"  ·  "))
-                .foregroundColor(.secondary).lineLimit(2)
+            Text(detailLine(a)).foregroundColor(.secondary).lineLimit(2)
             TimelineView(.periodic(from:.now,by:0.2)) { clock in
                 let display = a.token.current(clock.date.timeIntervalSince1970)
                 VStack(spacing:10) {
