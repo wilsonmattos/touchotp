@@ -68,6 +68,7 @@ private struct ScanArea {
 }
 
 @MainActor private func chooseRegion() -> ScanArea? {
+    if VisitLock.locked { return nil }
     NSApp.activate(ignoringOtherApps:true)
     var result: ScanArea?
     var windows: [AreaPanel] = []

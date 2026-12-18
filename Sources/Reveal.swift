@@ -122,13 +122,14 @@ import AppKit
             contentView = nil
             NotificationCenter.default.removeObserver(self)
             NSWorkspace.shared.notificationCenter.removeObserver(self)
+            ScreenLock.stopObserving(self)
         }
         self.record = record
-        let shared = NSWorkspace.shared.notificationCenter
-        for event in [NSWorkspace.willSleepNotification,NSWorkspace.screensDidSleepNotification,
-                      NSWorkspace.sessionDidResignActiveNotification,NSWorkspace.activeSpaceDidChangeNotification] {
-            shared.addObserver(self,selector:#selector(obscured(_:)),name:event,object:nil)
-        }
+        // Sleep, lock and screen saver come from one list, shared with the vault visit. A change of
+        // Space is this panel's own.
+        ScreenLock.observe(self,#selector(obscured(_:)))
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(obscured(_:)),
+                                                          name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
         NotificationCenter.default.addObserver(self,selector:#selector(obscured(_:)),
                                                name:NSApplication.willResignActiveNotification,object:nil)
         let timer = Timer(timeInterval:0.15,target:self,selector:#selector(updateClock(_:)),userInfo:nil,repeats:true)
