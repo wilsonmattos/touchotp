@@ -9,7 +9,7 @@
 <key>CFBundleIconFile</key><string>TouchOTP</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>5</string>
-<key>CFBundleShortVersionString</key><string>1.7</string>
+<key>CFBundleShortVersionString</key><string>2.0</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSUbiquitousContainers</key><dict><key>iCloud.com.rapidcrush.touchotp</key><dict>
@@ -19,5 +19,17 @@
 </dict></dict>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>SUFeedURL</key><string>https://github.com/wilsonmattos/touchotp/releases/latest/download/appcast.xml</string>
+<key>SUPublicEDKey</key><string>vJuVYhAPb1r3uAbLyfPX6sz2HCI9sagweFg4c2u8Htk=</string>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUScheduledCheckInterval</key><integer>86400</integer>
+<key>SUAutomaticallyUpdate</key><false/>
+<key>SUEnableSystemProfiling</key><false/>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>SURequireSignedFeed</key><true/>
+<key>SURequireFeedBundleIdentifier</key><true/>
+<key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+<key>SUAllowsKeyRotationBeforeExtraction</key><false/>
+<key>SUAllowsPackageUpdates</key><false/>
 <key>NSAppleEventsUsageDescription</key><string>TouchOTP reads the address of a browser tab when you press its keyboard shortcut, to show that site's accounts, and when you scan a QR code on the screen, to fill in the site. Only the host name, such as example.com, is kept, and only when you save an account.</string>
 </dict></plist>

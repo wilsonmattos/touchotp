@@ -5,8 +5,8 @@
 #   bash iOS/archive.sh check <version>   looks at a finished build again
 #   bash iOS/archive.sh upload            shows the builds that could be sent; sends nothing
 #   bash iOS/archive.sh upload <version>  sends that build to App Store Connect
-# The iPhone and the Mac app have one version: 1.6 from Resources/Info.plist plus
-# the number of commits, such as 1.6.25, and 25 is the build number. Apple takes
+# The iPhone and the Mac app have one version: 2.0 from Resources/Info.plist plus
+# the number of commits, such as 2.0.35, and 35 is the build number. Apple takes
 # every version once, so a new upload needs a new commit.
 #
 # Signing needs two things, and uploading needs two more. signing/ is not in git.
@@ -258,7 +258,7 @@ start_build() {
     commit="$(git rev-parse HEAD)"
     line="$(value Resources/Info.plist CFBundleShortVersionString)"     # install.sh makes the Mac app's version the same way
     version="$line.$(git rev-list --count "$commit")"
-    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "\"$version\" is not a version. Resources/Info.plist must say something like 1.6."
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "\"$version\" is not a version. Resources/Info.plist must say something like 2.0."
 }
 
 make_signed() {

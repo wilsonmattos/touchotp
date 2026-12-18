@@ -96,7 +96,7 @@ private struct WaitingView: View {
     let field = form.field("Backup password",value:state.password)
     (field as NSTextField).isEditable = false
     defer { field.stringValue = "" }
-    if form.ask() { try Paste.put(state.password) }
+    if form.ask() { try Paste.put(state.password,.thisMac) }
 }
 
 @MainActor func turnOffCloud() throws {

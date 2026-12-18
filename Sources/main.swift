@@ -42,6 +42,7 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
 
 @MainActor final class MenuController: NSObject, NSApplicationDelegate {
     var status: NSStatusItem?
+    var updateItem: NSMenuItem?
     var busy = false
     // Clicking the Dock icon opens the vault.
     func applicationShouldHandleReopen(_ sender: NSApplication,hasVisibleWindows: Bool) -> Bool {
@@ -52,9 +53,10 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
         DockIcon.apply()
         let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         status = item
-        item.button?.image = NSImage(systemSymbolName:"lock.shield",accessibilityDescription:"TouchOTP")
+        Updates.start(for:self)
         let menu = shieldMenu()
         item.menu = menu
+        updateFound(Updates.updater?.found)
         let label = menu.insertItem(withTitle:"",action:nil,keyEquivalent:"",at:0)
         HotKey.pressed = { [weak self] in self?.hotkey() }
         HotKey.changed = {
@@ -76,10 +78,25 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
         }
         menu.addItem(.separator())
         menu.addItem(withTitle:"Settings…",action:#selector(openSettings),keyEquivalent:",").target = self
+        if Updates.updater != nil {
+            updateItem = menu.addItem(withTitle:"Check for Updates…",action:#selector(checkForUpdates),keyEquivalent:"")
+            updateItem?.target = self
+        }
         menu.addItem(withTitle:"Quit TouchOTP",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         menu.addItem(.separator())
         menu.addItem(withTitle:"Version \(appVersion)",action:nil,keyEquivalent:"")
         return menu
+    }
+    // Quiet on purpose: a filled shield and a line in its menu.
+    func updateFound(_ version: String?) {
+        updateItem?.title = version.map { "Update to \($0)…" } ?? "Check for Updates…"
+        status?.button?.image = NSImage(systemSymbolName:version == nil ? "lock.shield" : "lock.shield.fill",
+                                        accessibilityDescription:version == nil ? "TouchOTP" : "TouchOTP, update available")
+    }
+    // With a window open, the answer comes once that is closed.
+    @objc func checkForUpdates() {
+        if busy { NSApp.modalWindow?.makeKeyAndOrderFront(nil) }
+        Updates.updater?.check()
     }
     @objc func openSettings() {
         // A code or vault window is modal, so finish with that first.
@@ -226,7 +243,7 @@ func openMenuApp() throws {
         }
         let query = cmd == "list" ? "" : (cmd == "search" ? Array(words.dropFirst()) : words).joined(separator:" ")
         let session = try Session()
-        let copied = try terminalPicker(matches(session.accounts,query:query)) { code,_ in try Paste.put(code) }
+        let copied = try terminalPicker(matches(session.accounts,query:query)) { code,_ in try Paste.put(code,.nearbyDevices) }
         if copied { print("Code copied.") }
     }
 }

@@ -8,6 +8,12 @@ Fixes go into the latest release only. TouchOTP has not had an independent audit
 
 The design and its known limits are in the [README](README.md#security-decisions) and [Design/SYNC.md](Design/SYNC.md). Software already running as you, such as malware, is outside what TouchOTP can protect against. Ways around Touch ID or Face ID, readable secrets on disk or in iCloud, and weaknesses in the backup format are very much in scope. So is the iPhone app in `iOS/`, although it is still in private testing.
 
+## Updates of the Mac app
+
+Released copies update themselves from the releases on GitHub, with the open source framework Sparkle. An update is installed only if both the list of updates and the disk image are signed with the project's update key. That key is not on GitHub. A way to make TouchOTP install something else, to learn more from its requests than the internet address they come from, or to keep people from hearing of an update is in scope. Copies built from source have no updater.
+
+A weakness in Sparkle itself is best reported to [its project](https://github.com/sparkle-project/Sparkle/security), and please tell us too.
+
 ## The iPhone app
 
 It keeps its own vault, encrypted with a key that the iPhone's security chip holds and that opens only with Face ID or Touch ID. The passcode does not open it. The vault cannot be moved to another iPhone, and it is left out of iPhone backups. iCloud gets the same password-encrypted files as from a Mac.

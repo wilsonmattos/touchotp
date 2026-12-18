@@ -131,5 +131,5 @@ struct Session {
         throw Problem("Local encryption test failed.")
     }
     print("Select the demo account. Return on the code tests copying. Esc skips copying.")
-    _ = try terminalPicker(reopened.accounts) { code,_ in try Paste.put(code) }
+    _ = try terminalPicker(reopened.accounts) { code,_ in try Paste.put(code,.nearbyDevices) }
 }

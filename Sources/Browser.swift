@@ -152,13 +152,16 @@ struct SiteContext {
 }
 
 @MainActor enum Paste {
+    // Who can paste a copy. Apple's Universal Clipboard may carry a code to the person's
+    // iPhone, never the backup password.
+    enum Reach { case thisMac, nearbyDevices }
     // A fixed window, so a code copied just before rollover can still be pasted.
     static let clearAfter = 30
-    static func put(_ code: String) throws {
+    static func put(_ text: String,_ reach: Reach) throws {
         let pb = NSPasteboard.general
-        pb.prepareForNewContents(with:.currentHostOnly)
+        pb.prepareForNewContents(with:reach == .thisMac ? .currentHostOnly : [])
         let item = NSPasteboardItem()
-        item.setString(code,forType:.string)
+        item.setString(text,forType:.string)
         item.setData(Data(),forType:NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         item.setData(Data(),forType:NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
         guard pb.writeObjects([item]) else { throw Problem("Could not copy the code.") }

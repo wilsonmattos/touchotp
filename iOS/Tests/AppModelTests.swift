@@ -19,7 +19,7 @@ import Foundation
     var exists = true, syncs = true
     var answers: [LockProblem?] = []        // one for each question; nil means yes
     var opened = 0, confirmed = 0, finished = 0, iconRequests = 0, declinedNew = false
-    var copied: [String] = [], running: [String] = [], joinError: Error?
+    var copied: [String] = [], reaches: [CopyReach] = [], running: [String] = [], joinError: Error?
     let opening = Gate(), confirming = Gate(), refreshing = Gate(), adding = Gate(), icon = Gate(), reading = Gate()
     var remote: [Account] = [], remoteTrash: [Account] = []
     var takes: [Account] = [], taken: [Account] = []        // what the next connection moves to the trash
@@ -28,9 +28,9 @@ import Foundation
     func answer() throws { if !answers.isEmpty, let no = answers.removeFirst() { throw no } }
 
     func model() -> AppModel {
-        for k in ["look","websiteIcons","cloudDeclined","cloudExpecting"] { UserDefaults.standard.removeObject(forKey:k) }
+        for k in ["look","websiteIcons","hideCodes","cloudDeclined","cloudExpecting"] { UserDefaults.standard.removeObject(forKey:k) }
         var phone = PhoneActions()
-        phone.copy = { self.copied.append($0) }
+        phone.copy = { self.copied.append($0); self.reaches.append($1) }
         phone.keepRunning = { name in self.running.append(name); return { self.running.removeAll { $0 == name } } }
         phone.fetchIcon = { _ in await self.iconAnswer() }
         phone.openSettings = { self.settings += 1 }
@@ -426,6 +426,46 @@ enum AppModelTests { @MainActor static func run() async {
             m.copyCode(demoAccount("Digits",digits:n))
             try expect(s.copied.last!.count == n && s.copied.last!.allSatisfy { $0.isASCII && $0.isNumber },"not \(n) plain digits")
         }
+    }
+    await test("T-380 codes show unless Hide codes was turned on, and the choice is remembered") {
+        let s = Stage(), m = s.model()
+        try expect(!m.hideCodes && UserDefaults.standard.object(forKey:"hideCodes") == nil,"on, or saved, at the first start")
+        m.hideCodes = true
+        try expect(AppModel(m.services).hideCodes,"not remembered")
+        m.hideCodes = false
+        try expect(!AppModel(m.services).hideCodes,"stuck")
+    }
+    await test("T-382 with Hide codes on, a row opens its account and copies nothing") {
+        let s = Stage(), m = try await s.opened(), a = s.accounts[1]
+        m.hideCodes = true
+        for beside in [false,true] {
+            m.path = []
+            m.choose(a,beside:beside)
+            try expect(m.path == [a.id] && s.copied.isEmpty && m.banner == nil,"beside \(beside): path \(m.path.count), copied \(s.copied.count)")
+        }
+        m.copyCode(a)       // the button on the account page
+        try expect(s.copied.count == 1,"the account page cannot copy")
+        m.path = []; m.lock(); m.choose(a,beside:false)
+        try expect(m.path.isEmpty,"opened while locked")
+    }
+    await test("T-383 with Hide codes off, a row copies and opens its account only beside the list") {
+        let s = Stage(), m = try await s.opened(), a = s.accounts[1]
+        m.choose(a,beside:false)
+        try expect(s.copied.count == 1 && m.path.isEmpty,"not only copied")
+        m.choose(a,beside:true)
+        try expect(s.copied.count == 2 && m.path == [a.id],"not copied and shown")
+    }
+    await test("T-390 a code may reach nearby devices, a password never does") {
+        let s = Stage(), m = try await s.opened()
+        m.copyCode(s.accounts[0])
+        m.copy("a-password",saying:"Copied")
+        try expect(s.reaches == [.nearbyDevices,.thisDevice],"\(s.reaches)")
+        let repo = ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? ""
+        let live = try String(contentsOfFile:repo+"/iOS/App/Live.swift",encoding:.utf8), mac = try String(contentsOfFile:repo+"/Sources/Browser.swift",encoding:.utf8)
+        try expect(live.contains(".localOnly:reach == .thisDevice,.expirationDate:Date().addingTimeInterval(30)"),"the iPhone's clipboard does not follow")
+        try expect(mac.contains("pb.prepareForNewContents(with:reach == .thisMac ? .currentHostOnly : [])"),"the Mac's clipboard does not follow")
+        let callers = try ["CloudWindows","Vault","Store","main"].flatMap { try String(contentsOfFile:repo+"/Sources/\($0).swift",encoding:.utf8).split(separator:"\n").filter { $0.contains("Paste.put(") } }
+        try expect(callers.count == 4 && callers.allSatisfy { $0.contains("password") == $0.contains(".thisMac") },"a Mac copy with the wrong reach: \(callers)")
     }
     await test("T-50 the banner names the site, then goes away") {
         let s = Stage(), m = try await s.opened()

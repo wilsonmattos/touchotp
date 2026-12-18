@@ -25,6 +25,11 @@ struct SettingsView: View {
                         .accessibilityHint("Asks an account's own website for its icon.")
                     detail("Asks an account's own website for its icon.").accessibilityHidden(true)
                 }
+                VStack(alignment:.leading,spacing:4) {
+                    Toggle("Hide codes",isOn:$model.hideCodes).tint(Theme.fill)
+                        .accessibilityHint("Tap an account to see its code.")
+                    detail("Tap an account to see its code.").accessibilityHidden(true)
+                }
             }
             Section("iCloud Backup & Sync") {
                 if model.cloud.on { on } else { off }

@@ -39,7 +39,7 @@ private func message(_ body: () throws -> Void) throws -> String {
     throw Failed(message:"nothing was refused")
 }
 @MainActor private func opened(_ scenario: DemoScenario = .full) async throws -> AppModel {
-    for k in ["look","websiteIcons","cloudDeclined"] { UserDefaults.standard.removeObject(forKey:k) }
+    for k in ["look","websiteIcons","hideCodes","cloudDeclined"] { UserDefaults.standard.removeObject(forKey:k) }
     let m = AppModel(.demo(scenario))
     await m.start(); m.moved(to:.active)
     for _ in 0..<400 where !(m.isOpen && !m.refreshing) { try await Task.sleep(for:.milliseconds(5)) }

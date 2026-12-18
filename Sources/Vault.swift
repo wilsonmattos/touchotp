@@ -374,7 +374,7 @@ private struct RowWidth: PreferenceKey {
     init(_ account: Account) { self.account = account }
     func finish(_ result: EntryChoice) { choice = result; NSApp.stopModal() }
     func copy() {
-        do { try Paste.put(account.token.current().code); finish(.copied) }
+        do { try Paste.put(account.token.current().code,.nearbyDevices); finish(.copied) }
         catch { issue = error.localizedDescription }
     }
     func pasteIcon() {
