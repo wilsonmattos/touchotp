@@ -14,6 +14,7 @@
 		70C000000000000000000205 /* Cloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000000000000000000105; };
 		70C000000000000000000206 /* DeviceVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000000000000000000106; };
 		70C000000000000000000207 /* Icons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000000000000000000107; };
+		70C000000000000000000208 /* Suffixes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000000000000000000108; };
 /* End PBXBuildFile section */
 /* Begin PBXFileReference section */
 		70C000000000000000000003 /* TouchOTP.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TouchOTP.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -25,6 +26,7 @@
 		70C000000000000000000105 /* Cloud.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cloud.swift; sourceTree = "<group>"; };
 		70C000000000000000000106 /* DeviceVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceVault.swift; sourceTree = "<group>"; };
 		70C000000000000000000107 /* Icons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Icons.swift; sourceTree = "<group>"; };
+		70C000000000000000000108 /* Suffixes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Suffixes.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		70C000000000000000000004 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
@@ -34,7 +36,7 @@
 /* End PBXFrameworksBuildPhase section */
 /* Begin PBXGroup section */
 		70C000000000000000000001 = {isa = PBXGroup; children = (70C000000000000000000004 /* App */, 70C000000000000000000006 /* Shared */, 70C000000000000000000007 /* Products */, ); sourceTree = "<group>"; };
-		70C000000000000000000006 /* Shared */ = {isa = PBXGroup; children = (70C000000000000000000100, 70C000000000000000000101, 70C000000000000000000102, 70C000000000000000000103, 70C000000000000000000104, 70C000000000000000000105, 70C000000000000000000106, 70C000000000000000000107, ); name = Shared; path = ../Sources; sourceTree = "<group>"; };
+		70C000000000000000000006 /* Shared */ = {isa = PBXGroup; children = (70C000000000000000000100, 70C000000000000000000101, 70C000000000000000000102, 70C000000000000000000103, 70C000000000000000000104, 70C000000000000000000105, 70C000000000000000000106, 70C000000000000000000107, 70C000000000000000000108, ); name = Shared; path = ../Sources; sourceTree = "<group>"; };
 		70C000000000000000000007 /* Products */ = {isa = PBXGroup; children = (70C000000000000000000003 /* TouchOTP.app */, ); name = Products; sourceTree = "<group>"; };
 /* End PBXGroup section */
 /* Begin PBXNativeTarget section */
@@ -47,7 +49,7 @@
 		70C00000000000000000000B = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 /* Begin PBXSourcesBuildPhase section */
-		70C00000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (70C000000000000000000200, 70C000000000000000000201, 70C000000000000000000202, 70C000000000000000000203, 70C000000000000000000204, 70C000000000000000000205, 70C000000000000000000206, 70C000000000000000000207, ); runOnlyForDeploymentPostprocessing = 0; };
+		70C00000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (70C000000000000000000200, 70C000000000000000000201, 70C000000000000000000202, 70C000000000000000000203, 70C000000000000000000204, 70C000000000000000000205, 70C000000000000000000206, 70C000000000000000000207, 70C000000000000000000208, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 /* Begin XCBuildConfiguration section */
 		70C00000000000000000000D /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 18.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; ENABLE_USER_SCRIPT_SANDBOXING = YES; ONLY_ACTIVE_ARCH = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = dwarf; }; name = Debug; };

@@ -1,4 +1,5 @@
 Model.swift
+Suffixes.swift
 Cipher.swift
 Sync.swift
 QRCodec.swift

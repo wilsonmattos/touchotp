@@ -149,6 +149,66 @@ func siteRoot(_ host: String) -> String {
     return String(host.dropFirst(4))
 }
 
+// Where a site ends. The Public Suffix List in Suffixes.swift names the endings under
+// which unrelated people get their own names, such as co.uk, github.io or
+// herokuapp.com. Two names belong to one site only below such an ending, so a code
+// saved for one person's page never ranks on another person's page beside it.
+enum PublicSuffix {
+    private static let rules = Set(suffixRules.split(separator:"\n").map(String.init))
+    private static let hashes = Set(suffixRuleHashes.split(separator:"\n").compactMap { UInt64($0,radix:16) })
+
+    // FNV-1a, 64 bits. The same function as in Design/suffixes.swift.
+    static func hash(_ rule: String) -> UInt64 {
+        var h: UInt64 = 0xcbf29ce484222325
+        for byte in rule.utf8 { h = (h ^ UInt64(byte)) &* 0x100000001b3 }
+        return h
+    }
+    private static func listed(_ rule: String) -> Bool { rules.contains(rule) || hashes.contains(hash(rule)) }
+
+    // An IP address has no site around it. No top-level domain is all digits.
+    static func isAddress(_ host: String) -> Bool {
+        host.contains(":") || host.split(separator:".").last.map { $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) } ?? true
+    }
+
+    // The registrable domain: the public suffix and one name more, as in
+    // mail.google.co.uk → google.co.uk. nil for an IP address, a single name such as
+    // localhost, or a public suffix itself. The list's own algorithm: an exception
+    // rule wins, then the rule with the most labels, then the default rule "*".
+    static func site(_ host: String) -> String? {
+        let name = host.lowercased()
+        guard !isAddress(name) else { return nil }
+        let labels = name.split(separator:".",omittingEmptySubsequences:false).map(String.init)
+        guard labels.count >= 2, !labels.contains(where:\.isEmpty) else { return nil }
+        func tail(_ from: Int) -> String { labels[from...].joined(separator:".") }
+        var suffix = 1
+        if let i = labels.indices.first(where:{ listed("!" + tail($0)) }) {
+            suffix = labels.count - i - 1
+        } else if let i = labels.indices.first(where:{ listed(tail($0)) || ($0 + 1 < labels.count && listed("*." + tail($0 + 1))) }) {
+            suffix = labels.count - i
+        }
+        guard labels.count > suffix else { return nil }
+        return labels.suffix(suffix + 1).joined(separator:".")
+    }
+}
+
+// The order of the shortcut's list on a website, best first. Custom login URLs rank
+// above every plain address (LoginMatch.rank on top of `custom`). Then the address
+// itself, then the names it sits under, nearest first, then the other names of the
+// same site, all with one rank.
+enum SiteRank {
+    static let custom = 10_000, exact = 10_000, parent = 1_000, sibling = 100
+
+    // How close an address saved in an account is to the website's, both without
+    // "www.". 0 when it is another site. On mail.google.com: mail.google.com, then
+    // google.com, then myaccount.google.com; never google.co.uk or google.com.evil.net.
+    static func of(saved: String, on current: String) -> Int {
+        if saved == current { return exact }
+        guard let site = PublicSuffix.site(current), saved == site || saved.hasSuffix("." + site) else { return 0 }
+        guard current.hasSuffix("." + saved) else { return sibling }
+        return parent + saved.split(separator:".").count
+    }
+}
+
 // A comparison key, never a destination. Only a manually entered key may
 // be stored. The browser's path stays in memory for this picker invocation.
 struct LoginMatch {
@@ -272,18 +332,16 @@ struct Account: Codable, Identifiable, Hashable {
         if (icon?.count ?? 0) > Self.iconLimit { copy.icon = nil }
         return copy
     }
+    // A custom login URL matches only its own host. The site address also matches
+    // the names around it, ranked by SiteRank.
     func matchRank(host active: String,path: String) -> Int {
         if let login = customLoginURL, let custom = LoginMatch(login) {
             let match = custom.rank(on:active,path:path)
-            if match > 0 { return match }
+            if match > 0 { return SiteRank.custom + match }
         }
-        if host == active { return 2 }
-        return matchesHost(active) ? 1 : 0
-    }
-    func matchesHost(_ current: String) -> Bool {
-        guard let saved = host.map(siteRoot) else { return false }
-        return current == saved || (saved.contains(".") && current.hasSuffix("." + saved) &&
-            !saved.allSatisfy { $0.isNumber || $0 == "." })
+        guard let saved = host else { return 0 }
+        if saved == active { return SiteRank.exact + 1 }
+        return SiteRank.of(saved:siteRoot(saved),on:siteRoot(active))
     }
 }
 
