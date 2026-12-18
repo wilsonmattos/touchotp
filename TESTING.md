@@ -13,6 +13,13 @@ The build workspace was Linux x86-64. The portable Swift code was compiled with 
 
 The Mac build passes 227 checks and the four terminal tests. The real menu controller, picker and setup QR window were also run on a Mac with demo accounts and no Touch ID. A second shortcut press while the picker is open no longer opens a second one, and the search field takes focus. Issuer variants, leftover Base32 bits and vaults or backups with one odd record are covered by the portable checks. The 30-second clipboard clear, focus after a Touch ID prompt, screen scanning and the Secure Enclave still need the manual checks below.
 
+## The vault
+
+1. Choose **Open vault** from the shield, click the Dock icon, and press the shortcut away from a browser. Each opens the vault after one Touch ID prompt. The shield menu has no **Find a code** item.
+2. On a sign-in page of a site with a saved demo account, press the shortcut. Only that site's accounts are listed. Clicking the **✕** on the site tag in the filter, or pressing Delete with the filter empty, lists every account, and **Clear** at the right end of the filter removes the tag and any typed text. On a site without one, the vault says **No codes saved for this site** and offers **Add code**.
+3. Open an account. Its code shows without a prompt. Choose **Edit…**, change the notes and save, then delete another demo account: neither asks for Touch ID. Choose **Show setup QR…**: it asks first, then asks for Touch ID.
+4. Open the vault and click another app. The vault closes. Open it again: it asks for Touch ID.
+
 ## Trash in 1.6
 
 The portable checks cover the trash rules: 30 days, wrong clocks, deleting on one device and putting back on another, deleting for good, and old files. They also play thousands of random histories with several devices and check that all of them end with the same accounts. The windows need a Mac. Use demo accounts such as the public RFC test key below, never a real one.
@@ -20,9 +27,9 @@ The portable checks cover the trash rules: 30 days, wrong clocks, deleting on on
 **On one Mac**
 
 1. Open the vault and delete a demo account. The question must say that it goes to the Trash in TouchOTP and that you have 30 days. Press Return: nothing is deleted. Ask again and press Esc: the same. Then choose **Delete**.
-2. The button beside the filter now says **Trash (1)**. The account is not in the code finder, in `otp list` or in a new exported backup. The Mac's own Trash in the Dock has nothing new.
-3. Choose **Trash** from the shield. Expect one Touch ID prompt and **30 days left**. Choose **Put Back**. There must be no second prompt, the window stays open, and a line at the top says that the account **is back in your list**. Choose **← Vault**: the vault opens without a prompt and lists the account. Opening it asks for Touch ID, and it gives the same code as before.
-4. Delete it again and search for it with **Find a code**. It is not listed, and **Open Trash** is offered below. Then open the Trash with `otp trash`. Choose **Delete for Good…**, then Cancel. The account must still be there, and the arrow keys and Esc must still work. Do it again and confirm. It is gone, and the window says **Trash is empty**.
+2. The button beside the filter now says **Trash (1)**. The account is not in the vault's list, in `otp list` or in a new exported backup. The Mac's own Trash in the Dock has nothing new. The shield menu has no Trash item.
+3. Click **Trash (1)**. Expect no prompt and **30 days left**. Choose **Put Back**. There must be no prompt, the window stays open, and a line at the top says that the account **is back in your list**. Choose **← Vault**: the vault opens without a prompt and lists the account. Opening it asks for nothing, and it gives the same code as before.
+4. Delete it again and search for it in the vault. It is not listed, and **Open Trash** is offered below. Close the vault, then open the Trash with `otp trash`: it asks for Touch ID once. Choose **Delete for Good…**, then Cancel. The account must still be there, and the arrow keys and Esc must still work. Do it again and confirm. It is gone, and the window says **Trash is empty**.
 5. Delete two accounts and choose **Empty Trash…**. The question must name TouchOTP's Trash and say how many accounts will be deleted. Confirm it.
 6. Open the Trash and switch to another app. It must close. Open it again and wait two minutes. It must close. Do both once more with a question open: the question closes too, and nothing is deleted.
 7. Cancel the Touch ID prompt of the Trash. Nothing opens and no message appears.

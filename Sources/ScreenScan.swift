@@ -115,6 +115,25 @@ private struct ScanArea {
     return result
 }
 
+// The middle of the chosen area in window list space.
+private func listPoint(_ area: ScanArea) -> CGPoint? {
+    guard let main = NSScreen.screens.first?.frame else { return nil }
+    return ScreenPoint.inList(CGPoint(x:area.rect.midX,y:area.rect.midY),screen:area.frame,main:main)
+}
+
+// The site for the add form: the browser window under the QR code, then the site
+// the shortcut saw, if any. When neither is known, a sentence that says why.
+@MainActor private func scannedSite(_ area: ScanArea,_ enrollment: EnrollmentSite?) -> (EnrollmentSite?,String?) {
+    // From the otp command the request would come from the Terminal app, which
+    // should not be asked to control a browser.
+    guard !CommandLine.arguments.contains("--cli") else { return (enrollment,nil) }
+    switch listPoint(area).flatMap(BrowserTab.under) {
+    case .site(let host,_)?: return (EnrollmentSite(host:host,accounts:[]),nil)
+    case .problem(let problem)?: return (enrollment,enrollment?.host == nil ? problem.sentence : nil)
+    case nil: return (enrollment,nil)
+    }
+}
+
 @MainActor func scanFromScreen(enrollment: EnrollmentSite? = nil) async throws {
     guard #available(macOS 14.0, *) else {
         throw Problem("Screen scanning requires macOS 14 or later. Use Add from QR image or enter the setup key.")
@@ -149,5 +168,8 @@ private struct ScanArea {
     let frame = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:options)
     let link = try QRCodec.detect(CIImage(cgImage:frame))
     guard NSApp.isActive else { return }
-    try await onRunLoop { try addAccount(from:link,enrollment:enrollment) }
+    // Read only after a QR code was found. The first time, macOS may ask whether
+    // TouchOTP may read the browser; the add form brings TouchOTP back after.
+    let (site,note) = scannedSite(area,enrollment)
+    try await onRunLoop { try addAccount(from:link,enrollment:site,note:note) }
 }

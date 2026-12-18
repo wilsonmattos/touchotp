@@ -17,7 +17,7 @@ TouchOTP keeps the codes you need to sign in to websites. It is free, open sourc
 
 **The app**
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/find-a-code-dark.png"><img src="Design/screenshots/find-a-code.png" width="530" alt="The code finder, listing accounts with their icons"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/vault-dark.png"><img src="Design/screenshots/vault.png" width="640" alt="The vault, listing accounts with their icons"></picture>
 
 **The command line**
 
@@ -30,7 +30,7 @@ TouchOTP   1 / 1
 ↑ ↓  Move    1–1 or Return  View    Esc  Close
 ```
 
-- **Touch ID every time.** Your accounts are encrypted with a key held by your Mac's security chip.
+- **Touch ID to open.** Your accounts are encrypted with a key held by your Mac's security chip.
 - **Finds the right code.** It matches the website in front of you.
 - **Adds accounts quickly.** Drag a box around a QR code on your screen, pick an image, or paste a key.
 - **Forgives a wrong click.** A deleted account waits in TouchOTP's own Trash for 30 days, and one click puts it back.
@@ -60,9 +60,7 @@ The app is signed by Rapid Crush, Inc. and checked by Apple.
 
 | Menu item | What it does |
 | --- | --- |
-| **Find a code** | Search all your accounts and copy a code |
-| **Open vault** | See every account, then open one to edit, share or delete it |
-| **Trash** | See the accounts you deleted in the last 30 days and put one back |
+| **Open vault** | See every account, copy a code, or open one to edit, share or delete it. The [Trash](#the-trash) is a button at the bottom left of its window |
 | **Add account** | Type or paste a setup key |
 | **Scan QR from screen** | Drag a box around a QR code you can see |
 | **Add from QR image** | Pick a saved picture of a QR code |
@@ -78,7 +76,7 @@ Websites call this two-factor authentication, 2FA, or an authenticator app. You 
 2. Press **Control–Option–O**. The first time, macOS asks to let TouchOTP control your browser. Allow it, so TouchOTP can read the website's address.
 3. Choose **Add code**, then **Scan QR from screen**.
 
-   <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/add-code-dark.png"><img src="Design/screenshots/add-code.png" width="530" alt="Three ways to add a code: scan the screen, choose an image, or enter a key"></picture>
+   <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/add-code-dark.png"><img src="Design/screenshots/add-code.png" width="640" alt="Three ways to add a code: scan the screen, choose an image, or enter a key"></picture>
 
 4. The first time, macOS also asks for **Screen Recording** access. Allow it, quit and reopen TouchOTP, and start again from step 2.
 5. Drag a box around the QR code, including its white border. Press Esc to cancel.
@@ -92,7 +90,7 @@ TouchOTP reads the selected area once, on your Mac. It saves no picture and send
 - **A setup key.** If the site offers "Can't scan?", copy its key and choose **Add account** from the shield. This needs no extra permissions and works on macOS 13.
 - **A picture.** Choose **Add from QR image** and pick a PNG, JPEG, TIFF or HEIC file. Delete the picture afterward, because anyone who has it can make your codes.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/add-account-dark.png"><img src="Design/screenshots/add-account.png" width="540" alt="The Add account form"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/add-account-dark.png"><img src="Design/screenshots/add-account.png" width="640" alt="The Add account form"></picture>
 
 | Field | What to enter |
 | --- | --- |
@@ -108,28 +106,33 @@ TouchOTP works with standard time-based codes (TOTP): SHA-1, SHA-256 or SHA-512,
 
 ## Get a code
 
-1. On a sign-in page, press **Control–Option–O** and use Touch ID. You see the accounts for that website. Choose **Search all** to see the rest.
-2. Click an account, or use the arrow keys and press Return.
-3. Press **Return** to copy the code, then paste it on the website with Command–V.
+1. On a sign-in page, press **Control–Option–O** and use Touch ID. The vault opens with the accounts for that website, and the site shows as a tag in the filter. Click the **✕** on the tag, or press Delete with the filter empty, to see the rest. **Clear** at the right end of the filter removes the tag and anything you typed.
+2. Click an account, or use the arrow keys and press Return. Its code shows without another touch.
+3. Press **Return** to copy the code, then paste it on the website with Command–V. The vault closes.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/code-dark.png"><img src="Design/screenshots/code.png" width="530" alt="One account's code with the time left"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/vault-site-dark.png"><img src="Design/screenshots/vault-site.png" width="640" alt="The vault showing the one account for github.com, with the site as a tag in the filter, a Clear link, an Add code button and Trash at the bottom left"></picture>
 
 The copied code is cleared from the clipboard after 30 seconds, unless you have copied something else since. A code copied in its last second or two may be refused, so wait for the next one if the bar is almost empty.
 
-You can also click the Dock icon, or choose **Find a code** from the shield, to search every account. Type any part of a site, username, address, tag or note.
+You can also click the Dock icon, or choose **Open vault** from the shield, to see every account. Type any part of a site, username, address, tag or note in **Filter**.
 
-| Key | In the code finder |
+If the website has no code saved yet, the vault says **No codes saved for this site** and offers **Add code**. If TouchOTP could not read the website's address, the line at the top says why, for example that browser access is off.
+
+| Key | In the vault |
 | --- | --- |
 | ↑ ↓ | Move through the list |
 | Return | Open an account, then copy its code |
 | Command–N | Add a code for this website |
+| Delete, with the filter empty | Take off the site tag, to see every account |
 | Command–E | Edit the account whose code is showing |
 | ← or Delete | Back to the list |
 | Esc | Close |
 
-The window closes after a minute, or when you switch to another app.
+The vault closes when you switch to another app, and after three minutes without use (one minute on an account's page).
 
-**Browsers:** Safari, Safari Technology Preview, Chrome, Chrome Beta, Edge, Brave, Chromium, Vivaldi and Arc. In other browsers, including Firefox, the shortcut opens the full list to search. TouchOTP reads the address of the front tab once, when you press the shortcut, and keeps no history. It never fills in or submits a page.
+**Browsers:** Safari, Safari Technology Preview, Chrome (also Beta, Dev and Canary), Edge, Brave, Chromium, Vivaldi and Arc, with one or several profiles open. In other browsers, including Firefox, the shortcut opens the full list to search. TouchOTP reads the address of the front tab once, when you press the shortcut, and keeps no history. When you scan a QR code on a web page, it reads that window's address to fill in the site. It never fills in or submits a page. If the site can't be read, the line above the list says why.
+
+A site address you type in an account matches that site and the names under it: `example.com` or `www.example.com` both match `login.example.com`.
 
 > [!NOTE]
 > Matching is a convenience and not protection from fake websites. Check the address before you paste a code.
@@ -144,15 +147,17 @@ Some companies sign in through a separate address, such as `sso.example.net/team
 
 ## The vault
 
-Choose **Open vault** from the shield. One touch shows every account. The list holds names only, so it stays open for three minutes even when you switch apps.
+Choose **Open vault** from the shield, click the Dock icon, or press the shortcut. One touch opens it, and that touch covers everything you do there until it closes. The one exception is **Show setup QR…**, which asks again. The vault closes when you switch to another app, and after three minutes without use (one minute on an account's page). Its own account pages, forms and questions do not count as switching away.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/vault-dark.png"><img src="Design/screenshots/vault.png" width="640" alt="The vault, listing every account, with a Trash button beside the filter"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/vault-dark.png"><img src="Design/screenshots/vault.png" width="640" alt="The vault, listing every account, with a filter, an Add code button and Trash at the bottom left"></picture>
 
-Choose an account and touch the sensor again to see its code and everything you can do with it:
+Along the top is the **Filter**. Type any part of a site, username, address, tag or note. On a website the site shows there as a tag, which **✕**, **Delete** on an empty filter or **Clear** removes. **Add code** (Command–N) is beside the filter, and **Trash** is at the bottom left.
+
+Choose an account to see its code and everything you can do with it:
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/account-dark.png"><img src="Design/screenshots/account.png" width="640" alt="An account page with its code, Edit, Show setup QR and Delete"></picture>
 
-- **Copy code** copies it, like Return in the code finder.
+- **Copy code** copies it, like Return, and closes the vault.
 - **Edit…** changes its name, address, tags or notes.
 - **Show setup QR…** displays the QR code to add this account to your phone.
 - **Delete…** asks first, then moves it to TouchOTP's own [Trash](#the-trash). This does not turn off two-factor sign-in on the website, so do that first or you may be locked out.
@@ -163,7 +168,7 @@ Choose an account and touch the sensor again to see its code and everything you 
 
 A deleted account stays in TouchOTP for 30 days, so a mistake is easy to undo. This is a list inside the app. It has nothing to do with your Mac's Trash, and emptying one does not touch the other.
 
-Choose **Trash** from the shield, click **Trash** in the vault window, or type `otp trash`. One touch opens it. **← Vault** at the top takes you to the vault without another touch. Opening an account there still asks for one.
+Click **Trash** at the bottom left of the vault window, or type `otp trash`. From the vault it opens without another touch; `otp trash` asks for one. **← Vault** at the top takes you to the vault, also without another touch.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/trash-dark.png"><img src="Design/screenshots/trash.png" width="640" alt="The Trash, listing three deleted accounts with their days left, each with Put Back and Delete for Good, and a Vault button at the top"></picture>
 
@@ -179,7 +184,7 @@ Choose **Trash** from the shield, click **Trash** in the vault window, or type `
 | ← | Go to the vault |
 | Esc | Close |
 
-After 30 days an account is erased the next time you open TouchOTP. Accounts in the Trash give no codes, and they are not in the code finder or in backups you export. If a search in the code finder finds nothing but the Trash has a match, it says how many and offers **Open Trash**. The window closes after two minutes, or when you switch to another app.
+After 30 days an account is erased the next time you open TouchOTP. Accounts in the Trash give no codes, and they are not in the vault's list or in backups you export. If a search in the vault finds nothing but the Trash has a match, it says how many and offers **Open Trash**. The window closes after two minutes, or when you switch to another app.
 
 With [iCloud](#icloud-backup-and-several-macs) on, all your connected Macs share the Trash, so you can delete on one and put back on another. A Mac that still has TouchOTP 1.4 has no Trash. What you delete there goes to the Trash of an updated Mac that still has the account, once you open TouchOTP on it.
 
@@ -219,7 +224,7 @@ Choose **Settings…** from the shield, or click the gear in any TouchOTP window
 | --- | --- |
 | **Appearance** | Light, dark, or the same as your Mac |
 | **Keyboard shortcut** | Click it and press the new keys. A function key such as F6 works alone. Esc cancels, and **Reset** brings back Control–Option–O |
-| **Show icon in Dock** | Clicking the Dock icon opens the code finder. The shield is always in the menu bar |
+| **Show icon in Dock** | Clicking the Dock icon opens the vault. The shield is always in the menu bar |
 | **Show website icons** | Asks each account's website for its icon. With this off, TouchOTP uses the internet only for iCloud and when you click **Get from website** |
 | **iCloud Backup & Sync** | Encrypted backup and sharing with your other Macs |
 | **Start at login** | Opens TouchOTP quietly so the shortcut is ready. Your vault stays locked |
@@ -253,7 +258,7 @@ If the new Mac asks for a password, enter the backup password from **Show Backup
 
 ### Bring back an account
 
-**Deleted in the last 30 days?** Choose **Trash** from the shield, then **Put Back**. That is all.
+**Deleted in the last 30 days?** Open the vault, click **Trash**, then **Put Back**. That is all.
 
 **No longer in the Trash?** With iCloud on, TouchOTP also keeps one copy for each day with changes, up to the newest 30, in **iCloud Drive → TouchOTP → History**.
 
@@ -352,7 +357,7 @@ Choose an account, then press Return on its code to copy it. Nothing is copied b
 | b | Back to the list |
 | Esc or q | Close |
 
-The list closes after 60 seconds.
+The Terminal list closes after 60 seconds.
 
 ### Every command
 
@@ -387,7 +392,7 @@ Commands that need a form or a file open a normal window. `otp scan` asks for Sc
 
 | Problem | What to try |
 | --- | --- |
-| The shortcut shows every account, not the website's | Allow your browser in **System Settings → Privacy & Security → Automation → TouchOTP** |
+| The shortcut shows every account, not the website's | Read the line above the list. If it says browser access is off, allow your browser in **System Settings → Privacy & Security → Automation → TouchOTP**. If it names the site, add that address to the account |
 | The shortcut does nothing | Check that the shield is in the menu bar. Another app may use the same keys, so choose new ones in Settings |
 | Scanning keeps asking for permission | Turn on TouchOTP in **Privacy & Security → Screen & System Audio Recording**, then quit and reopen it. If it still asks, remove TouchOTP from that list and allow it again |
 | The scanner finds no code | Include the white border and only one QR code. Sign-in and passkey QR codes are a different kind and don't work |
@@ -444,7 +449,7 @@ Such a build has its own iCloud folder. It does not share accounts with released
 * A fresh LAContext is created for each vault opening. The biometric rule is `.biometryAny` plus `.privateKeyUsage`, with no configured password or Watch alternative. Fingerprint changes do not intentionally invalidate access. Anyone enrolled for your Mac user can unlock it. Keep the Mac login secure.
 * Backups use independent AES-256-GCM encryption with a random 32-byte salt, PBKDF2-HMAC-SHA256 with 1,200,000 iterations, NFC-normalized UTF-8 password bytes and a random nonce. The authenticated header fixes the format version and salt. This prevents silent tampering, but cannot stop someone with a copy trying weak passwords offline.
 * Copying marks the pasteboard local-only, transient and concealed. A short-lived helper attempts to clear the copied value after 30 seconds, provided the pasteboard is unchanged. The full 30 seconds leaves time to paste a code copied just before rollover, though a site may refuse an expired code. The cleanup is best effort. Clipboard history tools can ignore markers and other local processes may read the code. Exclude the app from clipboard managers. Never put setup secrets or backup passwords in shell arguments.
-* Decrypted accounts exist in application memory during use. Swift does not guarantee wiping all copies. The 60-second limit applies to windows that show codes, not to forms and file dialogs. Close dialogs before leaving your Mac. A compromised login, malware, clipboard monitoring, screen capture and a malicious replacement app are outside this design's protection. Use separate factors for sensitive administrator accounts.
+* Decrypted accounts exist in application memory during use. While the vault is open, its accounts stay decrypted so that opening one needs no second touch; they are dropped when the vault closes. Showing a setup QR always asks for Touch ID again. Swift does not guarantee wiping all copies. The time limits apply to the vault and code windows, not to forms and file dialogs. Close dialogs before leaving your Mac. A compromised login, malware, clipboard monitoring, screen capture and a malicious replacement app are outside this design's protection. Use separate factors for sensitive administrator accounts.
 * Released downloads are signed with an Apple Developer ID, use the hardened runtime and are notarized by Apple. A build of your own is signed only for your Mac.
 
 The steps used to check TouchOTP on a Mac are in [TESTING.md](TESTING.md). TouchOTP has not had an independent security audit. Please [report weaknesses privately](SECURITY.md).

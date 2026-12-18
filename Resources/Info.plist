@@ -19,5 +19,5 @@
 </dict></dict>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSAppleEventsUsageDescription</key><string>When you press the keyboard shortcut, TouchOTP reads the front browser tab address to match local accounts by hostname and optional login path.</string>
+<key>NSAppleEventsUsageDescription</key><string>TouchOTP reads the address of a browser tab when you press its keyboard shortcut, to show that site's accounts, and when you scan a QR code on the screen, to fill in the site. Only the host name, such as example.com, is kept, and only when you save an account.</string>
 </dict></plist>

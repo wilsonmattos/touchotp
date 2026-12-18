@@ -154,15 +154,14 @@ enum TrashStep { case putBack(UUID), erase(Set<UUID>) }
 
 @MainActor func showTrash() async throws {
     // Without a vault there is no list yet. The vault window then offers the accounts in iCloud.
-    if let list = try await onRunLoop({ try trashWindow() }) { try await showVault(Session.exists ? list : nil) }
+    if let visit = try await onRunLoop({ try trashWindow() }) { try await showVault(visit:Session.exists ? visit : nil) }
 }
-// Returns the list for the vault window when the person chose to go there. It is of this same visit, so
-// it needs no second Touch ID check. Like every vault list it has names only, and opening an
-// account asks again.
-@MainActor func trashWindow(leadsOn: Bool = true) throws -> VaultList? {
+// Returns the visit for the vault window when the person chose to go there. It is this same visit, so
+// it needs no second Touch ID check. From the vault the Trash takes the vault's visit and asks nothing.
+@MainActor func trashWindow(leadsOn: Bool = true,visit: Visit? = nil) throws -> Visit? {
     NSApp.activate(ignoringOtherApps:true)
     // Without a vault there is nothing to unlock.
-    var session = Session.exists ? try Session(reason:"Open the Trash in TouchOTP") : nil
+    var session = try visit.map(\.session) ?? (Session.exists ? Session(reason:"Open the Trash in TouchOTP") : nil)
     Session.moved = []          // they are on the screen now
     let model = TrashModel(session?.trash ?? [],shared:session?.sync != nil,leadsOn:leadsOn) { step in
         guard let open = session else { return [] }
@@ -177,12 +176,12 @@ enum TrashStep { case putBack(UUID), erase(Set<UUID>) }
     runWindow(TrashView(model:model),NSSize(width:640,height:500),title:"Trash",lifetime:120,secret:true) { model.key($0) }
     model.close()
     if let failure = model.failure { throw failure }
-    return model.vault ? VaultList(session) : nil
+    return model.vault ? Visit(session:session) : nil
 }
 // Turning iCloud on can take an account out of the list here, because it was deleted from the
 // shared accounts before. Nobody would look for it in the Trash, so this says it. Run from the run loop.
 // inside: another window goes on after this one, so the Trash has no button to the vault.
-@MainActor @discardableResult func tellMoved(inside: Bool = false) throws -> VaultList? {
+@MainActor @discardableResult func tellMoved(inside: Bool = false) throws -> Visit? {
     let items = Session.moved, one = items.count == 1
     guard let first = items.first else { return nil }
     Session.moved = []

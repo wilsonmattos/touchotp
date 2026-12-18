@@ -1318,9 +1318,102 @@ func runTests() throws {
     expect(pictured.repaired().icon == nil && pictured.repaired().token == pictured.token,"drop an oversized icon only")
     try runSyncTests(merged,k,header)
     try runTrashTests()
+    try runSiteTests()
     print("PASS \(checks) checks")
 }
+
+// The site that the shortcut and the screen scan find, and how a typed address matches it.
+func runSiteTests() throws {
+    func typed(_ url: String,login: String? = nil) throws -> Account {
+        var a = Account(site:"Example",username:"dan",url:url,tags:"",notes:"",token:Token(key:Data(repeating:9,count:20)))
+        a.customLoginURL = try LoginMatch.fromField(login ?? "")
+        try a.validate()
+        return a
+    }
+    let names = ["example.com","www.example.com","login.example.com","accounts.example.com"]
+    let lookalikes = ["example.com.evil.net","notexample.com","wwwexample.com","evil-example.com","example.org","www.example.net"]
+    try group("T-300 an address typed with www matches the site's other names") {
+        for url in ["www.example.com","https://www.example.com","https://WWW.Example.com/login","www.example.com/"] {
+            let a = try typed(url)
+            for host in names { expect(!matches([a],host:host).isEmpty,"\(url) on \(host)") }
+            for host in lookalikes { expect(matches([a],host:host).isEmpty,"\(url) not on \(host)") }
+        }
+        expect(siteRoot("www.com") == "www.com" && siteRoot("www.example.com") == "example.com" && siteRoot("wwwx.com") == "wwwx.com","only a whole www label")
+        expect(matches([try typed("www.com")],host:"other.com").isEmpty,"www.com stays a name of its own")
+        let team = try typed("",login:"www.example.com/team")
+        expect(matches([team],host:"example.com",path:"/team") == [team],"login path typed with www")
+        expect(matches([team],host:"evil.example.com",path:"/team").isEmpty,"login path keeps its exact host")
+        expect(EnrollmentSite(host:"login.example.com",accounts:[try typed("www.example.com")]).hasAccounts,"add another code")
+    }
+    try group("T-301 an address typed in any common form matches the site") {
+        for url in ["example.com","Example.com","EXAMPLE.COM/path"," example.com ","https://example.com/","http://example.com",
+                    "https://example.com/login?next=/home","example.com:443"] {
+            let a = try typed(url)
+            for host in names { expect(!matches([a],host:host).isEmpty,"\(url) on \(host)") }
+            for host in lookalikes { expect(matches([a],host:host).isEmpty,"\(url) not on \(host)") }
+        }
+        let exact = try typed("login.example.com")
+        expect(matches([exact],host:"login.example.com") == [exact] && matches([exact],host:"example.com").isEmpty,"a sign-in name stays narrow")
+        let both = [try typed("www.example.com"),try typed("login.example.com")]
+        expect(matches(both,host:"login.example.com").first == both[1],"the closer address comes first")
+    }
+    #if os(macOS)
+    try group("T-302 a tab that cannot be read says why in plain words") {
+        expect(SiteProblem(status:-1743) == .accessOff && SiteProblem(status:-1743).line.contains("Privacy & Security → Automation"),"Automation off")
+        expect(SiteProblem(status:-1744) == .askingAccess && SiteProblem(status:-1744).line.contains("Choose Allow, then try again"),"first request")
+        expect(SiteProblem(status:-1712) == .noAnswer && SiteProblem(status:-1712).line.contains("Try again"),"no answer in time")
+        for status in [-1728,-1719] { expect(SiteProblem(status:status) == .noWindow,"no window \(status)") }
+        for status in [-600,-609] { expect(SiteProblem(status:status) == .browserQuit,"browser quit \(status)") }
+        expect(SiteProblem(status:-10004).line.contains("error -10004"),"other errors carry their number")
+        expect(SiteProblem.noBrowser.line == "No supported browser in front · All accounts","not a browser")
+        expect(SiteProblem.notWebsite.line == "This tab is not a website · Search all accounts","not a website")
+        expect(SiteProblem.accessOff.sentence == "The site was not filled in. Browser access is off. Allow TouchOTP in System Settings → Privacy & Security → Automation.","scan form sentence")
+        let all: [SiteProblem] = [.noBrowser,.accessOff,.askingAccess,.noAnswer,.noWindow,.notWebsite,.browserQuit,.unknownWindow,.other(-1)]
+        for p in all { expect(!(p.line + p.sentence).contains("\u{2014}") && !p.reason.isEmpty,"plain words: \(p)") }
+    }
+    try group("T-303 every Chromium browser and Safari can be asked for its tab") {
+        for id in ["com.google.Chrome","com.google.Chrome.beta","com.google.Chrome.dev","com.google.Chrome.canary","com.brave.Browser",
+                   "com.microsoft.edgemac","com.microsoft.edgemac.Beta","org.chromium.Chromium","com.vivaldi.Vivaldi","company.thebrowser.Browser"] {
+            expect(BrowserScript.codes(id).map { $0.tab == "acTa" && $0.url == "URL " } == true,"chromium \(id)")
+        }
+        expect(BrowserScript.codes("com.apple.Safari").map { $0.tab == "cTab" && $0.url == "pURL" } == true,"safari")
+        for id in ["org.mozilla.firefox","com.apple.finder",""] { expect(BrowserScript.codes(id) == nil,"not asked: \(id)") }
+    }
+    try group("T-304 the window meant is found by its frame among several profiles") {
+        let front = CGRect(x:0,y:25,width:1200,height:800), back = CGRect(x:300,y:100,width:1000,height:700)
+        expect(WindowChoice.index(frames:[front,back],target:back,point:nil) == 2,"by frame")
+        expect(WindowChoice.index(frames:[front,back],target:back.offsetBy(dx:2,dy:-3),point:nil) == 2,"a few points off")
+        expect(WindowChoice.index(frames:[nil,back],target:nil,point:CGPoint(x:1200,y:750)) == 2,"by point, front to back")
+        expect(WindowChoice.index(frames:[front,back],target:nil,point:CGPoint(x:600,y:400)) == 1,"overlap picks the front one")
+        expect(WindowChoice.index(frames:[front,back],target:CGRect(x:5000,y:0,width:100,height:100),point:CGPoint(x:-9,y:-9)) == nil,"nothing found")
+        expect(WindowChoice.index(frames:[],target:front,point:nil) == nil,"no windows")
+        expect(WindowChoice.frame([300,100,1300,800]) == back,"bounds are left, top, right, bottom")
+        expect(WindowChoice.frame([10,10,5,20]) == nil && WindowChoice.frame([1,2,3]) == nil,"odd bounds")
+    }
+    try group("T-305 the browser window under the QR code is the one asked") {
+        let own: Int32 = 10
+        let list = [ScreenWindow(pid:own,layer:0,bounds:CGRect(x:0,y:0,width:3000,height:2000)),
+                    ScreenWindow(pid:20,layer:25,bounds:CGRect(x:0,y:0,width:3000,height:30)),
+                    ScreenWindow(pid:30,layer:0,bounds:CGRect(x:100,y:100,width:30,height:30)),
+                    ScreenWindow(pid:30,layer:0,bounds:CGRect(x:0,y:0,width:800,height:600)),
+                    ScreenWindow(pid:40,layer:0,bounds:CGRect(x:500,y:0,width:900,height:900))]
+        expect(ScreenWindow.topmost(list,at:CGPoint(x:110,y:110),excluding:own)?.bounds.width == 800,"skips TouchOTP, menus and helper windows")
+        expect(ScreenWindow.topmost(list,at:CGPoint(x:1000,y:500),excluding:own)?.pid == 40,"a window further back")
+        expect(ScreenWindow.topmost(list,at:CGPoint(x:2000,y:1500),excluding:own) == nil,"desktop")
+        expect(ScreenWindow.front(list,of:30)?.bounds.width == 800,"front window of one app")
+        let info: [String:Any] = ["kCGWindowOwnerPID":Int32(7),"kCGWindowLayer":0,
+                                  "kCGWindowBounds":CGRect(x:2022,y:-1410,width:1679,height:1226).dictionaryRepresentation]
+        expect(ScreenWindow(info).map { $0.pid == 7 && $0.bounds.minY == -1410 && $0.isDocument } == true,"window list entry")
+        expect(ScreenWindow(["kCGWindowLayer":0]) == nil,"incomplete entry")
+        let main = CGRect(x:0,y:0,width:1512,height:982), above = CGRect(x:2022,y:982,width:2560,height:1440)
+        expect(ScreenPoint.inList(CGPoint(x:10,y:20),screen:main,main:main) == CGPoint(x:10,y:20),"main display")
+        expect(ScreenPoint.inList(CGPoint(x:10,y:20),screen:above,main:main) == CGPoint(x:2032,y:-1420),"display above the main one")
+    }
+    #endif
+}
+
 if let wanted = wanted {
     try runTrashTests()
+    try runSiteTests()
     if checks == 0 { print("FAILED no check is called \(wanted)"); exit(1) }
 } else { try runTests() }

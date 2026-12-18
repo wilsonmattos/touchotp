@@ -141,6 +141,14 @@ func webHost(_ value: String, requireScheme: Bool = false) -> String? {
     return host
 }
 
+// "www." names the same site as the name without it. People often type the
+// address they know, www.example.com, while the sign-in page is on
+// example.com or login.example.com. Matching only, never what is stored.
+func siteRoot(_ host: String) -> String {
+    guard host.hasPrefix("www."), host.dropFirst(4).contains(".") else { return host }
+    return String(host.dropFirst(4))
+}
+
 // A comparison key, never a destination. Only a manually entered key may
 // be stored. The browser's path stays in memory for this picker invocation.
 struct LoginMatch {
@@ -176,7 +184,7 @@ struct LoginMatch {
     }
 
     func rank(on current: String, path active: String) -> Int {
-        guard host == current else { return 0 }
+        guard siteRoot(host) == siteRoot(current) else { return 0 }
         if path.isEmpty { return 3 }
         if active == path { return 2048 }
         if active.hasPrefix(path + "/") { return 4 + path.utf8.count }
@@ -273,7 +281,7 @@ struct Account: Codable, Identifiable, Hashable {
         return matchesHost(active) ? 1 : 0
     }
     func matchesHost(_ current: String) -> Bool {
-        guard let saved = host else { return false }
+        guard let saved = host.map(siteRoot) else { return false }
         return current == saved || (saved.contains(".") && current.hasSuffix("." + saved) &&
             !saved.allSatisfy { $0.isNumber || $0 == "." })
     }

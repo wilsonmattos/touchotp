@@ -17,6 +17,10 @@ import UniformTypeIdentifiers
 @MainActor final class Form {
     fileprivate let title: String, detail: String, submit: String
     fileprivate let body = NSView()
+    // The account forms look like the vault: as wide, the account's row on top, the buttons below a line.
+    var wide = false
+    var heading: Account?
+    fileprivate var width: CGFloat { wide ? 596 : 492 }
     fileprivate var fields: [NSControl] = []
     private var titles: [String] = []
     private var built = false
@@ -44,12 +48,12 @@ import UniformTypeIdentifiers
         guard !built else { return }
         built = true
         let height = CGFloat(fields.count)*34
-        body.frame = NSRect(x:0,y:0,width:492,height:height)
+        body.frame = NSRect(x:0,y:0,width:width,height:height)
         for (i,control) in fields.enumerated() {
             let y = height - CGFloat(i+1)*34
             let label = NSTextField(labelWithString:titles[i])
             label.frame = NSRect(x:0,y:y+5,width:142,height:20)
-            control.frame = NSRect(x:144,y:y+2,width:348,height:26)
+            control.frame = NSRect(x:144,y:y+2,width:width-144,height:26)
             body.addSubview(label)
             body.addSubview(control)
             if i > 0 { fields[i-1].nextKeyView = control }
@@ -59,9 +63,10 @@ import UniformTypeIdentifiers
     func ask() -> Bool {
         build()
         accepted = false
-        let text = (detail as NSString).boundingRect(with:NSSize(width:488,height:1000),options:.usesLineFragmentOrigin,
+        let text = (detail as NSString).boundingRect(with:NSSize(width:width-4,height:1000),options:.usesLineFragmentOrigin,
                                                      attributes:[.font:NSFont.systemFont(ofSize:13)]).height.rounded(.up) + 4
-        let size = NSSize(width:540,height:32+12+text+14+body.frame.height+18+32+20)
+        let size = wide ? NSSize(width:640,height:max(500,32+10+(heading == nil ? 0 : 56+14)+text+14+body.frame.height+28+1+14+32+20))
+                        : NSSize(width:540,height:32+12+text+14+body.frame.height+18+32+20)
         runWindow(FormView(form:self,text:text),size,title:title,lifetime:.infinity,secret:false,resizable:false,first:fields.first) { event in
             // Let an input method finish a word before Return saves.
             if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
@@ -86,6 +91,28 @@ private struct FormFields: NSViewRepresentable {
     let form: Form
     let text: CGFloat
     var body: some View {
+        if form.wide { wide } else { compact }
+    }
+    // The same margins, divider and button row as the account page.
+    private var wide: some View {
+        VStack(spacing:0) {
+            WindowHeader(name:form.title,gear:false)
+            VStack(alignment:.leading,spacing:14) {
+                if let account = form.heading { AccountRow(account,chevron:false).padding(.horizontal,-12) }
+                Text(form.detail).font(.system(size:13)).foregroundColor(.secondary)
+                    .fixedSize(horizontal:false,vertical:true).frame(height:text,alignment:.top)
+                FormFields(view:form.body).frame(width:form.width,height:form.body.frame.height)
+                Spacer(minLength:0)
+                Divider()
+                HStack(spacing:12) {
+                    Button("Cancel") { form.finish(false) }
+                    Spacer()
+                    Button(form.submit) { form.finish(true) }.buttonStyle(.borderedProminent).tint(accent)
+                }.controlSize(.large).frame(height:32)
+            }.padding(EdgeInsets(top:10,leading:22,bottom:20,trailing:22))
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+    }
+    private var compact: some View {
         VStack(spacing:0) {
             WindowHeader(name:form.title,gear:false)
             VStack(alignment:.leading,spacing:0) {
@@ -114,13 +141,15 @@ private struct FormFields: NSViewRepresentable {
     return try QRCodec.detect(image)
 }
 
-@MainActor func accountForm(existing: Account?,qr: String? = nil,enrollment: EnrollmentSite? = nil) throws -> Account? {
-    let form = Form(existing == nil ? "Add account" : "Edit account",
+@MainActor func accountForm(existing: Account?,qr: String? = nil,enrollment: EnrollmentSite? = nil,note: String? = nil) throws -> Account? {
+    let form = Form(existing == nil ? "Add account" : "Edit account",(note.map { $0 + " " } ?? "") + (
         enrollment != nil ? (qr != nil ? "Check the issuer and username. The browser fills only the host." :
                              "Enter a setup key or TOTP link. The browser fills only the host.") :
         qr != nil ? "Check the issuer and username against the website. Enter its sign-in URL to enable browser matching." :
         existing == nil ? "Use a setup key or standard TOTP link. Link settings override the defaults. Enter a URL for browser matching." :
-        "Edit searchable details. To rotate the setup key, add a new entry and test it before deleting the old one.", "Save")
+        "Edit searchable details. To rotate the setup key, add a new entry and test it before deleting the old one."), "Save")
+    form.wide = true
+    form.heading = existing
     var prefill: (Token,String,String)?
     if let qr = qr { prefill = try Token.enroll(qr,algorithm:.SHA1,digits:6,period:30) }
     let site = form.field("Site name",value:existing?.site ?? prefill?.1 ?? "",hint:enrollment?.host ?? "GitHub")
@@ -216,9 +245,9 @@ private struct FormFields: NSViewRepresentable {
     return true
 }
 
-@MainActor func addAccount(from qr: String?,enrollment: EnrollmentSite? = nil) throws {
+@MainActor func addAccount(from qr: String?,enrollment: EnrollmentSite? = nil,note: String? = nil) throws {
     NSApp.activate(ignoringOtherApps:true)
-    guard var entry = try accountForm(existing:nil,qr:qr,enrollment:enrollment) else { return }
+    guard var entry = try accountForm(existing:nil,qr:qr,enrollment:enrollment,note:note) else { return }
     let picture = SiteIcon.begin(for:entry)
     let session = try Session(create:true,reason:"Save a TouchOTP account")
     guard !session.accounts.contains(where: { $0.token.key == entry.token.key }) else {
@@ -228,7 +257,7 @@ private struct FormFields: NSViewRepresentable {
     try session.save(session.accounts + [entry])
 }
  
-@MainActor func manage(_ action: Action,context: SiteContext = .all, query: String = "") throws {
+@MainActor func manage(_ action: Action,query: String = "") throws {
     NSApp.activate(ignoringOtherApps:true)
     switch action {
     case .add,.qr:
@@ -236,12 +265,12 @@ private struct FormFields: NSViewRepresentable {
         if action == .qr { guard let link = try scanFile() else { return }; qr = link }
         else { qr = nil }
         try addAccount(from:qr)
-    case .scan,.browse,.vault,.trash:
+    case .scan,.vault:
         throw Problem("Use the menu bar to launch this action.")
     case .edit,.remove,.showQR:
         let session = try Session(reason:action.rawValue)
         guard !session.accounts.isEmpty else { throw Problem("Add an account first.") }
-        guard case let .account(selected)? = selectAccount(session.accounts,context:context,action:action,query:query) else { return }
+        guard let selected = selectAccount(session.accounts,action:action,query:query) else { return }
         if action == .showQR {
             try revealSetup(selected)
             return
@@ -291,53 +320,5 @@ private struct FormFields: NSViewRepresentable {
         guard count > 0 else { notice("No new accounts"); return }
         guard confirm("Import \(count) accounts?","Identical entries are skipped. Different versions are kept separately. No existing entries will be replaced.","Import") else { return }
         try session.save(result)
-    }
-}
-
-// From the code page. The vault opens again only to save, after the form.
-@MainActor func editAccount(_ selected: Account) throws {
-    guard var updated = try accountForm(existing:selected), updated != selected else { return }
-    let picture = SiteIcon.begin(for:updated)
-    let session = try Session(reason:"Save changes to \(selected.site)")
-    var entries = session.accounts
-    guard let index = entries.firstIndex(where:{ $0.id == selected.id }), entries[index] == selected else {
-        throw Problem("This account changed while you were editing. Nothing was saved. Open it again.")
-    }
-    updated.icon = updated.icon ?? picture?.wait()
-    entries[index] = updated
-    try session.save(entries)
-}
-
-// The menu and the browser shortcut share a picker. Release decrypted search
-// results before showing the scanner or form. Saving always reopens the vault.
-@MainActor private func browseChoice(_ context: SiteContext) throws -> PickerResult? {
-    NSApp.activate(ignoringOtherApps:true)
-    // Without a vault there is nothing to unlock, and the first account can be added from here.
-    // The window gets the two lists. The session with the vault's key ends before it opens.
-    func lists() throws -> (live: [Account],deleted: [Account]) {
-        guard Session.exists else { return ([],[]) }
-        let session = try Session(reason:"Find a code")
-        return (session.accounts,session.trash.map(\.account))
-    }
-    let (live,deleted) = try lists()
-    return selectAccount(live,context:context,action:.browse,deleted:deleted)
-}
-
-@MainActor func browse(_ context: SiteContext) async throws {
-    guard let choice = try await onRunLoop({ try browseChoice(context) }) else { return }
-    switch choice {
-    case .account(let selected): try await onRunLoop { try revealSetup(selected) }
-    case .edit(let selected): try await onRunLoop { try editAccount(selected) }
-    case .trash: try await showTrash()
-    case .add(let method,let site):
-        switch method {
-        case .screen: try await scanFromScreen(enrollment:site)
-        case .file:
-            try await onRunLoop {
-                guard let link = try scanFile() else { return }
-                try addAccount(from:link,enrollment:site)
-            }
-        case .key: try await onRunLoop { try addAccount(from:nil,enrollment:site) }
-        }
     }
 }
