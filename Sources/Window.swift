@@ -40,6 +40,8 @@ func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
 // also closes when another app takes focus, unless it is minimized.
 @MainActor func runWindow<V: View>(_ view: V,_ size: NSSize,title: String,lifetime: Double,secret: Bool,
                                         resizable: Bool = true,first: NSView? = nil,key: @escaping (NSEvent) -> NSEvent?) {
+    // The screen went away during this visit: nothing in it opens again.
+    if VisitLock.locked { return }
     var style: NSWindow.StyleMask = [.titled,.closable,.miniaturizable,.fullSizeContentView]
     if resizable { style.insert(.resizable) }
     let panel = NSPanel(contentRect:NSRect(origin:.zero,size:size),
@@ -78,6 +80,8 @@ func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
     let timer = Timer(timeInterval:0.3,repeats:true) { _ in
         MainActor.assumeIsolated {
             let left = !panel.isMiniaturized && focus.lost()
+            // A window under a question closes here, once the question has gone.
+            if VisitLock.locked { NSApp.stopModal(); return }
             if (left && secret) || ProcessInfo.processInfo.systemUptime >= deadline { NSApp.stopModal() }
         }
     }

@@ -4,6 +4,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor func notice(_ title: String,_ detail: String = "") {
+    // A vault visit whose screen went away ends without a word.
+    if VisitLock.locked { return }
     let info = NSAlert()
     info.messageText = title
     info.informativeText = detail
@@ -149,6 +151,7 @@ private struct FormFields: NSViewRepresentable {
 }
 
 @MainActor func scanFile() throws -> String? {
+    if VisitLock.locked { return nil }
     let p = NSOpenPanel()
     p.title = "Choose one authenticator QR image"
     p.allowedContentTypes = [.png,.jpeg,.tiff,.heic]
@@ -263,6 +266,7 @@ private func accountFormDetail(existing: Account?,qr: String?,enrollment: Enroll
 }
 // Return and Esc both cancel.
 @MainActor func confirm(_ title: String,_ detail: String,_ yes: String,no: String = "Cancel") -> Bool {
+    if VisitLock.locked { return false }
     let alert = question(title,detail,yes,no:no)
     let esc = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { event in
         let used = MainActor.assumeIsolated { cancelled(alert,event) }

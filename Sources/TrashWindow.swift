@@ -156,12 +156,18 @@ enum TrashStep { case putBack(UUID), erase(Set<UUID>) }
     // Without a vault there is no list yet. The vault window then offers the accounts in iCloud.
     if let visit = try await onRunLoop({ try trashWindow() }) { try await showVault(visit:Session.exists ? visit : nil) }
 }
+// Sleep, lock or the screen saver closes the Trash and drops its unlocked vault, like the vault window.
 // Returns the visit for the vault window when the person chose to go there. It is this same visit, so
 // it needs no second Touch ID check. From the vault the Trash takes the vault's visit and asks nothing.
 @MainActor func trashWindow(leadsOn: Bool = true,visit: Visit? = nil) throws -> Visit? {
+    VisitLock.enter()
+    defer { VisitLock.leave() }
     NSApp.activate(ignoringOtherApps:true)
     // Without a vault there is nothing to unlock.
-    var session = try visit.map(\.session) ?? (Session.exists ? Session(reason:"Open the Trash in TouchOTP") : nil)
+    var session: Session?
+    do { session = try visit.map(\.session) ?? (Session.exists ? Session(reason:"Open the Trash in TouchOTP") : nil) }
+    catch { if VisitLock.locked { return nil }; throw error }
+    if VisitLock.locked { return nil }
     Session.moved = []          // they are on the screen now
     let model = TrashModel(session?.trash ?? [],shared:session?.sync != nil,leadsOn:leadsOn) { step in
         guard let open = session else { return [] }
@@ -175,6 +181,8 @@ enum TrashStep { case putBack(UUID), erase(Set<UUID>) }
     }
     runWindow(TrashView(model:model),NSSize(width:640,height:500),title:"Trash",lifetime:120,secret:true) { model.key($0) }
     model.close()
+    // Closed by the screen going away: nothing is carried on and nothing is said.
+    if VisitLock.locked { return nil }
     if let failure = model.failure { throw failure }
     return model.vault ? Visit(session:session) : nil
 }

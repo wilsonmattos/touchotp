@@ -19,6 +19,7 @@ The Mac build passes 227 checks and the four terminal tests. The real menu contr
 2. On a sign-in page of a site with a saved demo account, press the shortcut. Only that site's accounts are listed. Clicking the **✕** on the site tag in the filter, or pressing Delete with the filter empty, lists every account, and **Clear** at the right end of the filter removes the tag and any typed text. On a site without one, the vault says **No codes saved for this site** and offers **Add code**.
 3. Open an account. Its code shows without a prompt. Choose **Edit…**, change the notes and save, then delete another demo account: neither asks for Touch ID. Choose **Show setup QR…**: it asks first, then asks for Touch ID.
 4. Open the vault and click another app. The vault closes. Open it again: it asks for Touch ID.
+5. Open the vault, then the account page, and put the Mac to sleep from the Apple menu. Wake it: the vault is gone, and opening it asks for Touch ID. Do the same with the Edit form open and some text typed in it (the text is gone and nothing was saved), with the Trash open, with a delete question open, and with the setup QR showing. Repeat it with **Lock Screen** from the Apple menu, and with the screen saver (start it from a hot corner or wait for it).
 
 ## Trash in 1.6
 

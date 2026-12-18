@@ -128,7 +128,7 @@ If the website has no code saved yet, the vault says **No codes saved for this s
 | ← or Delete | Back to the list |
 | Esc | Close |
 
-The vault closes when you switch to another app, and after three minutes without use (one minute on an account's page).
+The vault closes when you switch to another app, and after three minutes without use (one minute on an account's page). It also closes the moment your Mac goes to sleep, the screen locks or the screen saver starts, whatever is open in it. Opening it again asks for Touch ID.
 
 **Browsers:** Safari, Safari Technology Preview, Chrome (also Beta, Dev and Canary), Edge, Brave, Chromium, Vivaldi and Arc, with one or several profiles open. In other browsers, including Firefox, the shortcut opens the full list to search. TouchOTP reads the address of the front tab once, when you press the shortcut, and keeps no history. When you scan a QR code on a web page, it reads that window's address to fill in the site. It never fills in or submits a page. If the site can't be read, the line above the list says why.
 
@@ -147,7 +147,7 @@ Some companies sign in through a separate address, such as `sso.example.net/team
 
 ## The vault
 
-Choose **Open vault** from the shield, click the Dock icon, or press the shortcut. One touch opens it, and that touch covers everything you do there until it closes. The one exception is **Show setup QR…**, which asks again. The vault closes when you switch to another app, and after three minutes without use (one minute on an account's page). Its own account pages, forms and questions do not count as switching away.
+Choose **Open vault** from the shield, click the Dock icon, or press the shortcut. One touch opens it, and that touch covers everything you do there until it closes. The one exception is **Show setup QR…**, which asks again. The vault closes when you switch to another app, and after three minutes without use (one minute on an account's page). Its own account pages, forms and questions do not count as switching away. When the Mac goes to sleep, the screen locks or the screen saver starts, every window of the vault closes at once: the list, the account page, the add and edit forms, the Trash and any question. Anything you typed in a form and had not saved is thrown away. After you wake or unlock the Mac, opening the vault asks for Touch ID again.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/vault-dark.png"><img src="Design/screenshots/vault.png" width="640" alt="The vault, listing every account, with a filter, an Add code button and Trash at the bottom left"></picture>
 
@@ -184,7 +184,7 @@ Click **Trash** at the bottom left of the vault window, or type `otp trash`. Fro
 | ← | Go to the vault |
 | Esc | Close |
 
-After 30 days an account is erased the next time you open TouchOTP. Accounts in the Trash give no codes, and they are not in the vault's list or in backups you export. If a search in the vault finds nothing but the Trash has a match, it says how many and offers **Open Trash**. The window closes after two minutes, or when you switch to another app.
+After 30 days an account is erased the next time you open TouchOTP. Accounts in the Trash give no codes, and they are not in the vault's list or in backups you export. If a search in the vault finds nothing but the Trash has a match, it says how many and offers **Open Trash**. The window closes after two minutes, when you switch to another app, or when the Mac goes to sleep, the screen locks or the screen saver starts.
 
 With [iCloud](#icloud-backup-and-several-macs) on, all your connected Macs share the Trash, so you can delete on one and put back on another. A Mac that still has TouchOTP 1.4 has no Trash. What you delete there goes to the Trash of an updated Mac that still has the account, once you open TouchOTP on it.
 
@@ -285,7 +285,7 @@ Keep the file and its password in separate places. To use it, choose **Import en
 3. In the authenticator app on your phone, add an account by scanning a QR code, and point the camera at your Mac.
 4. Check that both show the same code.
 
-The QR code hides after 30 seconds, or when you switch apps. **Anyone who photographs it can make your codes,** so stop any screen sharing first. If someone may have seen it, reset two-factor sign-in on the website.
+The QR code hides after 30 seconds, when you switch apps, or when the Mac goes to sleep, the screen locks or the screen saver starts. **Anyone who photographs it can make your codes,** so stop any screen sharing first. If someone may have seen it, reset two-factor sign-in on the website.
 
 Some apps ignore unusual settings. If the codes differ, check the number of digits and seconds.
 
@@ -449,7 +449,7 @@ Such a build has its own iCloud folder. It does not share accounts with released
 * A fresh LAContext is created for each vault opening. The biometric rule is `.biometryAny` plus `.privateKeyUsage`, with no configured password or Watch alternative. Fingerprint changes do not intentionally invalidate access. Anyone enrolled for your Mac user can unlock it. Keep the Mac login secure.
 * Backups use independent AES-256-GCM encryption with a random 32-byte salt, PBKDF2-HMAC-SHA256 with 1,200,000 iterations, NFC-normalized UTF-8 password bytes and a random nonce. The authenticated header fixes the format version and salt. This prevents silent tampering, but cannot stop someone with a copy trying weak passwords offline.
 * Copying marks the pasteboard local-only, transient and concealed. A short-lived helper attempts to clear the copied value after 30 seconds, provided the pasteboard is unchanged. The full 30 seconds leaves time to paste a code copied just before rollover, though a site may refuse an expired code. The cleanup is best effort. Clipboard history tools can ignore markers and other local processes may read the code. Exclude the app from clipboard managers. Never put setup secrets or backup passwords in shell arguments.
-* Decrypted accounts exist in application memory during use. While the vault is open, its accounts stay decrypted so that opening one needs no second touch; they are dropped when the vault closes. Showing a setup QR always asks for Touch ID again. Swift does not guarantee wiping all copies. The time limits apply to the vault and code windows, not to forms and file dialogs. Close dialogs before leaving your Mac. A compromised login, malware, clipboard monitoring, screen capture and a malicious replacement app are outside this design's protection. Use separate factors for sensitive administrator accounts.
+* Decrypted accounts exist in application memory during use. While the vault is open, its accounts stay decrypted so that opening one needs no second touch; they are dropped when the vault closes, and the vault closes when the Mac goes to sleep, the screen locks or the screen saver starts, with every form, question and file dialog open in it. Showing a setup QR always asks for Touch ID again. Swift does not guarantee wiping all copies. The idle time limits apply to the vault and code windows, not to forms and file dialogs, so a form you leave open on an unlocked Mac stays open until you close it. Close dialogs before leaving your Mac. A compromised login, malware, clipboard monitoring, screen capture and a malicious replacement app are outside this design's protection. Use separate factors for sensitive administrator accounts.
 * Released downloads are signed with an Apple Developer ID, use the hardened runtime and are notarized by Apple. A build of your own is signed only for your Mac.
 
 The steps used to check TouchOTP on a Mac are in [TESTING.md](TESTING.md). TouchOTP has not had an independent security audit. Please [report weaknesses privately](SECURITY.md).

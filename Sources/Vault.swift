@@ -12,7 +12,8 @@ func withoutKeys(_ accounts: [Account]) -> [Account] {
 }
 
 // One visit of the vault and the Trash. nil when this Mac has no vault yet.
-struct Visit { var session: Session? }
+// born: a visit handed from one window to the next ends if the screen went away in between.
+@MainActor struct Visit { var session: Session?; let born = VisitLock.epoch }
 
 // What the list window may know. The keys are dropped here, before it opens.
 struct VaultList {
@@ -379,9 +380,10 @@ struct VaultFilter { var query = "", scoped = false }
     runWindow(EntryView(model:model),NSSize(width:640,height:500),title:"Account",lifetime:60,secret:true) { model.key($0) }
     // A new icon is kept however the page closed.
     entries[index].icon = model.account.icon
-    // Copying, another app in front, the time limit or the gear end the visit.
-    guard let choice = model.choice, choice != .copied else {
-        if entries != session.accounts { try session.save(entries) }
+    // Copying, another app in front, the time limit, the gear or the screen going away end the visit.
+    guard !VisitLock.locked, let choice = model.choice, choice != .copied else {
+        // With the screen gone it ends quietly: a failed save has no one to tell.
+        if entries != session.accounts { if VisitLock.locked { try? session.save(entries) } else { try session.save(entries) } }
         return nil
     }
     switch choice {
@@ -404,9 +406,20 @@ struct VaultFilter { var query = "", scoped = false }
 
 // Each window runs in its own modal, outside the main queue. A visit from the Trash saves the unlock.
 // context: the front browser tab when the shortcut was pressed.
+// The screen going away (sleep, lock, screen saver) closes every window of the visit and drops its
+// unlocked vault: see VisitLock. The next visit asks for Touch ID again.
 @MainActor func showVault(context: SiteContext? = nil,visit known: Visit? = nil) async throws {
+    VisitLock.enter()
+    defer { VisitLock.leave() }
     var visit: Visit
-    if let known = known { visit = known } else { visit = try await onRunLoop { try unlockedVisit() } }
+    if let known = known {
+        guard known.born == VisitLock.epoch else { return }
+        visit = known
+    } else {
+        // A Touch ID check that the screen going away cancels is no error to show.
+        do { visit = try await onRunLoop { try unlockedVisit() } } catch { if VisitLock.locked { return }; throw error }
+    }
+    if VisitLock.locked { return }
     var filter = VaultFilter(scoped:context?.host != nil)
     while true {
         let list = VaultList(visit.session), kept = filter
@@ -415,32 +428,35 @@ struct VaultFilter { var query = "", scoped = false }
             runWindow(VaultView(model:model),NSSize(width:640,height:500),title:"Vault",lifetime:180,secret:true) { model.key($0) }
             return model
         }
+        if VisitLock.locked { return }
         filter = model.filter
         switch model.result {
         case nil: return
         case .trash:
             // Back again when asked for, with what was put back.
             let current = visit
-            guard let next = try await onRunLoop({ try trashWindow(visit:current) }) else { return }
+            guard let next = try await onRunLoop({ try trashWindow(visit:current) }), !VisitLock.locked else { return }
             visit = next
         case .add(let method,let site)?:
             // Adding opens the vault on its own. The keys of this visit go first.
             visit.session = nil
-            switch method {
-            case .screen: try await scanFromScreen(enrollment:site)
-            case .file:
-                try await onRunLoop {
-                    guard let link = try scanFile() else { return }
-                    try addAccount(from:link,enrollment:site)
+            do {
+                switch method {
+                case .screen: try await scanFromScreen(enrollment:site)
+                case .file:
+                    try await onRunLoop {
+                        guard let link = try scanFile() else { return }
+                        try addAccount(from:link,enrollment:site)
+                    }
+                case .key: try await onRunLoop { try addAccount(from:nil,enrollment:site) }
                 }
-            case .key: try await onRunLoop { try addAccount(from:nil,enrollment:site) }
-            }
+            } catch { if !VisitLock.locked { throw error } }
             return
         case .open(let id)?:
             guard let session = visit.session else { continue }
             // A save that fails leaves an older vault in memory than on disk. Nothing more can be saved
             // from this visit, so it ends with the message.
-            guard let next = try await onRunLoop({ try entryStep(id,in:session) }) else { return }
+            guard let next = try await onRunLoop({ try entryStep(id,in:session) }), !VisitLock.locked else { return }
             visit.session = next
         }
     }
