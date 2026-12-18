@@ -135,7 +135,7 @@ private func listPoint(_ area: ScanArea) -> CGPoint? {
     }
 }
 
-@MainActor func scanFromScreen(enrollment: EnrollmentSite? = nil) async throws {
+@MainActor func scanFromScreen(enrollment: EnrollmentSite? = nil,session: Session? = nil) async throws -> Added? {
     guard #available(macOS 14.0, *) else {
         throw Problem("Screen scanning requires macOS 14 or later. Use Add from QR image or enter the setup key.")
     }
@@ -144,10 +144,10 @@ private func listPoint(_ area: ScanArea) -> CGPoint? {
         let first = !ScreenAccess.asked
         ScreenAccess.asked = true
         _ = CGRequestScreenCaptureAccess()
-        if first && !CommandLine.arguments.contains("--cli") { return }
+        if first && !CommandLine.arguments.contains("--cli") { return nil }
         throw Problem("Allow screen recording in System Settings → Privacy & Security, reopen the requesting app, and try again. You can also enter the manual key without this permission.")
     }
-    guard let area = try await onRunLoop({ chooseRegion() }) else { return }
+    guard let area = try await onRunLoop({ chooseRegion() }) else { return nil }
     // The view is flipped, so its local origin is already the top left.
     // No screen image is read until after the user makes a selection.
     let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
@@ -168,9 +168,9 @@ private func listPoint(_ area: ScanArea) -> CGPoint? {
     options.showsCursor = false
     let frame = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:options)
     let link = try QRCodec.detect(CIImage(cgImage:frame))
-    guard NSApp.isActive else { return }
+    guard NSApp.isActive else { return nil }
     // Read only after a QR code was found. The first time, macOS may ask whether
     // TouchOTP may read the browser; the add form brings TouchOTP back after.
     let (site,note) = scannedSite(area,enrollment)
-    try await onRunLoop { try addAccount(from:link,enrollment:site,note:note) }
+    return try await onRunLoop { try addAccount(from:link,enrollment:site,note:note,session:session) }
 }

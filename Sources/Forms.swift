@@ -282,27 +282,27 @@ private func accountFormDetail(existing: Account?,qr: String?,enrollment: Enroll
     return true
 }
 
-@MainActor func addAccount(from qr: String?,enrollment: EnrollmentSite? = nil,note: String? = nil) throws {
+// The vault as it is after adding, and the new account in it.
+typealias Added = (session: Session,id: UUID)
+
+// Touch ID comes before the form, so Save never asks. Inside a vault visit its unlock is used.
+// nil: the form was canceled, and nothing was saved.
+@MainActor func addAccount(from qr: String?,enrollment: EnrollmentSite? = nil,note: String? = nil,session known: Session? = nil) throws -> Added? {
     NSApp.activate(ignoringOtherApps:true)
-    guard var entry = try accountForm(existing:nil,qr:qr,enrollment:enrollment,note:note) else { return }
+    let session = try known ?? Session(create:true,reason:"Add a TouchOTP account")
+    guard var entry = try accountForm(existing:nil,qr:qr,enrollment:enrollment,note:note) else { return nil }
     let picture = SiteIcon.begin(for:entry)
-    let session = try Session(create:true,reason:"Save a TouchOTP account")
     guard !session.accounts.contains(where: { $0.token.key == entry.token.key }) else {
         throw Problem("This secret already exists in TouchOTP. Edit the existing record instead.")
     }
     entry.icon = entry.icon ?? picture?.wait()
-    try session.save(session.accounts + [entry])
+    return (try session.saving(session.accounts + [entry]),entry.id)
 }
- 
+
 @MainActor func manage(_ action: Action,query: String = "") throws {
     NSApp.activate(ignoringOtherApps:true)
     switch action {
-    case .add,.qr:
-        let qr: String?
-        if action == .qr { guard let link = try scanFile() else { return }; qr = link }
-        else { qr = nil }
-        try addAccount(from:qr)
-    case .scan,.vault:
+    case .add,.qr,.scan,.vault:
         throw Problem("Use the menu bar to launch this action.")
     case .edit,.remove,.showQR:
         let session = try Session(reason:action.rawValue)

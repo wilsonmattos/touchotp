@@ -20,6 +20,7 @@ The Mac build passes 227 checks and the four terminal tests. The real menu contr
 3. Open an account. Its code shows without a prompt. Choose **Edit…**, change the notes and save, then delete another demo account: neither asks for Touch ID. Choose **Show setup QR…**: it asks first, then asks for Touch ID.
 4. Open the vault and click another app. The vault closes. Open it again: it asks for Touch ID.
 5. Open the vault, then the account page, and put the Mac to sleep from the Apple menu. Wake it: the vault is gone, and opening it asks for Touch ID. Do the same with the Edit form open and some text typed in it (the text is gone and nothing was saved), with the Trash open, with a delete question open, and with the setup QR showing. Repeat it with **Lock Screen** from the Apple menu, and with the screen saver (start it from a hot corner or wait for it).
+6. Open the vault, choose **Add code**, then **Scan QR from screen**, and scan `Tests/Public-demo-only.png`. **Save** asks for no Touch ID, and the new account's page opens with its code. **Vault** leads to the list with the account in it. Delete it, then scan again with **Scan QR from screen** in the shield menu: Touch ID is asked once, before the form. Cancel that prompt on another try: no form opens and nothing is saved.
 
 ## Updates in 2.0
 

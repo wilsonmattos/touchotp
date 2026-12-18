@@ -149,7 +149,9 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
             }
             do {
                 switch choice {
-                case .scan: try await scanFromScreen()
+                case .scan: try await showVault(adding:.screen)
+                case .qr: try await showVault(adding:.file)
+                case .add: try await showVault(adding:.key)
                 case .vault: try await showVault(context:context)
                 default: try await onRunLoop { try manage(choice) }
                 }
@@ -204,18 +206,18 @@ func openMenuApp() throws {
     }
     let words = Array(args.dropFirst())
     let cmd = words.first ?? "list"
-    let commands: [String:Action] = ["add":.add,"qr":.qr,"edit":.edit,"remove":.remove,"import":.restore,"export":.backup]
+    let commands: [String:Action] = ["edit":.edit,"remove":.remove,"import":.restore,"export":.backup]
     if ["--help","help","-h"].contains(cmd) { print(usage); return }
-    guard words.count < 2 || (commands[cmd] == nil && !["doctor","menu","list","scan","vault","trash"].contains(cmd)) else {
+    let adding: [String:EnrollmentMethod] = ["add":.key,"qr":.file,"scan":.screen]
+    guard words.count < 2 || (commands[cmd] == nil && adding[cmd] == nil && !["doctor","menu","list","vault","trash"].contains(cmd)) else {
         throw Problem("This command accepts no arguments. Use otp search to search for a reserved word.")
     }
-    if ["scan","vault","trash"].contains(cmd) {
+    if adding[cmd] != nil || ["vault","trash"].contains(cmd) {
         Task { @MainActor in
             do {
                 switch cmd {
-                case "vault": try await showVault()
                 case "trash": try await showTrash()
-                default: try await scanFromScreen()
+                default: try await showVault(adding:adding[cmd])
                 }
                 exit(0)
             }
