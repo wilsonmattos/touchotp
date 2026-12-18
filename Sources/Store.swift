@@ -78,7 +78,9 @@ struct Session {
     }
 
     // What is missing from `entries` goes to the trash.
-    func save(_ entries: [Account]) throws { _ = try saved(Sync.change(body,to:entries,now:time.now)) }
+    func save(_ entries: [Account]) throws { _ = try saving(entries) }
+    // For a visit that saves more than once, such as the vault window.
+    func saving(_ entries: [Account]) throws -> Session { try saved(Sync.change(body,to:entries,now:time.now)) }
     // Both are saved at once. The next change goes through the returned session.
     func putBack(_ id: UUID) throws -> Session { try saved(Sync.putBack(id,in:body,now:time.now)) }
     func erase(_ ids: Set<UUID>) throws -> Session { try saved(Sync.erase(ids,in:body)) }

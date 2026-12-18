@@ -152,7 +152,7 @@ enum Look: String, CaseIterable {
             }
             if !model.shortcutNote.isEmpty { Label(model.shortcutNote,systemImage:"exclamationmark.triangle.fill") }
             Divider()
-            row("Show icon in Dock","Click it to find a code. The menu bar shield is always there.") {
+            row("Show icon in Dock","Click it to open the vault. The menu bar shield is always there.") {
                 Toggle("Show icon in Dock",isOn:$model.dock).toggleStyle(.switch).labelsHidden().controlSize(.large)
             }
             Divider()

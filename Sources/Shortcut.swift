@@ -1,7 +1,7 @@
 import AppKit
 import Carbon
 
-// The system-wide shortcut that opens the code finder for the front browser tab.
+// The system-wide shortcut that opens the vault for the front browser tab.
 struct Shortcut: Codable, Equatable {
     var key: UInt32
     var modifiers: UInt32   // Carbon flags, as RegisterEventHotKey takes them

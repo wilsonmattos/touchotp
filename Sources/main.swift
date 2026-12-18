@@ -43,9 +43,9 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
 @MainActor final class MenuController: NSObject, NSApplicationDelegate {
     var status: NSStatusItem?
     var busy = false
-    // Clicking the Dock icon opens the code finder.
+    // Clicking the Dock icon opens the vault.
     func applicationShouldHandleReopen(_ sender: NSApplication,hasVisibleWindows: Bool) -> Bool {
-        if DockIcon.shown { DispatchQueue.main.async { self.performAction(.browse,detect:false) } }
+        if DockIcon.shown { DispatchQueue.main.async { self.performAction(.vault,detect:false) } }
         return false
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -67,7 +67,7 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
     }
     func shieldMenu() -> NSMenu {
         let menu = NSMenu()
-        // These act on one account, so they live on its page in the vault window.
+        // These act on one account, so they live on its page in the vault window. The Trash is reached from the vault.
         for (index,action) in Action.allCases.enumerated() where ![.showQR,.edit,.remove].contains(action) {
             if action == .add || action == .backup { menu.addItem(.separator()) }
             let option = menu.addItem(withTitle:action.rawValue,action:#selector(clicked(_:)),keyEquivalent:"")
@@ -104,34 +104,39 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
             done()
         }
     }
-    func hotkey() { performAction(.browse,detect:true) }
-    func performAction(_ choice: Action,detect: Bool) {
-        guard !busy else {
-            // Bring back a window left behind another app instead of ignoring the request.
-            if let open = NSApp.modalWindow {
-                NSApp.activate(ignoringOtherApps:true)
-                open.makeKeyAndOrderFront(nil)
-            }
-            return
+    // The vault, showing the accounts for the website in front.
+    func hotkey() { performAction(.vault,detect:true) }
+    // Bring back a window left behind another app instead of ignoring the request.
+    private func reopened() -> Bool {
+        guard busy else { return false }
+        if let open = NSApp.modalWindow {
+            NSApp.activate(ignoringOtherApps:true)
+            open.makeKeyAndOrderFront(nil)
         }
+        return true
+    }
+    func performAction(_ choice: Action,detect: Bool) {
+        guard !reopened() else { return }
+        // Snapshot the browser before activating TouchOTP. No re-read during enrollment.
+        performAction(choice,context:detect ? SiteContext.capture() : nil)
+    }
+    // context: the front browser tab, when the shortcut was pressed.
+    func performAction(_ choice: Action,context: SiteContext?) {
+        guard !reopened() else { return }
         busy = true
         let previous = NSWorkspace.shared.frontmostApplication
-        // Snapshot the browser before activating TouchOTP. No re-read during enrollment.
-        let context: SiteContext = detect ? SiteContext.capture() : .all
         Task { @MainActor in
             defer {
                 self.busy = false
-                if !SettingsWindow.showIfWanted() && detect && NSApp.isActive { previous?.activate(options:[]) }
+                if !SettingsWindow.showIfWanted() && context != nil && NSApp.isActive { previous?.activate(options:[]) }
             }
             do {
                 switch choice {
                 case .scan: try await scanFromScreen()
-                case .browse: try await browse(context)
-                case .vault: try await showVault()
-                case .trash: try await showTrash()
+                case .vault: try await showVault(context:context)
                 default: try await onRunLoop { try manage(choice) }
                 }
-                if let list = try await onRunLoop({ try tellMoved() }) { try await showVault(list) }
+                if let visit = try await onRunLoop({ try tellMoved() }) { try await showVault(visit:visit) }
             } catch {
                 if isCancellation(error) { return }
                 let detail = error.localizedDescription

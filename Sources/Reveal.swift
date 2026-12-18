@@ -139,13 +139,14 @@ import AppKit
     }
 }
 
-@MainActor func revealSetup(_ selection: Account) throws {
+// Returns the vault that the fresh check opened, the newest one, for a window that goes on after this.
+@MainActor @discardableResult func revealSetup(_ selection: Account) throws -> Session? {
     let settings = selection.token
     let identity = [selection.site,selection.username].filter{ !$0.isEmpty }.joined(separator:" · ")
     let detail = "\(identity)\n\(settings.algorithm.rawValue) · \(settings.digits) digits · \(settings.period)s\n\n" +
         "This QR contains a reusable secret. Stop screen sharing and recording first. Anyone who captures it can generate future codes until you reset this account’s authenticator."
-    guard confirm("Show setup QR for 30 seconds?",detail,"Reveal with Touch ID") else { return }
-    // No reuse of the picker's authorization. Require a fresh Secure Enclave
+    guard confirm("Show setup QR for 30 seconds?",detail,"Reveal with Touch ID") else { return nil }
+    // No reuse of the vault's authorization. Require a fresh Secure Enclave
     // operation, and refuse an entry that changed during the confirmation.
     let fresh = try Session(reason:"Reveal a reusable authenticator setup QR")
     guard let verified = fresh.accounts.first(where:{ $0 == selection }) else {
@@ -154,4 +155,5 @@ import AppKit
     let panel = RevealPanel(contentRect:NSRect(x:0,y:0,width:440,height:552),
                             styleMask:[.titled,.fullSizeContentView],backing:.buffered,defer:false)
     try panel.present(verified)
+    return fresh
 }
