@@ -21,6 +21,18 @@ The Mac build passes 227 checks and the four terminal tests. The real menu contr
 4. Open the vault and click another app. The vault closes. Open it again: it asks for Touch ID.
 5. Open the vault, then the account page, and put the Mac to sleep from the Apple menu. Wake it: the vault is gone, and opening it asks for Touch ID. Do the same with the Edit form open and some text typed in it (the text is gone and nothing was saved), with the Trash open, with a delete question open, and with the setup QR showing. Repeat it with **Lock Screen** from the Apple menu, and with the screen saver (start it from a hot corner or wait for it).
 
+## Updates in 2.0
+
+Only a released copy has the updater. `bash install.sh --updater` builds one, checks the signature of every program in it and installs nothing. These steps need two releases, the older one installed in Applications. Use a Mac whose accounts are backed up.
+
+1. Open the older version. Within a minute the shield is filled in and its menu says **Update to** and the new version. No window opens, and nothing takes the focus.
+2. Open the vault, then choose that line. The vault stays, and the update window comes after you close it. Its link opens the release page.
+3. Open the vault again while the update downloads. **Ready to Install** comes only after the vault is closed. Copy a code and choose **Install and Relaunch** right away: the app closes after the code has been cleared.
+4. After it has opened again, the menu shows the new version. The accounts are there after one Touch ID prompt. Check the shortcut on a website, a QR scan, **Start at login** in Settings and in System Settings, and that iCloud says it is on. macOS must not ask again for access to the browser or the screen.
+5. Choose **Check for Updates…**. It says that you have the newest version.
+6. Turn off **Check for updates automatically**. **Install updates automatically** goes off with it and cannot be turned on. Quit and open the app: it does not look. **Check for Updates…** still does.
+7. With both switches on and an older version installed, leave the Mac alone. After two minutes the new version is running.
+
 ## Trash in 1.6
 
 The portable checks cover the trash rules: 30 days, wrong clocks, deleting on one device and putting back on another, deleting for good, and old files. They also play thousands of random histories with several devices and check that all of them end with the same accounts. The windows need a Mac. Use demo accounts such as the public RFC test key below, never a real one.

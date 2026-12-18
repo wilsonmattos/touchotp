@@ -39,7 +39,7 @@ TouchOTP   1 / 1
 
 There is also an [iPhone app](#the-iphone-app). It is in private testing and cannot be downloaded yet.
 
-**Contents:** [Install](#install) · [First account](#add-your-first-account) · [Get a code](#get-a-code) · [The vault](#the-vault) · [The Trash](#the-trash) · [Icons](#account-icons) · [Settings](#settings) · [iCloud and other Macs](#icloud-backup-and-several-macs) · [Backups](#backups-you-keep-yourself) · [Phone](#put-an-account-on-your-phone) · [iPhone app](#the-iphone-app) · [Terminal](#using-touchotp-in-terminal) · [Troubleshooting](#troubleshooting) · [Security](#security-decisions) · [Build it yourself](#build-it-yourself)
+**Contents:** [Install](#install) · [Updates](#updates) · [First account](#add-your-first-account) · [Get a code](#get-a-code) · [The vault](#the-vault) · [The Trash](#the-trash) · [Icons](#account-icons) · [Settings](#settings) · [iCloud and other Macs](#icloud-backup-and-several-macs) · [Backups](#backups-you-keep-yourself) · [Phone](#put-an-account-on-your-phone) · [iPhone app](#the-iphone-app) · [Terminal](#using-touchotp-in-terminal) · [Troubleshooting](#troubleshooting) · [Security](#security-decisions) · [Build it yourself](#build-it-yourself)
 
 ## Install
 
@@ -51,10 +51,25 @@ You need an Apple silicon Mac with Touch ID and macOS 13 or newer. Scanning a QR
 
 The app is signed by Rapid Crush, Inc. and checked by Apple.
 
-**To update,** quit TouchOTP from the shield, then install the new version the same way and choose **Replace**. Your accounts and settings stay. The version you have is at the bottom of the shield menu. If several Macs share your accounts, update all of them at the same time. Versions before 1.6 have no [Trash](#the-trash), so an account you delete there can only be put back from a Mac that has 1.6 and still had the account.
+From version 2.0, TouchOTP [updates itself](#updates). **To update an older version,** quit it from the shield, then install the new version the same way and choose **Replace**. You do this once. Your accounts and settings stay. The version you have is at the bottom of the shield menu. If several Macs share your accounts, update all of them at the same time. Versions before 1.6 have no [Trash](#the-trash), so an account you delete there can only be put back from a Mac that has 1.6 and still had the account.
 
 > [!IMPORTANT]
 > Keep your current authenticator until a TouchOTP code has signed you in, and save each site's recovery codes. Then turn on [iCloud Backup & Sync](#icloud-backup-and-several-macs) or [export a backup](#backups-you-keep-yourself). If Touch ID or your Mac is lost, nothing else opens your accounts.
+
+### Updates
+
+TouchOTP looks for a new version when you first open it and then about once a day.
+
+- **When there is one,** nothing pops up. The shield in the menu bar is filled in, and its menu says **Update to** and the version. Choose that line to see a link to what is new and to install it. TouchOTP closes, replaces itself and opens again. Your accounts, settings and permissions stay.
+- **To look now,** choose **Check for Updates…** from the shield or **Check Now** in Settings.
+- **To have updates install by themselves,** turn on **Install updates automatically** in Settings. TouchOTP downloads a new version and installs it once nobody has used the Mac for two minutes. If you quit it before that, it installs then, and you open it again yourself.
+- **To turn it off,** turn off **Check for updates automatically** in Settings. TouchOTP then never looks by itself and downloads nothing by itself. **Check for Updates…** still works when you choose it. A version that was already downloaded is still installed when you quit TouchOTP.
+
+An update never interrupts you. It waits while the vault, a form or a setup QR is open, while an `otp` command is running, and while a copied code is waiting to be cleared.
+
+Updates come from this project's [releases](https://github.com/wilsonmattos/touchotp/releases) on GitHub. GitHub sees that a copy of TouchOTP asked, and the internet address it asked from. The request does not say which version you have, and nothing about you, your Mac or your accounts. TouchOTP installs only what is signed with the project's own update key. See [Security decisions](#security-decisions).
+
+A copy that you [built yourself](#build-it-yourself) has no updater, and neither menu nor Settings mention one. The `otp` command never looks for updates.
 
 ### The shield menu
 
@@ -67,6 +82,7 @@ The app is signed by Rapid Crush, Inc. and checked by Apple.
 | **Export encrypted backup** | Save all accounts to a file with a password |
 | **Import encrypted backup** | Add accounts from a backup file |
 | **Settings…** | Appearance, shortcut, icons, iCloud and more |
+| **Check for Updates…** | Look for a new version now. When one was found, this line says **Update to** and its number |
 
 ## Add your first account
 
@@ -245,9 +261,11 @@ Choose **Settings…** from the shield, or click the gear in any TouchOTP window
 | **Appearance** | Light, dark, or the same as your Mac |
 | **Keyboard shortcut** | Click it and press the new keys. A function key such as F6 works alone. Esc cancels, and **Reset** brings back Control–Option–O |
 | **Show icon in Dock** | Clicking the Dock icon opens the vault. The shield is always in the menu bar |
-| **Show website icons** | Asks each account's website for its icon. With this off, TouchOTP uses the internet only for iCloud and when you click **Get from website** |
+| **Show website icons** | Asks each account's website for its icon. With this off, TouchOTP uses the internet only for iCloud, for [updates](#updates), and when you click **Get from website** |
 | **iCloud Backup & Sync** | Encrypted backup and sharing with your other Macs |
 | **Start at login** | Opens TouchOTP quietly so the shortcut is ready. Your vault stays locked |
+| **Check for updates automatically** | Looks on GitHub about once a day. With this off, TouchOTP looks only when you ask. **Check Now** looks right away |
+| **Install updates automatically** | Off at first. Installs a new version while you are away from your Mac. Needs the switch above |
 
 ## iCloud backup and several Macs
 
@@ -426,6 +444,8 @@ Commands that need a form or a file open a normal window. `otp scan` asks for Sc
 | A website refuses the code | Wait for the next code, and check that your Mac sets its clock automatically in **General → Date & Time** |
 | Touch ID is unavailable | Open the lid or use a keyboard with Touch ID. Unlock your Mac with its password first if it has just restarted |
 | A new Mac doesn't offer to connect | Check that both Macs use the same Apple account with iCloud Drive on, then wait a few minutes |
+| The shield menu has no **Check for Updates…** | Your version is older than 2.0, or you built it yourself. Install the [latest release](https://github.com/wilsonmattos/touchotp/releases/latest) by hand, or build again |
+| An update cannot be installed | Move TouchOTP to **Applications** and open it from there, not from the disk image. Otherwise install the [latest release](https://github.com/wilsonmattos/touchotp/releases/latest) by hand |
 | Settings says the iCloud update failed | Your accounts are safe on this Mac. TouchOTP tries again the next time you open the vault or make a change. If it says that a file is still downloading, or that iCloud has newer changes, wait a minute and open the vault again |
 
 Still stuck? [Open an issue](https://github.com/wilsonmattos/touchotp/issues/new/choose), and never include setup keys, QR codes, live codes or backup files.
@@ -438,7 +458,7 @@ Still stuck? [Open an issue](https://github.com/wilsonmattos/touchotp/issues/new
 
 ## Build it yourself
 
-You need recent Apple Command Line Tools (run `xcode-select --install`). There are no third-party packages. The one piece of outside data is the Public Suffix List in `Sources/Suffixes.swift` (see [License](#license)). In the project folder run
+You need recent Apple Command Line Tools (run `xcode-select --install`). Your copy has no third-party code in it. The one piece of outside data is the Public Suffix List in `Sources/Suffixes.swift` (see [License](#license)). In the project folder run
 
 ```bash
 bash install.sh
@@ -448,6 +468,8 @@ otp doctor
 The installer builds for your Mac, runs the tests, signs the app, and puts it in Applications, which needs an administrator account but no sudo. It also installs the `otp` command. `bash install.sh --test` builds and tests without installing, and `--dmg` makes a disk image in `dist/`.
 
 Your build is signed only for your Mac. macOS may ask for browser and screen access again after each rebuild, and a new Mac asks for the backup password instead of connecting through iCloud Keychain. It also keeps its iCloud files in a separate folder from released versions. Set `TOUCHOTP_SIGN_IDENTITY` to use your own signing identity.
+
+**Updates are only in released copies,** because an update is signed for the released app. To update your own copy, pull the new code and run `bash install.sh` again. `bash install.sh --updater` builds the app the way it is released, to check that part, and installs nothing. It downloads the [Sparkle](https://sparkle-project.org) framework once, in one fixed version with a fixed checksum, into `.build/`.
 
 ### Build the iPhone app
 
@@ -478,6 +500,7 @@ Such a build has its own iCloud folder. It does not share accounts with released
 * Copying a code marks the pasteboard transient and concealed. Universal Clipboard may offer the code to nearby devices of the same Apple Account, because a code is worthless soon after. A copied backup password is also marked local-only, so it stays on the device. A short-lived helper attempts to clear the copied value after 30 seconds, provided the pasteboard is unchanged. The full 30 seconds leaves time to paste a code copied just before rollover, though a site may refuse an expired code. The cleanup is best effort and covers only the Mac you copied on, not a device that received the code. On the iPhone and iPad, iOS removes the copy after 30 seconds. Clipboard history tools can ignore markers and other local processes may read the code. Exclude the app from clipboard managers. Never put setup secrets or backup passwords in shell arguments.
 * Decrypted accounts exist in application memory during use. While the vault is open, its accounts stay decrypted so that opening one needs no second touch; they are dropped when the vault closes, and the vault closes when the Mac goes to sleep, the screen locks or the screen saver starts, with every form, question and file dialog open in it. Showing a setup QR always asks for Touch ID again. Swift does not guarantee wiping all copies. The idle time limits apply to the vault and code windows, not to forms and file dialogs, so a form you leave open on an unlocked Mac stays open until you close it. Close dialogs before leaving your Mac. A compromised login, malware, clipboard monitoring, screen capture and a malicious replacement app are outside this design's protection. Use separate factors for sensitive administrator accounts.
 * Released downloads are signed with an Apple Developer ID, use the hardened runtime and are notarized by Apple. A build of your own is signed only for your Mac.
+* Released copies update themselves with [Sparkle](https://sparkle-project.org), the only third-party code in the app. Both the list of updates and the disk image must carry an Ed25519 signature made with the project's update key, whose public half is inside the app. The signature is checked before the disk image is opened. Sparkle can accept a disk image with another key if it has the same Apple Developer ID. TouchOTP turns that off, so neither GitHub nor a stolen Apple certificate is enough to send you an update. The price is that a lost key means one update by hand for everyone. An older version, a list made for another app and an installer package are refused. The updater runs only in the menu bar app, never in an `otp` command. Whoever controls the update key and the release page could still ship a bad update, as with any app that updates itself.
 
 The steps used to check TouchOTP on a Mac are in [TESTING.md](TESTING.md). TouchOTP has not had an independent security audit. Please [report weaknesses privately](SECURITY.md).
 
@@ -486,6 +509,8 @@ The steps used to check TouchOTP on a Mac are in [TESTING.md](TESTING.md). Touch
 [MIT](LICENSE). Copyright (c) 2026 Rapid Crush, Inc. Free to use, change and share, with no warranty.
 
 `Sources/Suffixes.swift` is a copy of the [Public Suffix List](https://publicsuffix.org) and stays under its own license, the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/). `Design/suffixes.swift` makes it from a newer list.
+
+Released copies include [Sparkle](https://sparkle-project.org) 2.11.0, under the [MIT license](https://github.com/sparkle-project/Sparkle/blob/2.11.0/LICENSE) and those of the parts it contains. The full text is in the app, in `Contents/Resources/Sparkle-LICENSE.txt`.
 
 TouchOTP is an independent project, not affiliated with or endorsed by Apple. Touch ID is a trademark of Apple Inc.
 

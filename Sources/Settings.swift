@@ -66,8 +66,20 @@ enum Look: String, CaseIterable {
         (NSApp.delegate as? MenuController)?.run(body) { self.refreshCloud(); SettingsWindow.show() }
     }
     @Published var icons = SiteIcon.enabled { didSet { SiteIcon.enabled = icons } }
+    // The update window has a checkbox of its own for installs, so both are read back.
+    @Published private(set) var checks = false
+    @Published private(set) var installs = false
+    func setUpdates(checks: Bool? = nil,installs: Bool? = nil) {
+        if let checks = checks { Updates.updater?.checks = checks }
+        if let installs = installs { Updates.updater?.installs = installs }
+        refreshUpdates()
+    }
+    func refreshUpdates() {
+        checks = Updates.updater?.checks ?? false
+        installs = Updates.updater?.installs ?? false
+    }
     private var monitor: Any?
-    init() { refresh(); refreshCloud() }
+    init() { refresh(); refreshCloud(); refreshUpdates() }
     func record() {
         guard !recording else { stopRecording(); return }
         recording = true
@@ -181,6 +193,21 @@ enum Look: String, CaseIterable {
                     Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.controlSize(.large)
                 }
             }
+            if let updater = Updates.updater {
+                Divider()
+                row("Check for updates automatically","Once a day, from GitHub. Sends nothing about you or your accounts.") {
+                    HStack(spacing:10) {
+                        Button("Check Now") { updater.check() }.controlSize(.large)
+                        Toggle("Check for updates automatically",isOn:Binding(get:{ model.checks },set:{ model.setUpdates(checks:$0) }))
+                            .toggleStyle(.switch).labelsHidden().controlSize(.large)
+                    }
+                }
+                Divider()
+                row("Install updates automatically","Waits until you are away from your Mac. When off, TouchOTP asks first.") {
+                    Toggle("Install updates automatically",isOn:Binding(get:{ model.installs },set:{ model.setUpdates(installs:$0) }))
+                        .toggleStyle(.switch).labelsHidden().controlSize(.large).disabled(!model.checks)
+                }
+            }
             Divider()
             HStack {
                 Text("Version \(appVersion)").textSelection(.enabled)
@@ -188,7 +215,7 @@ enum Look: String, CaseIterable {
                 Text("© 2026 Rapid Crush, Inc.")
             }.font(.callout).foregroundColor(.secondary)
         }.padding(EdgeInsets(top:16,leading:24,bottom:18,trailing:24))
-            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh(); model.refreshCloud() }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh(); model.refreshCloud(); model.refreshUpdates() }
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) { _ in model.stopRecording() }
     }
 }
