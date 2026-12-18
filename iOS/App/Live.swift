@@ -12,11 +12,14 @@ extension Services {
 extension PhoneActions {
     @MainActor static var live: PhoneActions {
         var actions = PhoneActions()
-        // localOnly keeps it off the person's other devices. iOS itself removes it after 30
-        // seconds, also when the app is closed by then.
-        actions.copy = { text in
-            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier:text]],
-                                          options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(30)])
+        // Apple's Universal Clipboard may carry a code to a Mac, never a password: localOnly
+        // keeps that here. iOS itself removes the copy after 30 seconds, also when the app is
+        // closed by then. The two marks ask a Mac's clipboard manager
+        // not to record it, in case they travel along.
+        actions.copy = { text,reach in
+            let mark = Data([1])
+            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier:text,"org.nspasteboard.ConcealedType":mark,"org.nspasteboard.TransientType":mark]],
+                                          options:[.localOnly:reach == .thisDevice,.expirationDate:Date().addingTimeInterval(30)])
         }
         actions.feel = { haptic in
             UINotificationFeedbackGenerator().notificationOccurred(haptic == .done ? .success : .warning)

@@ -226,7 +226,7 @@ func openMenuApp() throws {
         }
         let query = cmd == "list" ? "" : (cmd == "search" ? Array(words.dropFirst()) : words).joined(separator:" ")
         let session = try Session()
-        let copied = try terminalPicker(matches(session.accounts,query:query)) { code,_ in try Paste.put(code) }
+        let copied = try terminalPicker(matches(session.accounts,query:query)) { code,_ in try Paste.put(code,.nearbyDevices) }
         if copied { print("Code copied.") }
     }
 }

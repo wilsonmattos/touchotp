@@ -1,7 +1,8 @@
 import SwiftUI
 
 // Touching the row anywhere copies. Only the button at its end opens the account,
-// except in a wide window, where the account has its own place.
+// except in a wide window, where the account has its own place. With Hide codes on
+// there is no code here and no such button: the row itself opens the account.
 struct AccountRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var type
@@ -9,22 +10,40 @@ struct AccountRow: View {
     let account: Account
     private var large: Bool { type.isAccessibilitySize }
     var body: some View {
-        LiveCode(account.token) { code,left in
-            Button { copy() } label: {
-                face(code,left).frame(maxWidth:.infinity,minHeight:Metrics.row,alignment:.leading)
+        Group {
+            if model.hideCodes {
+                row { closed }.accessibilityHint("Shows the code")
+            } else {
+                LiveCode(account.token) { code,left in
+                    row { face(code,left) }
+                        .accessibilityValue(spoken(code))
+                        .accessibilityHint("Copies the code")
+                }
+                .overlay(alignment:large ? .topTrailing : .trailing) { details }
             }
-                .buttonStyle(RowStyle())
-                .accessibilityLabel(spokenName(account))
-                .accessibilityValue(spoken(code))
-                .accessibilityHint("Copies the code")
         }
-        .overlay(alignment:large ? .topTrailing : .trailing) { details }
         .alignmentGuide(.listRowSeparatorLeading) { _ in large ? Metrics.gap : Metrics.gap+44+12 }
     }
-    // Beside the list there is room to show it too.
-    private func copy() {
-        model.copyCode(account)
-        if hasRoom { model.path = [account.id] }
+    private func row(@ViewBuilder _ content: () -> some View) -> some View {
+        Button { model.choose(account,beside:hasRoom) } label: {
+            content().frame(maxWidth:.infinity,minHeight:Metrics.row,alignment:.leading)
+        }
+        .buttonStyle(RowStyle())
+        .accessibilityLabel(spokenName(account))
+    }
+    private var closed: some View {
+        let layout = large ? AnyLayout(VStackLayout(alignment:.leading,spacing:6)) : AnyLayout(HStackLayout(spacing:12))
+        return layout {
+            AccountIcon(account,size:large ? 52 : 44)
+            VStack(alignment:.leading,spacing:3) { names }
+            if !large && !hasRoom {
+                Spacer(minLength:0)
+                Image(systemName:"chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.45))
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal,Metrics.gap)
+        .padding(.vertical,12)
     }
     @ViewBuilder private func face(_ code: String,_ left: Int) -> some View {
         if large {

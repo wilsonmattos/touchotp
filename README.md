@@ -112,7 +112,7 @@ TouchOTP works with standard time-based codes (TOTP): SHA-1, SHA-256 or SHA-512,
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/vault-site-dark.png"><img src="Design/screenshots/vault-site.png" width="640" alt="The vault showing the one account for github.com, with the site as a tag in the filter, a Clear link, an Add code button and Trash at the bottom left"></picture>
 
-The copied code is cleared from the clipboard after 30 seconds, unless you have copied something else since. A code copied in its last second or two may be refused, so wait for the next one if the bar is almost empty.
+The copied code is cleared from the clipboard after 30 seconds, unless you have copied something else since. You can also [paste it on your iPhone or iPad](#copy-on-one-device-paste-on-another). A code copied in its last second or two may be refused, so wait for the next one if the bar is almost empty.
 
 You can also click the Dock icon, or choose **Open vault** from the shield, to see every account. Type any part of a site, username, address, tag or note in **Filter**. To look for several things at once, see [Search with pills](#search-with-pills).
 
@@ -320,6 +320,7 @@ TouchOTP for iPhone shows the same accounts as your Macs. **It is in private tes
 </p>
 
 - **Get a code.** Touch an account anywhere to copy its code. iOS clears it after 30 seconds. Touch the **i** to see the account, edit it, show its setup QR or delete it.
+- **Hide codes.** Turn this on in Settings if others can see your screen. The list then shows no codes and no **i**. Touch an account to open it and see its code. It is off at first, and each device has its own setting.
 - **Add an account.** Point the camera at a QR code, choose a photo, paste, or type the key.
 - **Locked when you are not using it.** Face ID or Touch ID opens it. It locks when you leave the app, and after three minutes without a touch.
 - **The same Trash.** A deleted account waits for 30 days. With iCloud on, you can delete it on the iPhone and put it back on a Mac, or the other way round.
@@ -330,6 +331,12 @@ TouchOTP for iPhone shows the same accounts as your Macs. **It is in private tes
 **When Face ID changes.** Someone who knows your iPhone passcode could add their own face and open your apps with it. So TouchOTP remembers which faces were set up. If that changes, it asks for your backup password once before it opens. Your Mac shows it under **Settings → Show Backup Password**. An iOS update can also cause the question. With iCloud off there is no backup password, so TouchOTP waits one hour instead. The same goes for fingers on an iPhone with Touch ID.
 
 Keep the backup password somewhere that has its own password. A password manager on the same iPhone that opens with the same face does not help.
+
+### Copy on one device, paste on another
+
+A code you copy on your iPhone or iPad can be pasted on your Mac, and the other way round. This is Apple's Universal Clipboard. The devices must be near each other and signed in to the same Apple Account, with Bluetooth and Wi-Fi on. If nothing arrives, see [what Apple says both devices need](https://support.apple.com/102430).
+
+The device you copied on clears the code after 30 seconds. TouchOTP cannot clear it on the other device, where it may stay longer. Backup passwords are never shared this way.
 
 ## Using TouchOTP in Terminal
 
@@ -468,7 +475,7 @@ Such a build has its own iCloud folder. It does not share accounts with released
 * All metadata and secrets are encrypted together. Apple CryptoKit performs AES-256-GCM using a key derived by HKDF-SHA256 from Secure Enclave P-256 key agreement. The local envelope includes the hardware-wrapped private key representation and a public peer key. The plaintext private key is never requested. Apple controls biometric authorization of the private operation. The app never handles fingerprint data.
 * A fresh LAContext is created for each vault opening. The biometric rule is `.biometryAny` plus `.privateKeyUsage`, with no configured password or Watch alternative. Fingerprint changes do not intentionally invalidate access. Anyone enrolled for your Mac user can unlock it. Keep the Mac login secure.
 * Backups use independent AES-256-GCM encryption with a random 32-byte salt, PBKDF2-HMAC-SHA256 with 1,200,000 iterations, NFC-normalized UTF-8 password bytes and a random nonce. The authenticated header fixes the format version and salt. This prevents silent tampering, but cannot stop someone with a copy trying weak passwords offline.
-* Copying marks the pasteboard local-only, transient and concealed. A short-lived helper attempts to clear the copied value after 30 seconds, provided the pasteboard is unchanged. The full 30 seconds leaves time to paste a code copied just before rollover, though a site may refuse an expired code. The cleanup is best effort. Clipboard history tools can ignore markers and other local processes may read the code. Exclude the app from clipboard managers. Never put setup secrets or backup passwords in shell arguments.
+* Copying a code marks the pasteboard transient and concealed. Universal Clipboard may offer the code to nearby devices of the same Apple Account, because a code is worthless soon after. A copied backup password is also marked local-only, so it stays on the device. A short-lived helper attempts to clear the copied value after 30 seconds, provided the pasteboard is unchanged. The full 30 seconds leaves time to paste a code copied just before rollover, though a site may refuse an expired code. The cleanup is best effort and covers only the Mac you copied on, not a device that received the code. On the iPhone and iPad, iOS removes the copy after 30 seconds. Clipboard history tools can ignore markers and other local processes may read the code. Exclude the app from clipboard managers. Never put setup secrets or backup passwords in shell arguments.
 * Decrypted accounts exist in application memory during use. While the vault is open, its accounts stay decrypted so that opening one needs no second touch; they are dropped when the vault closes, and the vault closes when the Mac goes to sleep, the screen locks or the screen saver starts, with every form, question and file dialog open in it. Showing a setup QR always asks for Touch ID again. Swift does not guarantee wiping all copies. The idle time limits apply to the vault and code windows, not to forms and file dialogs, so a form you leave open on an unlocked Mac stays open until you close it. Close dialogs before leaving your Mac. A compromised login, malware, clipboard monitoring, screen capture and a malicious replacement app are outside this design's protection. Use separate factors for sensitive administrator accounts.
 * Released downloads are signed with an Apple Developer ID, use the hardened runtime and are notarized by Apple. A build of your own is signed only for your Mac.
 

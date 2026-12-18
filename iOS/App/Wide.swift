@@ -81,7 +81,7 @@ struct WideView: View {
         }
     }
     private var none: some View {
-        EmptyState("No account chosen",symbol:"hand.tap",text:"Touch an account to copy its code and see it here.") {}
+        EmptyState("No account chosen",symbol:"hand.tap",text:model.hideCodes ? "Touch an account to see its code here." : "Touch an account to copy its code and see it here.") {}
             .column()
             .frame(maxHeight:.infinity)
             .background(Color(uiColor:.systemGroupedBackground).ignoresSafeArea())

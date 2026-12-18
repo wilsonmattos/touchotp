@@ -31,8 +31,7 @@ struct AccountListView: View {
     // Return, with one account left. With more it would be a guess.
     private func copyTheOne() {
         guard Device.isPad, !model.query.trimmed.isEmpty, model.results.count == 1, let only = model.results.first else { return }
-        model.copyCode(only)
-        if hasRoom { model.path = [only.id] }
+        model.choose(only,beside:hasRoom)
     }
     private func tool(_ title: String,_ symbol: String,_ action: @escaping () -> Void) -> some View {
         Button(action:action) {

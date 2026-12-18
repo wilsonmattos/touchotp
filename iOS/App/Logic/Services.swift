@@ -117,8 +117,11 @@ protocol CloudService: Sendable {
 enum Haptic: Sendable { case done, warning }
 
 // The few things only the phone can do, so the model can be tested without one.
+// Who can paste a copy. Codes may go to the person's other devices, passwords never do.
+enum CopyReach: Sendable { case thisDevice, nearbyDevices }
+
 struct PhoneActions: Sendable {
-    var copy: @MainActor @Sendable (String) -> Void = { _ in }       // stays on this phone, gone after 30 seconds
+    var copy: @MainActor @Sendable (String,CopyReach) -> Void = { _,_ in }      // gone from this phone after 30 seconds
     var feel: @MainActor @Sendable (Haptic) -> Void = { _ in }
     // Asks iOS for time to finish. Call the result when done.
     var keepRunning: @MainActor @Sendable (String) -> @MainActor @Sendable () -> Void = { _ in {} }

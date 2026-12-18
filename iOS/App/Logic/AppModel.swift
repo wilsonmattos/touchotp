@@ -59,6 +59,9 @@ struct Banner: Equatable, Sendable {
     var websiteIcons = true {                       // saved
         didSet { if Self.savedIcons != websiteIcons { UserDefaults.standard.set(websiteIcons,forKey:Self.iconsKey) } }
     }
+    var hideCodes = false {                         // saved. The list shows no codes, the account pages do
+        didSet { if Self.savedHiding != hideCodes { UserDefaults.standard.set(hideCodes,forKey:Self.hidingKey) } }
+    }
     @ObservationIgnored let services: Services
     @ObservationIgnored var now: () -> Date = { Date() }    // tests set their own clock
     @ObservationIgnored private var policy = LockPolicy()
@@ -73,18 +76,20 @@ struct Banner: Equatable, Sendable {
     @ObservationIgnored private var waitingLink: URL?
     @ObservationIgnored private var untold: [TrashItem] = []    // went to the trash by itself. Until the person has answered
     // The same name as in SiteIcon, so one switch decides for both.
-    private static let iconsKey = "websiteIcons", lookKey = "look", declinedKey = "cloudDeclined", expectingKey = "cloudExpecting", adviceKey = "passwordAdvice"
+    private static let iconsKey = "websiteIcons", lookKey = "look", hidingKey = "hideCodes", declinedKey = "cloudDeclined", expectingKey = "cloudExpecting", adviceKey = "passwordAdvice"
     private static let advice = "Keep your backup password"
 
     init(_ services: Services) {
         self.services = services
         if let saved = Self.savedLook { look = saved }
         if let saved = Self.savedIcons { websiteIcons = saved }
+        hideCodes = Self.savedHiding
         expecting = UserDefaults.standard.bool(forKey:Self.expectingKey)
     }
     // Only a change is written. Reading must not save, or a launch argument would stay for good.
     private static var savedLook: Look? { UserDefaults.standard.string(forKey:lookKey).flatMap(Look.init) }
     private static var savedIcons: Bool? { UserDefaults.standard.object(forKey:iconsKey) as? Bool }
+    private static var savedHiding: Bool { UserDefaults.standard.bool(forKey:hidingKey) }
 
     var isOpen: Bool { phase == .open }
     var unlockName: String { services.vault.unlockName }
@@ -297,9 +302,15 @@ struct Banner: Equatable, Sendable {
     }
 
     // Accounts
+    // A touch on a row. `beside`: the window has room for the account next to the list.
+    func choose(_ account: Account,beside: Bool) {
+        guard isOpen else { return }
+        if !hideCodes { copyCode(account) }
+        if hideCodes || beside { path = [account.id] }
+    }
     func copyCode(_ account: Account) {
         guard isOpen else { return }
-        services.phone.copy(account.token.current(now().timeIntervalSince1970).code)
+        services.phone.copy(account.token.current(now().timeIntervalSince1970).code,.nearbyDevices)
         services.phone.feel(.done)
         say("Copied the code for \(account.site)")
         copied = account.id
@@ -310,8 +321,8 @@ struct Banner: Equatable, Sendable {
             if copy == copies { copied = nil }
         }
     }
-    func copy(_ text: String,saying banner: String) {       // passwords; same 30 seconds
-        services.phone.copy(text)
+    func copy(_ text: String,saying banner: String) {       // passwords; same 30 seconds, this device only
+        services.phone.copy(text,.thisDevice)
         services.phone.feel(.done)
         say(banner)
     }
