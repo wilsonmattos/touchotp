@@ -106,24 +106,25 @@ TouchOTP works with standard time-based codes (TOTP): SHA-1, SHA-256 or SHA-512,
 
 ## Get a code
 
-1. On a sign-in page, press **Control–Option–O** and use Touch ID. The vault opens with the accounts for that website, and the site shows as a tag in the filter. Click the **✕** on the tag, or press Delete with the filter empty, to see the rest. **Clear** at the right end of the filter removes the tag and anything you typed.
-2. Click an account, or use the arrow keys and press Return. Its code shows without another touch.
+1. On a sign-in page, press **Control–Option–O** and use Touch ID. The vault opens with the accounts for that website, and the site shows as a tag in the filter. Click the **✕** on the tag, or press Delete with the filter empty, to see the rest. **Clear** at the right end of the filter removes the tag, any pills and anything you typed.
+2. Click an account, or use the arrow keys and press Return. (If you typed something in the filter, the first Return turns it into a pill, and the next one opens the account.) Its code shows without another touch.
 3. Press **Return** to copy the code, then paste it on the website with Command–V. The vault closes.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/vault-site-dark.png"><img src="Design/screenshots/vault-site.png" width="640" alt="The vault showing the one account for github.com, with the site as a tag in the filter, a Clear link, an Add code button and Trash at the bottom left"></picture>
 
 The copied code is cleared from the clipboard after 30 seconds, unless you have copied something else since. A code copied in its last second or two may be refused, so wait for the next one if the bar is almost empty.
 
-You can also click the Dock icon, or choose **Open vault** from the shield, to see every account. Type any part of a site, username, address, tag or note in **Filter**.
+You can also click the Dock icon, or choose **Open vault** from the shield, to see every account. Type any part of a site, username, address, tag or note in **Filter**. To look for several things at once, see [Search with pills](#search-with-pills).
 
 If the website has no code saved yet, the vault says **No codes saved for this site** and offers **Add code**. If TouchOTP could not read the website's address, the line at the top says why, for example that browser access is off.
 
 | Key | In the vault |
 | --- | --- |
 | ↑ ↓ | Move through the list |
-| Return | Open an account, then copy its code |
+| Return | With text in the filter, turn it into a pill; with the filter empty, open an account, then copy its code |
+| Comma | Turn the text in the filter into a pill |
 | Command–N | Add a code for this website |
-| Delete, with the filter empty | Take off the site tag, to see every account |
+| Delete, with the filter empty | Take off the last pill, then the site tag, to see every account |
 | Command–E | Edit the account whose code is showing |
 | ← or Delete | Back to the list |
 | Esc | Close |
@@ -132,18 +133,26 @@ The vault closes when you switch to another app, and after three minutes without
 
 **Browsers:** Safari, Safari Technology Preview, Chrome (also Beta, Dev and Canary), Edge, Brave, Chromium, Vivaldi and Arc, with one or several profiles open. In other browsers, including Firefox, the shortcut opens the full list to search. TouchOTP reads the address of the front tab once, when you press the shortcut, and keeps no history. When you scan a QR code on a web page, it reads that window's address to fill in the site. It never fills in or submits a page. If the site can't be read, the line above the list says why.
 
-A site address you type in an account matches that site and the names under it: `example.com` or `www.example.com` both match `login.example.com`.
+A site address you type in an account matches that site and the other names of the same domain: `example.com` or `www.example.com` both match `login.example.com`, and an account saved for `login.example.com` also shows on `accounts.example.com`. The closest match comes first (see below).
 
 > [!NOTE]
 > Matching is a convenience and not protection from fake websites. Check the address before you paste a code.
 
 ### How matching works
 
-An account saved as `github.com` also matches `login.github.com`. Exact matches come first. Use the main domain for a site with several sign-in addresses, but avoid addresses shared by many unrelated people. If you added the code on one address and sign in on another, edit the account and correct the address.
+TouchOTP walks up from the address in front of you. On `mail.google.com` it lists, in this order:
+
+1. Accounts saved for `mail.google.com` itself (`www.` makes no difference).
+2. Accounts saved for the domains above it, the nearest first: on `a.b.google.com`, `b.google.com` comes before `google.com`.
+3. Accounts saved for other names of the same domain, such as `myaccount.google.com`.
+
+Within each step, the order is the same as in a search.
+
+It never goes past the domain someone registered. `google.co.uk` and `google.com` are different sites, and on `example.co.uk` nothing saved for another name ending in `.co.uk` matches. The same holds for hosting addresses shared by many people, such as `github.io` or `herokuapp.com`: one person's page never matches another's. Some sign-in services give each customer company a name under the service's own domain, such as `acme.okta.com`, and most of those domains are not on the list: there an account saved for one company's name also shows on another company's page, after the closer matches. TouchOTP knows where a domain ends from the [Public Suffix List](https://publicsuffix.org), a copy of which is built into the app and never fetched from the internet. IP addresses and single names such as `localhost` match only themselves. If you added the code on one address and sign in on another, edit the account and correct the address.
 
 ### Custom login addresses
 
-Some companies sign in through a separate address, such as `sso.example.net/team`. Put it in **Custom Login URL** and the account matches there as well as on its main address. A path matches whole parts and is case-sensitive: `sso.example.net/team` covers `/team` and `/team/mfa` but not `/teamwork`. TouchOTP uses the address only for matching and never opens it. Ports and anything after `?` or `#` are removed.
+Some companies sign in through a separate address, such as `sso.example.net/team`. Put it in **Custom Login URL** and the account matches there as well as on its main address. It comes before every other match, but only on that exact host, never on the names around it. A path matches whole parts and is case-sensitive: `sso.example.net/team` covers `/team` and `/team/mfa` but not `/teamwork`. TouchOTP uses the address only for matching and never opens it. Ports and anything after `?` or `#` are removed.
 
 ## The vault
 
@@ -152,6 +161,17 @@ Choose **Open vault** from the shield, click the Dock icon, or press the shortcu
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/vault-dark.png"><img src="Design/screenshots/vault.png" width="640" alt="The vault, listing every account, with a filter, an Add code button and Trash at the bottom left"></picture>
 
 Along the top is the **Filter**. Type any part of a site, username, address, tag or note. On a website the site shows there as a tag, which **✕**, **Delete** on an empty filter or **Clear** removes. **Add code** (Command–N) is beside the filter, and **Trash** is at the bottom left.
+
+### Search with pills
+
+Words you type with spaces between them must all match, so `work laptop` finds accounts that have both. To search for several different things, type one, then press a comma or **Return** to turn it into a pill. The accounts listed are those that match any of the pills, and a small gray **or** shows between them. A pill can hold several words, and an account must match all of them. For example, the pills `work laptop` and `alex` list accounts that match both work and laptop, plus accounts that match alex. The text you are still typing counts as one more pill.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/vault-pills-dark.png"><img src="Design/screenshots/vault-pills.png" width="640" alt="The vault filter with two pills, work billing and bank, and the word fam still being typed, with a small gray or between each; the list shows the three accounts that match any of them"></picture>
+
+- The **✕** on a pill takes it off. **Delete** in an empty filter takes off the last pill, then the site tag. **Clear** removes the site tag, every pill and the text.
+- Return with text in the filter makes the pill. Return with an empty filter opens the selected account, as before.
+- The site tag still limits the list to that website's accounts. Pills then choose among them.
+- With more pills than fit, the filter scrolls to the end instead of growing, and a long pill shows its two ends with … between them.
 
 Choose an account to see its code and everything you can do with it:
 
@@ -411,7 +431,7 @@ Still stuck? [Open an issue](https://github.com/wilsonmattos/touchotp/issues/new
 
 ## Build it yourself
 
-You need recent Apple Command Line Tools (run `xcode-select --install`). There are no third-party packages. In the project folder run
+You need recent Apple Command Line Tools (run `xcode-select --install`). There are no third-party packages. The one piece of outside data is the Public Suffix List in `Sources/Suffixes.swift` (see [License](#license)). In the project folder run
 
 ```bash
 bash install.sh
@@ -457,6 +477,8 @@ The steps used to check TouchOTP on a Mac are in [TESTING.md](TESTING.md). Touch
 ## License
 
 [MIT](LICENSE). Copyright (c) 2026 Rapid Crush, Inc. Free to use, change and share, with no warranty.
+
+`Sources/Suffixes.swift` is a copy of the [Public Suffix List](https://publicsuffix.org) and stays under its own license, the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/). `Design/suffixes.swift` makes it from a newer list.
 
 TouchOTP is an independent project, not affiliated with or endorsed by Apple. Touch ID is a trademark of Apple Inc.
 

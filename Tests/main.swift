@@ -1167,9 +1167,9 @@ func runTests() throws {
         rejects { _ = try Token.enroll(bad,algorithm:.SHA1,digits:6,period:30) }
     }
     for bad in ["github.com.example.org","notgithub.com","evilgithUb.com","github.com.evil"] {
-        expect(!example.matchesHost(bad),"host suffix")
+        expect(matches([example],host:bad).isEmpty,"host suffix")
     }
-    for good in ["github.com","login.github.com"] { expect(example.matchesHost(good),"site") }
+    for good in ["github.com","login.github.com"] { expect(matches([example],host:good) == [example],"site") }
     expect(webHost("https://GITHUB.COM./x?test=1",requireScheme:true) == "github.com","normalize")
     for bad in ["data:text/plain,hello","https://github.com@evil.com","file:///tmp/a","about:blank","chrome://settings"] {
         expect(webHost(bad,requireScheme:true) == nil,"reject non-web or ambiguous")
@@ -1353,9 +1353,127 @@ func runSiteTests() throws {
             for host in lookalikes { expect(matches([a],host:host).isEmpty,"\(url) not on \(host)") }
         }
         let exact = try typed("login.example.com")
-        expect(matches([exact],host:"login.example.com") == [exact] && matches([exact],host:"example.com").isEmpty,"a sign-in name stays narrow")
+        expect(matches([exact],host:"login.example.com") == [exact] && matches([exact],host:"example.com") == [exact],"a sign-in name matches the site's other names")
         let both = [try typed("www.example.com"),try typed("login.example.com")]
         expect(matches(both,host:"login.example.com").first == both[1],"the closer address comes first")
+    }
+    // Names sort the other way round from the expected order, and the accounts go in
+    // shuffled, so neither the name order nor the input order can pass for the rank.
+    func walk(_ hosts: [String],on site: String,path: String = "",login: [String: String] = [:]) throws -> [String] {
+        var accounts: [Account] = []
+        for (i,host) in hosts.enumerated() {
+            var a = Account(site:"Site \(String(format:"%02d",hosts.count - i))",username:"",url:host,tags:"",notes:"",
+                            token:Token(key:Data(repeating:UInt8(i + 1),count:20)))
+            a.customLoginURL = try LoginMatch.fromField(login[host] ?? "")
+            try a.validate()
+            accounts.append(a)
+        }
+        var rng = SystemRandomNumberGenerator()
+        return matches(accounts.shuffled(using:&rng),host:site,path:path).map(\.url)
+    }
+    try group("T-343 on a website the exact address comes first, then the domain above it, then other names of the domain") {
+        let google = ["mail.google.com","google.com","myaccount.google.com"]
+        for _ in 0..<20 { expect(try walk(google,on:"mail.google.com") == google,"mail.google.com, google.com, myaccount.google.com") }
+        expect(try walk(["myaccount.google.com"],on:"mail.google.com") == ["myaccount.google.com"],"a sibling is listed")
+        let sibling = Account(site:"Google",username:"",url:"myaccount.google.com",tags:"",notes:"",token:Token(key:Data(repeating:7,count:20)))
+        expect(EnrollmentSite(host:"mail.google.com",accounts:[sibling]).hasAccounts,"a sibling counts as a saved code for the add label")
+        expect(try walk(["myaccount.google.com"],on:"google.com") == ["myaccount.google.com"],"a name under the website is listed")
+    }
+    try group("T-344 deeper names walk up one domain at a time, nearest first") {
+        // The other names of the domain share one rank, so their names decide: Site 01 first.
+        let deep = ["a.b.google.com","b.google.com","google.com","c.a.b.google.com","x.b.google.com","y.google.com"]
+        let wanted = ["a.b.google.com","b.google.com","google.com","y.google.com","x.b.google.com","c.a.b.google.com"]
+        for _ in 0..<20 { expect(try walk(deep,on:"a.b.google.com") == wanted,"\(wanted)") }
+        let console = "760912193236-vbncloci.us-east-1.console.aws.amazon.com"
+        expect(PublicSuffix.site(console) == "amazon.com","no part of console.aws.amazon.com is a public suffix")
+        let aws = ["aws.amazon.com","amazon.com","signin.aws.amazon.com"]
+        for _ in 0..<20 { expect(try walk(aws,on:console) == aws,"aws.amazon.com, amazon.com, signin.aws.amazon.com") }
+        expect(try walk(["amazonaws.com","aws.amazon.com.evil.net"],on:console).isEmpty,"amazonaws.com is another site")
+    }
+    try group("T-345 a custom login URL still ranks above every plain address and matches only its own host") {
+        let login = ["mail.google.com": "mail.google.com/u/1","google.com": "mail.google.com"]
+        let ranked = try walk(["mail.google.com","google.com","mail.google.com/x","myaccount.google.com"],on:"mail.google.com",path:"/u/1/inbox",login:login)
+        expect(ranked == ["mail.google.com","google.com","mail.google.com/x","myaccount.google.com"],"path, login host, address, sibling: \(ranked)")
+        var only = Account(site:"Login",username:"",url:"",tags:"",notes:"",token:Token(key:Data(repeating:3,count:20)))
+        only.customLoginURL = try LoginMatch.fromField("accounts.google.com")
+        for host in ["mail.google.com","google.com","x.accounts.google.com"] { expect(matches([only],host:host).isEmpty,"a login URL never walks up or across: \(host)") }
+        expect(matches([only],host:"accounts.google.com") == [only],"its own host")
+    }
+    try group("T-346 sites under a public suffix of several parts never meet across it") {
+        expect(try walk(["other.co.uk","co.uk","www.co.uk","shop.other.co.uk"],on:"example.co.uk").isEmpty,"nothing else under co.uk on example.co.uk")
+        expect(try walk(["mail.google.co.uk","google.co.uk","accounts.google.co.uk"],on:"google.com").isEmpty,"google.co.uk names never on google.com")
+        expect(try walk(["mail.google.co.uk","google.co.uk"],on:"mail.google.com").isEmpty,"nor under it")
+        expect(try walk(["google.com","mail.google.com"],on:"mail.google.co.uk").isEmpty,"google.com names never on google.co.uk")
+        expect(try walk(["google.com"],on:"google.co.uk").isEmpty,"nor on google.co.uk itself")
+        let uk = ["mail.google.co.uk","google.co.uk","accounts.google.co.uk"]
+        for _ in 0..<20 { expect(try walk(uk,on:"mail.google.co.uk") == uk,"the walk inside google.co.uk") }
+        expect(try walk(["example.com.au","login.example.com.au","other.com.au","com.au"],on:"shop.example.com.au") == ["example.com.au","login.example.com.au"],"com.au")
+        expect(try walk(["city.example.ak.us","example.ak.us","other.k12.ak.us"],on:"test.k12.ak.us").isEmpty,"k12.ak.us")
+    }
+    try group("T-347 pages of different people on one hosting domain never match each other") {
+        for suffix in ["github.io","herokuapp.com","blogspot.com","pages.dev","netlify.app"] {
+            expect(try walk(["bob.\(suffix)",suffix,"www.\(suffix)","x.bob.\(suffix)"],on:"alice.\(suffix)").isEmpty,"nothing across \(suffix)")
+            let own = ["alice.\(suffix)","docs.alice.\(suffix)"]
+            expect(try walk(own,on:"alice.\(suffix)") == own,"one person's names still walk on \(suffix)")
+        }
+        expect(try walk(["d.c.mm","c.mm"],on:"b.c.mm").isEmpty,"a wildcard rule")
+        expect(try walk(["www.ck","x.www.ck"],on:"a.www.ck") == ["www.ck","x.www.ck"],"an exception rule")
+        expect(try walk(["test.ck","b.test.ck"],on:"a.test.ck").isEmpty,"the wildcard beside the exception")
+    }
+    try group("T-348 an IP address or a single name matches only itself") {
+        expect(try walk(["10.9.2.3","2.3","0.2.3","192.0.2.3"],on:"192.0.2.3") == ["192.0.2.3"],"IPv4")
+        expect(try walk(["127.0.0.1","0x7f.1","1"],on:"127.1").isEmpty,"short IPv4 forms")
+        expect(try walk(["https://[::1]:8080","https://[::2]"],on:"::1") == ["https://[::1]:8080"],"IPv6")
+        expect(try walk(["localhost","app.localhost","b.localhost"],on:"localhost") == ["localhost"],"localhost")
+        expect(try walk(["b.localhost","localhost"],on:"a.localhost").isEmpty,"a single name is an ending of its own, like com")
+        expect(try walk(["intranet","wiki.intranet"],on:"intranet") == ["intranet"],"a single name")
+        for host in ["192.0.2.3","127.1","::1","localhost","intranet","com","co.uk","github.io"] { expect(PublicSuffix.site(host) == nil,"no site around \(host)") }
+    }
+    try group("T-349 www still names the same site at every step of the walk") {
+        for _ in 0..<20 { expect(try walk(["www.google.com","google.com","accounts.google.com"],on:"www.google.com") == ["www.google.com","google.com","accounts.google.com"],"on www") }
+        expect(try walk(["https://www.google.com","myaccount.google.com"],on:"mail.google.com") == ["https://www.google.com","myaccount.google.com"],"www.google.com acts as google.com")
+        expect(try walk(["www.co.uk","www.github.io"],on:"www.example.co.uk").isEmpty,"www on a public suffix")
+        expect(try walk(["www.github.io"],on:"alice.github.io").isEmpty,"www on a hosting domain")
+    }
+    try group("T-350 a lookalike address never matches, at any step of the walk") {
+        let saved = ["google.com","mail.google.com","myaccount.google.com","www.google.com"]
+        for host in ["google.com.evil.com","mail.google.com.evil.com","notgoogle.com","evilgoogle.com","google.co","google.comm",
+                     "google.com-evil.net","goog1e.com","google.evil.com","xn--ggle-0nda.com"] {
+            expect(try walk(saved,on:host).isEmpty,"nothing on \(host)")
+        }
+        expect(try walk(["google.com.evil.com","notgoogle.com","evil.com"],on:"mail.google.com").isEmpty,"no lookalike on the real site")
+    }
+    try group("T-351 where a site ends follows the bundled Public Suffix List") {
+        // From the list's own tests (tests/test_psl.txt, public domain), in the A-label form a browser reports.
+        let vectors: [(String,String?)] = [
+            ("com",nil),("example.com","example.com"),("b.example.com","example.com"),("a.b.example.com","example.com"),
+            ("uk.com",nil),("example.uk.com","example.uk.com"),("b.example.uk.com","example.uk.com"),("a.b.example.uk.com","example.uk.com"),
+            ("test.ac","test.ac"),("mm",nil),("c.mm",nil),("b.c.mm","b.c.mm"),("a.b.c.mm","b.c.mm"),
+            ("jp",nil),("test.jp","test.jp"),("www.test.jp","test.jp"),("ac.jp",nil),("test.ac.jp","test.ac.jp"),("www.test.ac.jp","test.ac.jp"),
+            ("kyoto.jp",nil),("test.kyoto.jp","test.kyoto.jp"),("ide.kyoto.jp",nil),("b.ide.kyoto.jp","b.ide.kyoto.jp"),("a.b.ide.kyoto.jp","b.ide.kyoto.jp"),
+            ("c.kobe.jp",nil),("b.c.kobe.jp","b.c.kobe.jp"),("a.b.c.kobe.jp","b.c.kobe.jp"),("city.kobe.jp","city.kobe.jp"),("www.city.kobe.jp","city.kobe.jp"),
+            ("ck",nil),("test.ck",nil),("b.test.ck","b.test.ck"),("a.b.test.ck","b.test.ck"),("www.ck","www.ck"),("www.www.ck","www.ck"),
+            ("us",nil),("test.us","test.us"),("www.test.us","test.us"),("ak.us",nil),("test.ak.us","test.ak.us"),("www.test.ak.us","test.ak.us"),
+            ("k12.ak.us",nil),("test.k12.ak.us","test.k12.ak.us"),("www.test.k12.ak.us","test.k12.ak.us"),
+            ("xn--85x722f.com.cn","xn--85x722f.com.cn"),("xn--85x722f.xn--55qx5d.cn","xn--85x722f.xn--55qx5d.cn"),
+            ("www.xn--85x722f.xn--55qx5d.cn","xn--85x722f.xn--55qx5d.cn"),("shishi.xn--55qx5d.cn","shishi.xn--55qx5d.cn"),("xn--55qx5d.cn",nil),
+            ("xn--85x722f.xn--fiqs8s","xn--85x722f.xn--fiqs8s"),("www.xn--85x722f.xn--fiqs8s","xn--85x722f.xn--fiqs8s"),
+            ("shishi.xn--fiqs8s","shishi.xn--fiqs8s"),("xn--fiqs8s",nil),
+            ("example",nil),("example.example","example.example"),("b.example.example","example.example"),("a.b.example.example","example.example"),
+            ("biz",nil),("domain.biz","domain.biz"),("b.domain.biz","domain.biz"),("a.b.domain.biz","domain.biz"),
+            ("WwW.example.COM","example.com"),(".com",nil),(".example.com",nil),
+        ]
+        for (host,site) in vectors { expect(PublicSuffix.site(host) == site,"\(host) → \(site ?? "none"), not \(PublicSuffix.site(host) ?? "none")") }
+        expect(try walk(["splitter.lan","nova.lan","b.splitter.lan"],on:"a.splitter.lan") == ["splitter.lan","b.splitter.lan"],"a name outside the list ends at its last label")
+        // Browsers report A-labels. A name typed in Unicode is either refused by this
+        // Foundation or turned into A-labels, never compared in its Unicode form.
+        let typedIDN = webHost("https://食狮.公司.cn/x")
+        expect(typedIDN == nil || PublicSuffix.site(typedIDN!) == "xn--85x722f.xn--55qx5d.cn","a typed IDN name meets the list in A-label form: \(typedIDN ?? "refused")")
+        expect(PublicSuffix.hash("") == 0xcbf29ce484222325 && PublicSuffix.hash("a") == 0xaf63dc4c8601ec8c && PublicSuffix.hash("foobar") == 0x85944171f73967e8,"FNV-1a")
+        let hashed = suffixRuleHashes.split(separator:"\n")
+        expect(hashed.allSatisfy { $0.count == 16 && UInt64($0,radix:16) != nil },"every kept hash reads back")
+        let rules = suffixRules.split(separator:"\n")
+        expect(rules.count > 9000 && rules.allSatisfy { $0.allSatisfy(\.isASCII) && $0 == $0.lowercased() && !$0.contains(" ") },"rules are plain lower-case ASCII")
     }
     #if os(macOS)
     try group("T-302 a tab that cannot be read says why in plain words") {

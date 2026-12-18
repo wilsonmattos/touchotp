@@ -24,18 +24,47 @@ struct VaultList {
 enum VaultResult { case open(UUID), trash, add(EnrollmentMethod,EnrollmentSite) }
 enum EnrollmentMethod { case screen, file, key }
 
-// What the list keeps between two looks in one visit.
-struct VaultFilter { var query = "", scoped = false }
+// What the list keeps between two looks in one visit. The pills are the finished words.
+struct VaultFilter { var query = "", pills: [String] = [], scoped = false }
+
+// Accounts that match ANY of the groups. A group is what a pill holds, or the text still being typed, and
+// matches() treats it as it always has: every word of the group must match. Site ranking first (matches()
+// with a site drops accounts that do not belong to it), then the accounts that match more groups, then the
+// order matches() gives one group: its score, then its label. With one group or none this is exactly matches().
+func matchesAny(_ accounts: [Account],words: [String],host: String? = nil,path: String = "") -> [Account] {
+    if words.count < 2 { return matches(accounts,query:words.first ?? "",host:host,path:path) }
+    var byID: [UUID:Account] = [:], count: [UUID:Int] = [:], best: [UUID:Int] = [:], rank: [UUID:Int] = [:]
+    for word in words {
+        var seen: [Int:Int] = [:]        // how far down each site rank this word's list is: that order is the score
+        for a in matches(accounts,query:word,host:host,path:path) {
+            let r = host.map { a.matchRank(host:$0,path:path) } ?? 0
+            let place = seen[r,default:0]
+            seen[r] = place + 1
+            byID[a.id] = a; rank[a.id] = r; count[a.id,default:0] += 1
+            best[a.id] = min(best[a.id] ?? Int.max,place)
+        }
+    }
+    return byID.values.sorted {
+        let x = $0.id, y = $1.id
+        if rank[x] != rank[y] { return rank[x]! > rank[y]! }
+        if count[x] != count[y] { return count[x]! > count[y]! }
+        if best[x] != best[y] { return best[x]! < best[y]! }
+        return $0.label.localizedStandardCompare($1.label) == .orderedAscending
+    }
+}
 
 @MainActor final class VaultModel: ObservableObject {
     let all: [Account], deleted: [Account]
     // The front browser tab when the shortcut was pressed. nil when opened another way.
     let context: SiteContext?
     let site: EnrollmentSite
-    @Published var query: String { didSet { index = 0 } }
+    // A comma, or Return, turns the text into a pill. The text left over is the group being typed.
+    @Published var query: String { didSet { index = 0; if query.contains(",") { DispatchQueue.main.async { [weak self] in self?.takePills() } } } }
+    @Published var pills: [String] { didSet { index = 0 } }
     @Published var scoped: Bool { didSet { index = 0 } }
     @Published var index = 0
     @Published var adding = false
+    @Published var overflowing = false      // more in the filter row than fits
     var result: VaultResult?
     init(_ list: VaultList,context: SiteContext?,filter: VaultFilter) {
         all = list.names
@@ -43,13 +72,35 @@ struct VaultFilter { var query = "", scoped = false }
         self.context = context
         site = EnrollmentSite(host:context?.host,accounts:list.names,path:context?.path ?? "")
         query = filter.query
+        pills = filter.pills
         scoped = filter.scoped && context?.host != nil
     }
-    var canClear: Bool { !query.isEmpty || (scoped && context?.host != nil) }
-    func clear() { query = ""; scoped = false }
-    var filter: VaultFilter { VaultFilter(query:query,scoped:scoped) }
+    private func addPill(_ text: String) {
+        let group = text.split(whereSeparator:{ $0.isWhitespace }).joined(separator:" ")
+        if !group.isEmpty && !pills.contains(where:{ $0.folded == group.folded }) { pills.append(group) }
+    }
+    // Every comma ends a group, also in pasted text. What follows the last comma stays text. Empty groups are dropped.
+    private func takePills() {
+        guard query.contains(",") else { return }
+        var groups = query.split(separator:",",omittingEmptySubsequences:false).map(String.init)
+        let open = groups.removeLast()
+        for group in groups { addPill(group) }
+        query = open
+    }
+    // Return with text in the box: the text becomes a pill. false when there is no text.
+    func endText() -> Bool {
+        guard !query.trimmingCharacters(in:.whitespaces).isEmpty else { return false }
+        addPill(query); query = ""
+        return true
+    }
+    // The text still being typed counts as one more group, when it holds a word.
+    var typed: [String] { query.trimmingCharacters(in:.whitespaces).isEmpty ? [] : [query] }
+    func removePill(_ i: Int) { if pills.indices.contains(i) { pills.remove(at:i) } }
+    var canClear: Bool { !query.isEmpty || !pills.isEmpty || (scoped && context?.host != nil) }
+    func clear() { query = ""; pills = []; scoped = false }
+    var filter: VaultFilter { VaultFilter(query:query,pills:pills,scoped:scoped) }
     private func found(_ list: [Account]) -> [Account] {
-        matches(list,query:query,host:scoped ? context?.host : nil,path:scoped ? context?.path ?? "" : "")
+        matchesAny(list,words:pills + typed,host:scoped ? context?.host : nil,path:scoped ? context?.path ?? "" : "")
     }
     var rows: [Account] { found(all) }
     // Only a number. A deleted account is never in this list, and has no code here.
@@ -74,18 +125,27 @@ struct VaultFilter { var query = "", scoped = false }
             return nil
         }
         if command && event.charactersIgnoringModifiers?.lowercased() == "n" { adding = true; return nil }
-        // Delete on an empty filter takes the site tag off, like the cross on it.
-        if [51,117].contains(event.keyCode) && !command && query.isEmpty && scoped && context?.host != nil { scoped = false; return nil }
+        // Delete on an empty text box takes the last pill off, then the site tag, like their crosses.
+        if [51,117].contains(event.keyCode) && !command && query.isEmpty {
+            if !pills.isEmpty { pills.removeLast(); return nil }
+            if scoped && context?.host != nil { scoped = false; return nil }
+        }
         switch event.keyCode {
         case 125: index = min(index+1,max(0,list.count-1))
         case 126: index = max(0,index-1)
         case 36,76:
             guard !event.isARepeat, !command else { return nil }
+            if endText() { return nil }
             if list.indices.contains(index) { open(list[index].id) } else { adding = true }
         default: return event
         }
         return nil
     }
+}
+
+private struct RowWidth: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat,nextValue: () -> CGFloat) { value = max(value,nextValue()) }
 }
 
 @MainActor struct VaultView: View {
@@ -134,18 +194,67 @@ struct VaultFilter { var query = "", scoped = false }
         .background(Capsule().fill(Color.secondary.opacity(0.2)))
         .fixedSize()
     }
+    // A finished search, after the site tag: one word or several, and an account must match all of its words.
+    // Several pills list the accounts that match any of them. A long pill keeps both ends, so it never takes the whole field.
+    private func pill(_ word: String,_ i: Int) -> some View {
+        HStack(spacing:5) {
+            Text(word).lineLimit(1).truncationMode(.middle).frame(maxWidth:130,alignment:.leading).help(word)
+            Button { model.removePill(i); typing = true } label: {
+                Image(systemName:"xmark").font(.system(size:10,weight:.bold)).frame(width:16,height:16).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("Take this off the filter").accessibilityLabel("Remove \(word)")
+        }
+        .font(.system(size:13)).foregroundColor(.primary)
+        .padding(EdgeInsets(top:3,leading:9,bottom:3,trailing:5))
+        .background(Capsule().fill(Color.secondary.opacity(0.2)))
+        .fixedSize()
+    }
+    private var orLabel: some View {
+        Text("or").font(.system(size:12)).foregroundColor(.secondary).fixedSize()
+    }
     private var queryField: some View {
         TextField("Filter",text:$model.query)
-            .textFieldStyle(.plain).frame(maxWidth:.infinity,alignment:.leading).font(.system(size:15)).focused($typing)
+            .textFieldStyle(.plain).frame(minWidth:90,maxWidth:.infinity,alignment:.leading).font(.system(size:15)).focused($typing)
             .onAppear { DispatchQueue.main.async { typing = true } }
     }
-    // Takes off the site tag and the typed text together, only when there is something to take off.
+    // The site tag stays in front. After it the pills and the text box share one row of fixed height. With
+    // more than fit, that row scrolls to the text box and fades out at its left edge, so the field never
+    // grows and never reaches the Clear link.
+    private var tokens: some View {
+        HStack(spacing:6) {
+            scopeTag
+            GeometryReader { box in
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        HStack(spacing:6) {
+                            ForEach(Array(model.pills.enumerated()),id:\.offset) { i,word in
+                                if i > 0 { orLabel }
+                                pill(word,i)
+                            }
+                            // The or shows only between two things that are ORed: not before the first pill, not after the site tag.
+                            if !model.pills.isEmpty && !model.typed.isEmpty { orLabel }
+                            queryField.id("end")
+                        }.frame(minWidth:box.size.width,minHeight:22,alignment:.leading)
+                            .background(GeometryReader { Color.clear.preference(key:RowWidth.self,value:$0.size.width) })
+                    }
+                    .onPreferenceChange(RowWidth.self) { [model,room = box.size.width] width in DispatchQueue.main.async { model.overflowing = width > room + 1 } }
+                    .mask(HStack(spacing:0) {
+                        LinearGradient(colors:[.clear,.black],startPoint:.leading,endPoint:.trailing).frame(width:model.overflowing ? 16 : 0)
+                        Rectangle()
+                    })
+                    .onChange(of:model.pills.count) { _ in proxy.scrollTo("end",anchor:.trailing) }
+                    .onChange(of:model.typed.isEmpty) { _ in proxy.scrollTo("end",anchor:.trailing) }
+                    .onAppear { DispatchQueue.main.async { proxy.scrollTo("end",anchor:.trailing) } }
+                }
+            }
+        }.frame(height:22)
+    }
+    // Takes off the site tag, the pills and the typed text together, only when there is something to take off.
     @ViewBuilder private var clearButton: some View {
         if model.canClear {
             Button { model.clear(); typing = true } label: {
                 Text("Clear").padding(EdgeInsets(top:2,leading:8,bottom:2,trailing:2)).contentShape(Rectangle())
             }.buttonStyle(.plain).font(.system(size:13)).foregroundColor(.secondary)
-                .help("Remove the site tag and the filter text")
+                .help("Remove the site tag, the pills and the filter text")
         }
     }
     @ViewBuilder private var scopeTag: some View {
@@ -154,11 +263,12 @@ struct VaultFilter { var query = "", scoped = false }
     private var filterShape: RoundedRectangle { RoundedRectangle(cornerRadius:7,style:.continuous) }
     private var filterField: some View {
         let row = HStack(spacing:8) {
-            scopeTag
-            queryField
+            tokens
             clearButton
         }
-        let padded = row.padding(EdgeInsets(top:5,leading:8,bottom:5,trailing:10)).frame(minHeight:30)
+        // The field is as tall as it always was: 32 points with the site tag, 30 without.
+        let edge: CGFloat = model.scoped && model.context?.host != nil ? 5 : 4
+        let padded = row.padding(EdgeInsets(top:edge,leading:8,bottom:edge,trailing:10)).frame(minHeight:30)
         let filled = padded.background(filterShape.fill(Color(nsColor:.textBackgroundColor)))
         let outlined = filled.overlay(filterShape.stroke(Color(nsColor:.separatorColor),lineWidth:1))
         return outlined.contentShape(Rectangle()).onTapGesture { typing = true }
@@ -179,10 +289,10 @@ struct VaultFilter { var query = "", scoped = false }
                         LazyVStack(spacing:4) {
                             ForEach(Array(rows.enumerated()),id:\.element.id) { index,item in
                                 Button { model.open(item.id) } label: { AccountRow(item,selected:index == model.index) }
-                                    .buttonStyle(.plain).id(index)
+                                    .buttonStyle(.plain)
                             }
                         }
-                    }.onChange(of:model.index) { i in proxy.scrollTo(i) }
+                    }.onChange(of:model.index) { i in if rows.indices.contains(i) { proxy.scrollTo(rows[i].id) } }
                 }
             }
             Divider()
@@ -207,7 +317,7 @@ struct VaultFilter { var query = "", scoped = false }
                 Text("Found \(model.inTrash) deleted \(model.inTrash == 1 ? "account" : "accounts") in TouchOTP's Trash.").foregroundColor(.primary)
                 Button { model.openTrash() } label: { Label("Open Trash",systemImage:"trash").frame(minWidth:120,minHeight:26) }
                     .controlSize(.large).foregroundColor(.primary)
-            } else if model.query.isEmpty {
+            } else if model.query.isEmpty && model.pills.isEmpty {
                 Button { model.adding = true } label: { Label("Add code",systemImage:"plus.circle.fill").frame(minWidth:120,minHeight:26) }
                     .buttonStyle(.borderedProminent).tint(accent).controlSize(.large)
             }

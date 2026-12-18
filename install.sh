@@ -29,7 +29,7 @@ plutil -lint "$app/Contents/Info.plist" Resources/automation.plist
 echo "Building and running offline tests…"
 xcrun clang -O2 -Wno-deprecated-declarations -c Sources/Terminal.c -o "$work/Terminal.o"
 common=(-swift-version 5 -O -import-objc-header Sources/Terminal.h "$work/Terminal.o" -framework Carbon)
-xcrun swiftc "${common[@]}" Sources/{Cipher,Model,Picker,QRCodec,SiteRead,Sync}.swift Tests/main.swift -framework CoreImage -framework Vision -o "$work/check"
+xcrun swiftc "${common[@]}" Sources/{Cipher,Model,Picker,QRCodec,SiteRead,Suffixes,Sync}.swift Tests/main.swift -framework CoreImage -framework Vision -o "$work/check"
 "$work/check"
 if [ "${1:-}" = --test ]; then
     if xcrun --find python3 >/dev/null 2>&1; then
