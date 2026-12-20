@@ -57,6 +57,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
     // Looking
     private var readers = 0, round = 0, stop: (() -> Void)?
     private var listed: Set<String> = [], gathered = false
+    private var notes: Set<String> = []          // what iCloud's list names in Keys: key notes, and doubles of them
     private var looked: TimeInterval = 0, last: TimeInterval?
     // What the last visit learned. File names only, never a password or a key.
     private var mine: String?
@@ -114,7 +115,8 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
         let now = round
         stop = sight.watch(queue) { [weak self] names,done in
             guard let self = self, self.round == now else { return }
-            self.listed = names
+            self.listed = names.filter { !$0.hasPrefix("Keys/") }
+            self.notes = names.filter { $0.hasPrefix("Keys/") }
             self.gathered = done
             if self.mine != nil { self.ask(names.filter { $0 != self.mine }) }      // here before the next unlock
         }
@@ -124,7 +126,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
         stop()
         self.stop = nil
         round += 1
-        (listed,gathered,looked,last) = ([],false,0,nil)
+        (listed,notes,gathered,looked,last) = ([],[],false,0,nil)
     }
     private func ask(_ names: some Sequence<String>) {
         for url in names.map(url) where sight.copy(url) != .newest { sight.fetch(url) }
@@ -389,13 +391,15 @@ extension PhoneCloud {
     func taking(after state: SyncState) async -> SyncState? {
         await run { [self] in
             // Also when this phone changed it at the same time as another device, whose note came first.
-            let lost = Cloud.next(state) == nil ? Cloud.lost(state) : nil
-            guard reachable, let after = Cloud.next(state) ?? lost else { next = nil; return nil }
+            let lost = Cloud.next(state,notes:notes) == nil ? Cloud.lost(state,notes:notes) : nil
+            guard reachable, let after = Cloud.next(state,notes:notes) ?? lost else { next = nil; return nil }
             // Only for the faces that were trusted for the old key, as when connecting without typing.
             if let found = keys.all().first(where:{ $0.salt == after }) ?? keys.load().flatMap({ $0.salt == after ? $0 : nil }),
                (try? faces.mayTake(state.password)) == true, let key = try? derive(found.password,found.salt) {
                 faces.typed(found.password)
                 next = nil
+                // What did not open with the key before may open now: nothing that was learned with it counts anymore.
+                (strangers,tried,read,stillOld) = ([],[:],[:],0)
                 if lost != nil { Cloud.note(asks:"both") }
                 return state.taking(password:found.password,salt:found.salt,key:key,changedHere:false)
             }
@@ -410,7 +414,7 @@ extension PhoneCloud {
             (next,holding) = (nil,nil)
         }
     }
-    func settled(_ state: SyncState) async -> Bool { await run { [self] in reachable && gathered && Cloud.settled(state,listed:listed) } }
+    func settled(_ state: SyncState) async -> Bool { await run { [self] in reachable && gathered && Cloud.settled(state,listed:listed,notes:notes) } }
     func leave(_ body: VaultBody) async {
         guard let state = body.sync else { return }
         await run { [self] in
@@ -470,7 +474,8 @@ private final class CloudQuery: @unchecked Sendable {
         line.maxConcurrentOperationCount = 1
         query.operationQueue = line
         query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
-        query.predicate = NSPredicate(format:"%K LIKE %@ OR %K LIKE %@",NSMetadataItemFSNameKey,"TouchOTP-*",NSMetadataItemFSNameKey,".TouchOTP-*")
+        // Device files, and the key notes in Keys with any doubles that iCloud made of them.
+        query.predicate = NSPredicate(format:"%K LIKE %@ OR %K LIKE %@ OR %K CONTAINS %@",NSMetadataItemFSNameKey,"TouchOTP-*",NSMetadataItemFSNameKey,".TouchOTP-*",NSMetadataItemPathKey,"/Documents/Keys/")
         for name in [Notification.Name.NSMetadataQueryDidFinishGathering,.NSMetadataQueryDidUpdate,.NSMetadataQueryGatheringProgress] {
             listeners.append(NotificationCenter.default.addObserver(forName:name,object:query,queue:nil) { [weak self] note in
                 guard let self = self else { return }
@@ -484,8 +489,15 @@ private final class CloudQuery: @unchecked Sendable {
         var found: Set<String> = []
         query.enumerateResults { item,_,_ in
             // The search goes into History too. Only the top folder has device files.
-            guard let url = (item as? NSMetadataItem)?.value(forAttribute:NSMetadataItemURLKey) as? URL,
-                  url.deletingLastPathComponent().lastPathComponent == "Documents", let name = deviceFileName(url.lastPathComponent) else { return }
+            guard let url = (item as? NSMetadataItem)?.value(forAttribute:NSMetadataItemURLKey) as? URL else { return }
+            let parent = url.deletingLastPathComponent()
+            if parent.lastPathComponent == "Keys", parent.deletingLastPathComponent().lastPathComponent == "Documents" {
+                var name = url.lastPathComponent[...]
+                if name.hasPrefix("."), name.hasSuffix(".icloud") { name = name.dropFirst().dropLast(7) }
+                if !name.hasPrefix(".") { found.insert("Keys/"+name) }
+                return
+            }
+            guard parent.lastPathComponent == "Documents", let name = deviceFileName(url.lastPathComponent) else { return }
             found.insert(name)
         }
         return found
