@@ -332,15 +332,19 @@ upload_key() {      # upload_key <service> <key ID>
 apple() {           # apple <path>
     printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -g -sS -f -m 60 -K - "https://api.appstoreconnect.apple.com$1"
 }
-# Apple would refuse a build number that it has, or one that is not higher than before, but only after the whole upload.
+# Apple would refuse a build number that this version already has, or one that is not higher than before within this
+# version, but only after the whole upload. Each iPhone version counts on its own: earlier versions sent 12-digit numbers,
+# and the day numbers of 2.5 are lower than those, which Apple accepts for a new version.
 not_sent() {        # not_sent <key ID> <issuer ID>: $build must be set
     local token app found
     token="$(API_PRIVATE_KEYS_DIR="$work/upload" xcrun altool --generate-jwt --api-key "$1" --api-issuer "$2" 2>&1 | grep -Eo 'eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+' | head -1 || true)"
     app="$(apple "/v1/apps?filter[bundleId]=$id" | jq -r --arg id "$id" '.data[] | select(.attributes.bundleId == $id).id' || true)"
     found="$(apple "/v1/apps/${app:-none}/buildUploads?limit=200" |
-        jq -r '[.data[].attributes | select(.state.state != "FAILED") | .cfBundleVersion | tonumber? // empty] | max // 0' || true)"
+        jq -r --arg v "$version" '[.data[].attributes | select(.state.state != "FAILED")] as $all
+            | if any($all[]; .cfBundleShortVersionString == null) then $all else [$all[] | select(.cfBundleShortVersionString == $v)] end
+            | [.[].cfBundleVersion | tonumber? // empty] | max // 0' || true)"
     [ -n "$found" ] || fail "App Store Connect did not say which build numbers it has. Nothing was sent."
-    [ "$build" -gt "$found" ] || fail "build $build is not higher than build $found, which App Store Connect has already. Build again for a new number."
+    [ "$build" -gt "$found" ] || fail "build $build is not higher than build $found, which App Store Connect has already for $version. Build again for a new number."
 }
 upload() {
     local service key issuer
