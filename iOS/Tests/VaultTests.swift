@@ -259,9 +259,11 @@ enum VaultTests { @MainActor static func run() async {
     await test("T-40 the key asks for Face ID and takes no passcode instead") {
         let code = try String(contentsOfFile:(ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? "")+"/Sources/DeviceVault.swift",encoding:.utf8)
         let parts = code.components(separatedBy:"SecAccessControlCreateWithFlags(")
-        try expect(parts.count == 2,"made in \(parts.count-1) places")
-        let call = parts[1].prefix(while:{ $0 != "{" }).filter { !$0.isWhitespace }
-        try expect(call.hasPrefix("nil,kSecAttrAccessibleWhenUnlockedThisDeviceOnly,[.privateKeyUsage,.biometryAny],&error)"),"the key is made with \(call)")
+        // Two keys since 2.5: the vault key, and the Access PIN key, which takes only the PIN (iOS/check.sh pin checks it too).
+        try expect(parts.count == 3,"made in \(parts.count-1) places")
+        let calls = parts.dropFirst().map { String($0.prefix(while:{ $0 != "{" }).filter { !$0.isWhitespace }) }
+        try expect(calls[0].hasPrefix("nil,kSecAttrAccessibleWhenUnlockedThisDeviceOnly,[.privateKeyUsage,.biometryAny],&error)"),"the key is made with \(calls[0])")
+        try expect(calls[1].hasPrefix("nil,kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,[.privateKeyUsage,.applicationPassword],&error)"),"the PIN key is made with \(calls[1])")
     }
     await test("T-41 the vault folder is left out of backups") {
         // A fresh URL each time: an old one remembers its first answer.
