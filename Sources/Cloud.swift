@@ -284,24 +284,81 @@ extension Cloud {
         return now-first >= emptyWait
     }
 
-    // Change Recovery Key, on another device: the salt of the key after this one, as the note sealed with
-    // this one says. nil when there is no such note, or it is not here yet.
-    static func next(_ state: SyncState) -> Data? {
-        let url = folder.note(state.salt)
-        guard FileManager.default.fileExists(atPath:url.path) else {
-            if FileManager.default.fileExists(atPath:url.deletingLastPathComponent().appendingPathComponent("."+url.lastPathComponent+".icloud").path) { fetch(url) }
-            return nil
+    // What the note of one Recovery Key says, from one look at it. `next`: the salt of the key that came after it. `sure`:
+    // the note here is iCloud's newest, has left this device, and iCloud made no double of it. Only a sure note lets a
+    // device forget the key before it, see settled.
+    //
+    // A note that is here and is not iCloud's newest is fetched and not read: it may be this device's own, which iCloud is
+    // about to replace with another device's. Two devices that wrote it before iCloud had either one: iCloud keeps one in
+    // its place and renames the other, such as "Keys/<salt> 2". The one in its place wins, on every device, because a
+    // device that sees no double trusts it. So a double is never read, and is removed by a device whose note in the place
+    // is iCloud's newest and has left it. `notes`: what iCloud's own list names in Keys, as the iPhone has it.
+    struct NoteLook: Equatable { var next: Data?, sure = false }
+    static func note(_ salt: Data,key: SymmetricKey,notes: Set<String> = []) -> NoteLook {
+        let url = folder.note(salt), name = "Keys/"+url.lastPathComponent, fm = FileManager.default
+        let doubles = self.doubles(name,notes)
+        guard fm.fileExists(atPath:url.path), !missing(url) else {
+            if notes.contains(name) || fm.fileExists(atPath:url.deletingLastPathComponent().appendingPathComponent("."+url.lastPathComponent+".icloud").path) { fetch(url) }
+            return NoteLook()
         }
-        guard ready(url), let data = try? readLimited(url), let key = try? key(state,state.salt), let next = KeyNote.open(data,key:key), next != state.salt else { return nil }
+        let copy = noteCopy(url)
+        guard copy != .older else { fetch(url); return NoteLook() }
+        guard let data = try? readLimited(url), let next = KeyNote.open(data,key:key) else { return NoteLook() }
+        // Sure only on iCloud's own word that it is the newest and has left. When iCloud says nothing of either, the note is
+        // still read and followed, and is not sure: nothing is forgotten on it, and its doubles stay.
+        let left = copy == .newest && sent(url) == true
+        if left { for double in doubles { try? fm.removeItem(at:folder.url.appendingPathComponent(double)) } }
+        return NoteLook(next:next,sure:left && doubles.isEmpty)
+    }
+    // The doubles that iCloud made of a note, here, hidden, or only in its list.
+    private static func doubles(_ name: String,_ notes: Set<String>) -> [String] {
+        var all = notes
+        for each in (try? FileManager.default.contentsOfDirectory(atPath:folder.keys.path)) ?? [] {
+            var plain = each[...]
+            if plain.hasPrefix("."), plain.hasSuffix(".icloud") { plain = plain.dropFirst().dropLast(7) }
+            if !plain.hasPrefix(".") { all.insert("Keys/"+plain) }
+        }
+        return all.filter { $0.count > name.count && $0.hasPrefix(name) }.sorted()
+    }
+    // What iCloud says of this copy of a note: its newest, an older one, or nothing. A folder that is not in iCloud at all,
+    // such as a test's, has no other copy, so its files are the newest.
+    private enum NoteCopy { case newest, older, unknown }
+    private static func noteCopy(_ url: URL) -> NoteCopy {
+        #if TESTING
+        if let facts = noteFacts { return facts(url).current.map { $0 ? .newest : .older } ?? .unknown }
+        #endif
+        guard FileManager.default.isUbiquitousItem(at:url) else { return .newest }
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        switch try? fresh.resourceValues(forKeys:[.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus {
+        case .some(.current): return .newest
+        case .some(.downloaded), .some(.notDownloaded): return .older
+        default: return .unknown
+        }
+    }
+    // Whether a note written here has left this device. nil: iCloud does not say. Outside iCloud there is nothing to send.
+    private static func sent(_ url: URL) -> Bool? {
+        #if TESTING
+        if let facts = noteFacts { return facts(url).sent }
+        #endif
+        guard FileManager.default.isUbiquitousItem(at:url) else { return true }
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        let values = try? fresh.resourceValues(forKeys:[.ubiquitousItemIsUploadedKey,.ubiquitousItemIsUploadingKey])
+        guard let uploaded = values?.ubiquitousItemIsUploaded else { return nil }
+        return uploaded && values?.ubiquitousItemIsUploading != true
+    }
+    // Change Recovery Key, on another device: the salt of the key after this one, as the note sealed with this one says.
+    // nil when there is no such note, or it is not here yet.
+    static func next(_ state: SyncState,notes: Set<String> = []) -> Data? {
+        guard let key = try? key(state,state.salt), let next = note(state.salt,key:key,notes:notes).next, next != state.salt else { return nil }
         return next
     }
-    // Two devices changed the same key at about the same time, and the note of the other one came first. The salt of
-    // that key, which this device takes in place of its own, so that both end with one. nil: no such note.
-    static func lost(_ state: SyncState) -> Data? {
+    // Two devices changed the same key at about the same time, and iCloud kept the note of the other one in its place. The
+    // salt of that key, which this device takes in place of its own, so that both end with one. nil: no such note.
+    static func lost(_ state: SyncState,notes: Set<String> = []) -> Data? {
         for old in state.earlier ?? [] where old.changedHere == true {
-            let url = folder.note(old.salt)
-            guard here(url), let data = try? readLimited(url), let next = KeyNote.open(data,key:SymmetricKey(data:old.key)), !state.knows(next) else { continue }
-            return next
+            if let next = note(old.salt,key:SymmetricKey(data:old.key),notes:notes).next, !state.knows(next) { return next }
         }
         return nil
     }
@@ -309,6 +366,9 @@ extension Cloud {
     #if TESTING
     // Tests: another device writes its note between this device's look and its write.
     nonisolated(unsafe) static var beforeNote: ((URL) -> Void)?
+    // Tests: what iCloud says about a key note here, which a scratch folder cannot say: whether this copy is iCloud's
+    // newest, and whether it has left this device. See T-470.
+    nonisolated(unsafe) static var noteFacts: ((URL) -> (current: Bool?,sent: Bool?))?      // nil: iCloud says nothing
     #endif
     private static func noteChanges(_ state: SyncState) throws {
         for old in state.earlier ?? [] where old.changedHere == true {
@@ -316,6 +376,9 @@ extension Cloud {
             // A note that names another key is never overwritten: that one came first, and this device takes it, see lost.
             if let data = try? readLimited(url), KeyNote.open(data,key:key) != nil { continue }
             if FileManager.default.fileExists(atPath:url.deletingLastPathComponent().appendingPathComponent("."+url.lastPathComponent+".icloud").path) { fetch(url); continue }
+            // Nor where iCloud already made a double of one: then a note is on its way to this place.
+            let doubles = doubles("Keys/"+url.lastPathComponent,[])
+            if !doubles.isEmpty { doubles.forEach { fetch(folder.url.appendingPathComponent($0)) }; continue }
             try FileManager.default.createDirectory(at:folder.keys,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
             #if TESTING
             beforeNote?(url)
@@ -345,24 +408,29 @@ extension Cloud {
     }
     // Whether the keys this one replaced are needed no more: this device's own file and daily copies are locked
     // with this one, and no device file in iCloud, also none that is still on its way, with one of them.
-    static func settled(_ state: SyncState,listed: Set<String> = []) -> Bool {
+    static func settled(_ state: SyncState,listed: Set<String> = [],notes: Set<String> = []) -> Bool {
         let old = state.earlierSalts
         guard !old.isEmpty else { return true }
         guard salt(folder.file(state.device)) == state.salt else { return false }
-        // A key changed here is settled only once its note names this key: another device may have changed it at the
-        // same time, and then this one has to take that key (lost) and needs the old one to read the note.
+        // A key changed here is settled only once its note names this key and is sure of itself (iCloud's newest, sent, no
+        // double): another device may have changed it at the same time, iCloud may still put that device's note in the place,
+        // and then this one has to take that key (lost) and needs the old one to read the note.
         for old in state.earlier ?? [] where old.changedHere == true {
-            let url = folder.note(old.salt)
-            guard here(url), let data = try? readLimited(url), KeyNote.open(data,key:SymmetricKey(data:old.key)) == state.salt else { return false }
+            let look = note(old.salt,key:SymmetricKey(data:old.key),notes:notes)
+            guard look.sure, look.next == state.salt else { return false }
         }
         for url in folder.copies(state.device) {
             guard here(url) else { return false }
             if let salt = salt(url), old.contains(salt) { return false }
         }
+        // And only when every device file that iCloud lists, this device's own included and one only in iCloud's list too,
+        // is here, opens, and is sealed with this device's key. A file sealed with a key that is not this device's shows
+        // that another device changed the same key and may have won, whatever this device's note says: iCloud can call a
+        // note sent and single before its rename reaches this device. Only the files prove that the two keys became one.
+        guard let current = try? key(state,state.salt) else { return false }
         for name in Set(folder.top().compactMap(SyncFolder.deviceFile)).union(listed) {
             let url = folder.url.appendingPathComponent(name)
-            guard here(url) else { return false }
-            if let salt = salt(url), old.contains(salt) { return false }
+            guard here(url), salt(url) == state.salt, let data = try? readLimited(url), (try? Backup.openShared(data,key:current)) != nil else { return false }
         }
         return true
     }

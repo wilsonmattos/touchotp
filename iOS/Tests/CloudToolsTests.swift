@@ -62,7 +62,9 @@ private final class Lister: @unchecked Sendable {
     }
     var file: URL { folder.appendingPathComponent("vault.v1") }
     // Every step runs with this phone's own settings, as on its own device.
+    var sky: URL?                   // this device's own copy of iCloud, see T-470. nil: the one shared by every phone
     func act<T>(_ work: () async throws -> T) async rethrows -> T {
+        if let sky { Cloud.scratch = sky }
         for k in flags { UserDefaults.standard.set(settings[k],forKey:k) }
         defer { for k in flags { settings[k] = UserDefaults.standard.object(forKey:k); UserDefaults.standard.removeObject(forKey:k) } }
         return try await work()
@@ -519,7 +521,146 @@ enum CloudToolsTests { @MainActor static func run() async {
         try expect(there.accounts.map(\.site).sorted() == ["Cedar","Harbor"],"the change saved meanwhile never reached iCloud: \(there.accounts.map(\.site))")
         _ = folder
     }
+
+    await test("T-470 two devices that wrote a key note before iCloud had either one: none forgets the old key while its note is not iCloud's newest, has not left the device or has a double; the note in its place wins, and both end on it") {
+        defer { Cloud.noteFacts = nil }
+        _ = try fresh()
+        let shelf = Shelf(), a = try Phone("A",shelf), b = try Phone("B",shelf)
+        a.sky = try scratchFolder(); b.sky = try scratchFolder()
+        // What iCloud says about a note on each device. Each device sees its own copy of iCloud; the test carries the rest.
+        let facts = NoteFacts()
+        Cloud.noteFacts = { url in facts.of(url) }
+        @MainActor func carry(_ from: Phone,_ to: Phone) throws {
+            let fm = FileManager.default
+            for (path,data) in try contents(from.sky!) where !path.hasPrefix("Keys/") {
+                let (source,target) = (from.sky!.appendingPathComponent(path),to.sky!.appendingPathComponent(path))
+                if (try? Data(contentsOf:target)) == data { continue }
+                let date = (try fm.attributesOfItem(atPath:source.path))[.modificationDate] as! Date
+                if let there = (try? fm.attributesOfItem(atPath:target.path))?[.modificationDate] as? Date, there >= date { continue }
+                try fm.createDirectory(at:target.deletingLastPathComponent(),withIntermediateDirectories:true)
+                try data.write(to:target)
+                try fm.setAttributes([.modificationDate:date],ofItemAtPath:target.path)
+            }
+        }
+        @MainActor func rounds(_ n: Int) async throws { for _ in 0..<n { await a.refresh(); try carry(a,b); try carry(b,a); await b.refresh(); try carry(b,a); try carry(a,b) } }
+        @MainActor func keepsOld(_ phone: Phone) throws -> Bool { let s = try phone.state()!; return s.salt == oldSalt || s.earlierSalts.contains(oldSalt) }
+        @MainActor func named(_ phone: Phone,_ path: String) -> Data? { (try? Data(contentsOf:phone.sky!.appendingPathComponent(path))).flatMap { KeyNote.open($0,key:SymmetricKey(data:oldKey)) } }
+        for (phone,site) in [(a,"Harbor"),(b,"Juniper")] { try await phone.open(); try await phone.add(site); try await phone.connect(oldState()); try carry(phone,phone === a ? b : a) }
+        try await rounds(3)
+        let (sa,sb) = (await a.sites(),await b.sites())
+        try expect(sa == ["Harbor","Juniper"] && sb == sa,"the two devices did not come together: \(sa) \(sb)")
+        // Both change the key, and neither note has left its device: each finds no note and writes its own.
+        let note = "Keys/"+Cloud.folder.note(oldSalt).lastPathComponent, double = note+" 2"
+        facts.set(a,note,sent:false); facts.set(b,note,sent:false)
+        // Each finishes sending inside its own turn: every phone here has its own copy of iCloud.
+        let ka = try await a.act { let k = try await a.vault.changeKey(); await a.vault.finishSending(); return k }
+        let kb = try await b.act { let k = try await b.vault.changeKey(); await b.vault.finishSending(); return k }
+        try await rounds(4)
+        let (newA,newB) = (try a.state()!.salt,try b.state()!.salt)
+        try expect(named(a,note) == newA && named(b,note) == newB,"each device did not write its own note")
+        try expect(try keepsOld(a) && keepsOld(b),"a device forgot the old key while its own note had not left it")
+        // iCloud has b's note and has not brought it to a yet: a's is not the newest, so it is not trusted.
+        facts.set(a,note,sent:true,current:false); try await rounds(3)
+        try expect(try keepsOld(a),"a note that is not iCloud's newest was trusted")
+        // iCloud kept b's note in its place and made a double of a's, on both sides; a's iCloud list still names the double after a removed it.
+        let (mineA,mineB) = (try Data(contentsOf:a.sky!.appendingPathComponent(note)),try Data(contentsOf:b.sky!.appendingPathComponent(note)))
+        try mineB.write(to:a.sky!.appendingPathComponent(note)); try mineA.write(to:a.sky!.appendingPathComponent(double)); try mineA.write(to:b.sky!.appendingPathComponent(double))
+        facts.set(a,note,sent:true,current:true); a.lister.list([double])
+        try await rounds(3)
+        try expect(try a.state()!.password == kb && named(a,note) == newB,"the device whose note became the double did not follow the one in its place")
+        try expect(try keepsOld(a) && keepsOld(b),"a device forgot the old key while its note had a double")
+        try expect(!FileManager.default.fileExists(atPath:a.sky!.appendingPathComponent(double).path) && FileManager.default.fileExists(atPath:b.sky!.appendingPathComponent(double).path),
+                   "a double was kept where the note in its place is newest and sent, or removed where it had not left the device")
+        // iCloud is done: one note on both sides, naming b's key.
+        a.lister.list([]); facts.set(b,note,sent:true)
+        try await rounds(5)
+        for phone in [a,b] {
+            let all = try contents(phone.sky!)
+            let keys = all.keys.filter { $0.hasPrefix("Keys/") }
+            try expect(keys == [note] && named(phone,note) == newB,"\(phone.name) sees \(keys.sorted())")
+            let locked = all.filter { $0.key.hasSuffix(SyncFolder.suffix) }.compactMapValues(Backup.salt)
+            try expect(!locked.isEmpty && locked.values.allSatisfy { $0 == newB },"\(phone.name): not all sealed with the key that won: \(locked.filter { $0.value != newB }.keys.sorted())")
+            let (state,sites) = (try phone.state()!,await phone.sites())
+            try expect(state.password == kb && state.earlier == nil && sites == ["Harbor","Juniper"],"\(phone.name): \(sites), \(state.earlier?.count ?? 0) old keys")
+        }
+        _ = ka
+    }
+
+    // Two devices, each with its own copy of iCloud, that both changed the key from the old one. Each wrote its own note and
+    // sealed its files again; iCloud has not renamed either note yet. Shared by T-471 and T-472.
+    @MainActor func splitPair() async throws -> (a: Phone,b: Phone,facts: NoteFacts,note: String,carry: (Phone,Phone) throws -> Void) {
+        _ = try fresh()
+        let shelf = Shelf(), a = try Phone("A",shelf), b = try Phone("B",shelf)
+        a.sky = try scratchFolder(); b.sky = try scratchFolder()
+        let facts = NoteFacts()
+        Cloud.noteFacts = { url in facts.of(url) }
+        @MainActor func carry(_ from: Phone,_ to: Phone) throws {
+            let fm = FileManager.default
+            for (path,data) in try contents(from.sky!) where !path.hasPrefix("Keys/") {
+                let (source,target) = (from.sky!.appendingPathComponent(path),to.sky!.appendingPathComponent(path))
+                if (try? Data(contentsOf:target)) == data { continue }
+                let date = (try fm.attributesOfItem(atPath:source.path))[.modificationDate] as! Date
+                if let there = (try? fm.attributesOfItem(atPath:target.path))?[.modificationDate] as? Date, there >= date { continue }
+                try fm.createDirectory(at:target.deletingLastPathComponent(),withIntermediateDirectories:true)
+                try data.write(to:target)
+                try fm.setAttributes([.modificationDate:date],ofItemAtPath:target.path)
+            }
+        }
+        for (phone,site) in [(a,"Harbor"),(b,"Juniper")] { try await phone.open(); try await phone.add(site); try await phone.connect(oldState()); try carry(phone,phone === a ? b : a) }
+        for _ in 0..<3 { await a.refresh(); try carry(a,b); await b.refresh(); try carry(b,a) }
+        let note = "Keys/"+Cloud.folder.note(oldSalt).lastPathComponent
+        _ = try await a.act { let k = try await a.vault.changeKey(); await a.vault.finishSending(); return k }
+        _ = try await b.act { let k = try await b.vault.changeKey(); await b.vault.finishSending(); return k }
+        return (a,b,facts,note,carry)
+    }
+
+    await test("T-471 a note that looks sent and single before iCloud's rename arrives does not let a device forget the old key while another device file is on another key") {
+        defer { Cloud.noteFacts = nil }
+        let (a,b,_,note,carry) = try await splitPair()
+        let (newA,newB) = (try a.state()!.salt,try b.state()!.salt)
+        // On a, its own note is in the place, iCloud calls it newest and sent, and no double shows yet. But b's file, carried
+        // here, is sealed with b's key: the two keys have not become one.
+        try carry(b,a)
+        for _ in 0..<3 { await a.refresh() }
+        let bFile = try contents(a.sky!).filter { $0.key == (try? b.own().lastPathComponent) }.values.first.flatMap(Backup.salt)
+        try expect(bFile == newB,"b's file did not reach a, so this proves nothing")
+        try expect(try a.state()!.earlierSalts.contains(oldSalt),"a forgot the old key while a device file is sealed with another key")
+        // iCloud's rename arrives: b's note is in the place on a. a follows it, and in the end both are on b's key.
+        try Data(contentsOf:b.sky!.appendingPathComponent(note)).write(to:a.sky!.appendingPathComponent(note))
+        for _ in 0..<5 { await a.refresh(); try carry(a,b); await b.refresh(); try carry(b,a) }
+        for phone in [a,b] {
+            let state = try phone.state()!
+            try expect(state.salt == newB && state.earlier == nil,"\(phone.name) is on \(state.salt == newA ? "a's" : "another") key with \(state.earlier?.count ?? 0) old keys")
+        }
+    }
+
+    await test("T-472 a note whose state iCloud does not give is read and followed, but never lets a device forget the old key, and its doubles stay") {
+        defer { Cloud.noteFacts = nil }
+        let (a,b,facts,note,carry) = try await splitPair()
+        let newB = try b.state()!.salt
+        // iCloud kept b's note in the place, on both sides, and made a double of a's on a. iCloud says nothing of either state on a.
+        let double = note+" 2"
+        try Data(contentsOf:a.sky!.appendingPathComponent(note)).write(to:a.sky!.appendingPathComponent(double))
+        try Data(contentsOf:b.sky!.appendingPathComponent(note)).write(to:a.sky!.appendingPathComponent(note))
+        facts.set(a,note,sent:nil,current:nil)
+        for _ in 0..<3 { await a.refresh(); try carry(a,b); await b.refresh(); try carry(b,a) }
+        try expect(try a.state()!.salt == newB,"a did not follow the note in the place when iCloud said nothing of it")
+        try expect(try a.state()!.earlierSalts.contains(oldSalt),"a forgot the old key on a note whose state iCloud does not give")
+        try expect(FileManager.default.fileExists(atPath:a.sky!.appendingPathComponent(double).path),"a double was removed on a note whose state iCloud does not give")
+        // The same with only the upload state missing.
+        facts.set(a,note,sent:nil,current:true)
+        for _ in 0..<3 { await a.refresh(); try carry(a,b); await b.refresh(); try carry(b,a) }
+        try expect(try a.state()!.earlierSalts.contains(oldSalt) && FileManager.default.fileExists(atPath:a.sky!.appendingPathComponent(double).path),"a trusted a note whose upload state iCloud does not give")
+    }
 } }
+
+// What iCloud says about a key note on one device: whether the copy here is its newest, and whether it has left the device.
+private final class NoteFacts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var facts: [String:(current: Bool?,sent: Bool?)] = [:]
+    @MainActor func set(_ phone: Phone,_ path: String,sent: Bool?,current: Bool? = true) { let key = phone.sky!.appendingPathComponent(path).standardizedFileURL.path; lock.withLock { facts[key] = (current,sent) } }
+    func of(_ url: URL) -> (current: Bool?,sent: Bool?) { lock.withLock { facts[url.standardizedFileURL.path] ?? (true,true) } }
+}
 
 // The real iCloud of a test phone, whose first answer to settled waits until the test lets it go.
 private final class SlowSettle: CloudService, @unchecked Sendable {
