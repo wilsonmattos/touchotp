@@ -165,7 +165,7 @@ enum TrashStep { case putBack(UUID), erase(Set<UUID>) }
     NSApp.activate(ignoringOtherApps:true)
     // Without a vault there is nothing to unlock.
     var session: Session?
-    do { session = try visit.map(\.session) ?? (Session.exists ? Session(reason:"Open the Trash in TouchOTP") : nil) }
+    do { session = try visit.map(\.session) ?? (Session.exists ? Session(reason:"open the Trash") : nil) }
     catch { if VisitLock.locked { return nil }; throw error }
     if VisitLock.locked { return nil }
     Session.moved = []          // they are on the screen now

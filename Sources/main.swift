@@ -1,7 +1,7 @@
 import AppKit
 import Darwin
 
-let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+let appVersion = AppVersion.shown            // "2.5.0 (2026122001)", see Sources/AppVersion.swift
 let usage = """
 TouchOTP \(appVersion)
   otp [words ...]       Search all fields and choose an account
@@ -92,6 +92,7 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
         updateItem?.title = version.map { "Update to \($0)…" } ?? "Check for Updates…"
         status?.button?.image = NSImage(systemSymbolName:version == nil ? "lock.shield" : "lock.shield.fill",
                                         accessibilityDescription:version == nil ? "TouchOTP" : "TouchOTP, update available")
+        DockIcon.badge()
     }
     // With a window open, the answer comes once that is closed.
     @objc func checkForUpdates() {

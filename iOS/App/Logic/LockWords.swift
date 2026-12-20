@@ -40,8 +40,8 @@ extension LockProblem {
         case .notNow: return ("Your accounts did not open","Nothing was changed. Try again. If it keeps happening, restart this \(Device.name).")
         case .faceUnread: return ("Your accounts did not open","Nothing was changed. Try again.")
         // Whoever added a face or a finger reads this too. So it does not say where on this device to look.
-        case .newFace: return ("\(unlockName) changed on this \(Device.name)","Enter your TouchOTP backup password once. \(Device.showsPassword) An \(Device.system) update can also cause this.")
-        case .newFaceWaits(let minutes): return ("\(unlockName) changed on this \(Device.name)","iCloud is off here, so there is no backup password to ask for. To protect your codes, TouchOTP opens in \(minutes == 1 ? "1 minute" : "\(minutes) minutes"). Nothing is lost.")
+        case .newFace: return ("\(unlockName) changed on this \(Device.name)","Enter your TouchOTP Recovery Key once. \(Device.showsPassword) An \(Device.system) update can also cause this.")
+        case .newFaceWaits(let minutes): return ("\(unlockName) changed on this \(Device.name)","iCloud is off here, so there is no Recovery Key to ask for. To protect your codes, TouchOTP opens in \(minutes == 1 ? "1 minute" : "\(minutes) minutes"). Nothing is lost.")
         }
     }
     var step: LockStep {
@@ -53,7 +53,7 @@ extension LockProblem {
         }
     }
     // Gives up the accounts on this phone, so it is never the first button and always asks.
-    var mayStartAgain: Bool { self == .unopenable || self == .notNow || self == .newFace }
+    var mayStartAgain: Bool { self == .unopenable || self == .newFace }
     // What helps on a page that has its own button for trying again. nil: nothing else does.
     var wayOut: LockStep? { step == .settings || step == .passcode ? step : nil }
     // The same on this device. TouchOTP's page in Settings has a switch for Face ID and none for Touch ID.

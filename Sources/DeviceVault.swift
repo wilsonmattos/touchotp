@@ -38,6 +38,31 @@ struct DeviceFile: Codable {
 }
 
 enum DeviceVault {
+    // Every access rule of a key is in this file, and the build checks allow exactly these two (iOS/check.sh pin).
+    // The device key: only a face or a finger. Without .devicePasscode or .userPresence the passcode opens nothing.
+    static func access() throws -> SecAccessControl {
+        var error: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(nil,kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            [.privateKeyUsage,.biometryAny],&error) else {
+            _ = error?.takeRetainedValue()
+            throw Problem("Unable to enforce biometric access.")
+        }
+        return access
+    }
+    // The key of the Access PIN: only with that PIN, and only while this device has a passcode. No face, no finger,
+    // and never the device passcode itself, see AccessPin.swift.
+    static func pinAccess() throws -> SecAccessControl {
+        var error: Unmanaged<CFError>?
+        guard let rule = SecAccessControlCreateWithFlags(nil,kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,[.privateKeyUsage,.applicationPassword],&error) else {
+            _ = error?.takeRetainedValue()
+            throw Problem("The Access PIN could not be set on this device. Nothing was changed.")
+        }
+        return rule
+    }
+    // The Access PIN key itself, made here beside its rule. The PIN reaches the chip through the context.
+    static func pinKey(_ ctx: LAContext) throws -> SecureEnclave.P256.KeyAgreement.PrivateKey {
+        try SecureEnclave.P256.KeyAgreement.PrivateKey(compactRepresentable:false,accessControl:pinAccess(),authenticationContext:ctx)
+    }
     // Opens the file, or makes a new device key when there is none. Nothing is
     // written here. The context decides how the person is asked.
     static func open(_ file: URL,create: Bool,context ctx: LAContext) throws -> (bytes: Data?,envelope: DeviceFile,key: SymmetricKey) {
@@ -55,13 +80,7 @@ enum DeviceVault {
             bytes = raw
             device = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation:env.wrapped,authenticationContext:ctx)
         } else {
-            var error: Unmanaged<CFError>?
-            guard let access = SecAccessControlCreateWithFlags(nil,kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-                [.privateKeyUsage,.biometryAny],&error) else {
-                _ = error?.takeRetainedValue()
-                throw Problem("Unable to enforce biometric access.")
-            }
-            device = try SecureEnclave.P256.KeyAgreement.PrivateKey(compactRepresentable:false,accessControl:access,authenticationContext:ctx)
+            device = try SecureEnclave.P256.KeyAgreement.PrivateKey(compactRepresentable:false,accessControl:access(),authenticationContext:ctx)
             let peer = P256.KeyAgreement.PrivateKey().publicKey.x963Representation
             env = DeviceFile(version:1,wrapped:device.dataRepresentation,peer:peer,box:Data())
             bytes = nil

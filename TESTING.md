@@ -68,7 +68,7 @@ The portable checks cover the trash rules: 30 days, wrong clocks, deleting on on
 GitHub runs the first two of these for every pull request.
 
 - `bash iOS/test.sh` runs the app's logic on a Mac without a phone: locking, the vault file, iCloud, adding accounts, the Trash and the Face ID check. Every test has a number, and `bash iOS/test.sh T-137` runs only the ones with that number.
-- `bash iOS/check.sh` compiles the app for a real iPhone without signing it. It also checks that the release build has no demo accounts, that no screen uses red, and that Apple's privacy list is complete.
+- `bash iOS/check.sh` compiles the app for a real iPhone without signing it. It also checks that the release build has no demo accounts, that no screen uses red, that Apple's privacy list is complete, that the Mac app and the iPhone app have one version (`version`), and that build numbers follow their rules, on made-up data (`number`).
 - `bash iOS/sim.sh shot <accounts> <screen> [dark] [big]` takes a picture in the simulator, for example `shot trash trash dark`. A picture proves nothing until somebody has looked at it.
 
 The simulator has no security chip, no camera and no real iCloud. So these need a signed build on a real iPhone. Use demo accounts.
@@ -80,8 +80,29 @@ The simulator has no security chip, no camera and no real iCloud. So these need 
 5. Choose **Show setup QR**. It asks for Face ID again and hides after 30 seconds, and when you leave the app or record the screen.
 6. Turn iCloud on with a Mac that already uses it. The accounts of both must be on both. Then go through **On two devices with iCloud on** above, with the iPhone as one of them.
 7. Turn on Airplane Mode. Codes still work. Edit an account, then go online and open the app again. The change reaches the Mac.
-8. Add another face in the iPhone's settings. TouchOTP must ask for the backup password and must not open with a wrong one. With the right one it opens, and does not ask again. Repeat with iCloud off: it opens after one hour. Remove the extra face afterward.
+8. Add another face in the iPhone's settings. TouchOTP must ask for the Recovery Key and must not open with a wrong one. With the right one it opens, and does not ask again. Repeat with iCloud off: it opens after one hour. Remove the extra face afterward.
 9. Set the largest text size. Every button can be reached, and no code is cut off.
+
+## Access PIN
+
+`bash iOS/test.sh T-440` to `T-448` check the rules on a Mac with a stand-in chip and Keychain, and `bash iOS/check.sh pin` reads the key rules. Only a real device shows that the chip itself takes the PIN. Use demo accounts, and a PIN you use nowhere else.
+
+**iPhone (and iPad)**
+
+1. Set an Access PIN in **Settings → Access PIN**. Face ID or Touch ID is asked once more before it is kept.
+2. Lock the app and open it again. Cancel Face ID. **Use Access PIN** appears below **Unlock**. Enter the PIN: the codes open without Face ID.
+3. Lock again, cancel Face ID, and enter a wrong PIN 5 times. TouchOTP says to wait 1 minute, and no field is shown during the wait. Then enter the right PIN: it opens, and the count starts again.
+4. Cancel Face ID and try your iPhone passcode as the PIN. It must not open.
+5. Turn the Access PIN off in Settings. Cancel Face ID: **Use Access PIN** is gone.
+
+**Mac**
+
+1. Open **Settings**, choose **Set Up…** beside **Access PIN**, enter a PIN twice and use Touch ID.
+2. Open the vault and cancel Touch ID. The **Access PIN** window opens. Enter the PIN: the vault opens.
+3. Open the vault again, cancel Touch ID, and choose **Cancel** in the PIN window. Nothing opens and no message appears.
+4. Choose **Turn Off** beside **Access PIN**. Cancel Touch ID once more: no PIN window opens.
+
+A copy built from the source cannot keep the PIN, because it is not signed for the Mac's own Keychain. The row is not shown there.
 
 ## Login matching in 1.3
 
@@ -116,7 +137,7 @@ Choose Show setup QR and cancel the second Touch ID prompt. No QR should appear.
 4. Use `otp demo`. Confirm one fingerprint prompt before showing results. Select with Return, watch the countdown and wait for a code change. The clipboard must remain unchanged until a second Return. Check that copying ordinary text afterward prevents cleanup from clearing the newer clipboard.
 5. Open https://example.org in Safari or Chrome. Press Control–Option–O and grant Automation for that browser. Confirm the demo appears. Repeat on https://example.com and verify the scoped results are empty. Test Search all, the keyboard and closing on focus loss. Test a denied permission or an unsupported browser.
 6. Test editing and searching the username, site name, URL, tags and notes. Add two accounts for one hostname with different keys to exercise the chooser. Confirm closing and reopening requires a new biometric prompt.
-7. Export a test backup. Import with an incorrect password first. Verify that no records change. Import on the other Mac with the right password, compare codes and check that repeating the import adds no duplicates. Test a conflict by editing metadata first. Check that the original entry survives.
+7. Export a test backup. Import with an incorrect File Password first. Verify that no records change. Import on the other Mac with the right File Password, compare codes and check that repeating the import adds no duplicates. Test a conflict by editing metadata first. Check that the original entry survives.
 8. When satisfied, remove disposable records. Pilot a low-risk account with its recovery method available. Do not depend solely on this build for access.
 
 If a build or device check fails, preserve the error text, macOS version and output of `xcrun swiftc --version`. Never share your setup QR, backup file, password, recovery codes, or screenshots containing active credentials.

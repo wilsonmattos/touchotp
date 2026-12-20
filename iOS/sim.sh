@@ -1,8 +1,8 @@
 #!/bin/bash
 # Runs the iPhone and iPad app with made-up accounts in the simulator, without its window.
 #   bash iOS/sim.sh build
-#   bash iOS/sim.sh shot <scenario> <screen> [dark] [big] [touch] [hidden] [wait=N] [look=Dark] [device='iPhone 17e']
-#                                               touch: with Touch ID, as most iPads have; hidden: with Hide codes on
+#   bash iOS/sim.sh shot <scenario> <screen> [dark] [big] [touch] [hidden] [pin] [wait=N] [look=Dark] [device='iPhone 17e']
+#                                               touch: with Touch ID, as most iPads have; hidden: with Hide codes on; pin: an Access PIN is set
 #   bash iOS/sim.sh ipad                        the iPad's pictures, on the largest and the smallest one
 #   bash iOS/sim.sh link                        the app receives a setup link
 #   bash iOS/sim.sh start <scenario> <screen> [device=NAME]   leave it running
@@ -98,6 +98,7 @@ shot() {
         big) big=1; name+=-big ;;
         touch) more+=(-touch YES); name+=-touch ;;
         hidden) more+=(-hideCodes YES); name+=-hidden ;;
+        pin) more+=(-pin YES); name+=-pin ;;
         wait=*) wait="${word#wait=}"; name+="-wait$wait" ;;
         look=*) more+=(-look "${word#look=}"); name+="-look${word#look=}" ;;
         device=*) model="${word#device=}"; name+="-$(printf %s "$model" | tr ' ' '_')" ;;

@@ -1,13 +1,15 @@
 #!/bin/bash
 # Makes the iPhone app for TestFlight from the last commit.
-#   bash iOS/archive.sh                   a signed build in dist/ios/<version>; sends nothing
+#   bash iOS/archive.sh                   a signed build in dist/ios/<version>-<build>; sends nothing
 #   bash iOS/archive.sh unsigned          the same build without signing, to try it; keeps nothing
-#   bash iOS/archive.sh check <version>   looks at a finished build again
+#   bash iOS/archive.sh check <name>      looks at a finished build again, such as 2.5.0-2026122001
 #   bash iOS/archive.sh upload            shows the builds that could be sent; sends nothing
-#   bash iOS/archive.sh upload <version>  sends that build to App Store Connect
-# The iPhone and the Mac app have one version: 2.0 from Resources/Info.plist plus
-# the number of commits, such as 2.0.35, and 35 is the build number. Apple takes
-# every version once, so a new upload needs a new commit.
+#   bash iOS/archive.sh upload <name>     sends that build to App Store Connect
+#   bash iOS/archive.sh version           says the version, the next build number and the commit
+# The iPhone and the Mac app have one version, such as 2.5.0, set by hand in Resources/Info.plist
+# (and MARKETING_VERSION, which iOS/check.sh version compares). The build number is the day and a
+# serial, such as 2026122001, see number.sh; the Mac app of the same commit gets the same one.
+# Apple takes every build number once, and only a higher one than before.
 #
 # Signing needs two things, and uploading needs two more. signing/ is not in git.
 #   an Apple Distribution certificate with its private key, in the Keychain
@@ -40,10 +42,11 @@ builds=dist/ios
 work="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/touchotp-archive.XXXXXXXX")" && pwd -P)"
 trap 'rm -rf "$work"' EXIT
 fail() { echo "FAILED $1" >&2; exit 1; }
-usage() { sed -n '3,7s/^# \{0,1\}//p' iOS/archive.sh >&2; exit 2; }
+usage() { sed -n '3,8s/^# \{0,1\}//p' iOS/archive.sh >&2; exit 2; }
 value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true; }     # nothing when it is missing
 part() { plutil -extract "$2" xml1 -o - "$1" 2>/dev/null || true; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+. ./number.sh
 
 xcode() {
     xcodebuild -version > "$work/xcode" 2>&1 || fail "Xcode is missing. Install it from the App Store and open it once."
@@ -122,9 +125,9 @@ archive() {         # archive <build settings…>
     # git ignores and no folder name from this Mac gets into the app.
     mkdir -p "$work/tree"
     git archive "$commit" iOS Sources | tar -x -C "$work/tree"
-    run "Building $version from commit ${commit:0:7}" xcodebuild archive \
+    run "Building $version ($build) from commit ${commit:0:7}" xcodebuild archive \
         -project "$work/tree/iOS/TouchOTP.xcodeproj" -scheme TouchOTP -configuration Release -destination 'generic/platform=iOS' \
-        -archivePath "$work/TouchOTP.xcarchive" -derivedDataPath "$work/derived" MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="${version##*.}" "$@" ${extra[@]+"${extra[@]}"}
+        -archivePath "$work/TouchOTP.xcarchive" -derivedDataPath "$work/derived" MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" TOUCHOTP_COMMIT="${commit:0:7}" "$@" ${extra[@]+"${extra[@]}"}
 }
 export_ipa() {
     local options="$work/export.plist"
@@ -141,13 +144,14 @@ export_ipa() {
 }
 
 # Everything that has to be true before Apple or a phone sees the app.
-examine() {         # examine <app> <dSYM> <version> <signed|unsigned>
+examine() {         # examine <app> <dSYM> <signed|unsigned>: $version, $build and $commit must be set
     local app="$1" symbols="$2/Contents/Resources/DWARF/TouchOTP" info="$1/Info.plist" file="$1/TouchOTP" key text
     [ -f "$info" ] && [ -f "$file" ] || fail "this is not the TouchOTP app."
     is() { [ "$(value "$info" "$1")" = "$2" ] || fail "$1 is \"$(value "$info" "$1")\" and should be \"$2\"."; }
     is CFBundleIdentifier "$id"
-    is CFBundleShortVersionString "$3"
-    is CFBundleVersion "${3##*.}"
+    is CFBundleShortVersionString "$version"
+    is CFBundleVersion "$build"
+    is TouchOTPCommit "${commit:0:7}"
     is CFBundleSupportedPlatforms:0 iPhoneOS
     # 1 is the iPhone and 2 the iPad.
     is UIDeviceFamily:0 1
@@ -176,8 +180,8 @@ examine() {         # examine <app> <dSYM> <version> <signed|unsigned>
     if grep -m 3 '/Us''ers/' "$work/strings" >&2; then fail "the app contains a folder name from this Mac."; fi
 
     privacy "$app/PrivacyInfo.xcprivacy"
-    rights "$app" "$4"
-    if [ "$4" = signed ]; then signature "$app"; fi
+    rights "$app" "$3"
+    if [ "$3" = signed ]; then signature "$app"; fi
 }
 # Apple does not accept an app that uses one of these and does not say why.
 privacy() {
@@ -238,27 +242,28 @@ signature() {
 }
 
 # The .ipa is what Apple gets, so the app is taken out of it and not out of the archive.
-examine_build() {   # examine_build <folder with the .ipa and the archive> <version>
+examine_build() {   # examine_build <folder with the .ipa and the archive>: $version, $build and $commit must be set
     local inside="$work/inside"
     mkdir -p "$inside"
     ditto -x -k "$1/TouchOTP.ipa" "$inside" || fail "TouchOTP.ipa cannot be opened."
-    examine "$inside/Payload/TouchOTP.app" "$1/TouchOTP.xcarchive/dSYMs/TouchOTP.app.dSYM" "$2" signed
+    examine "$inside/Payload/TouchOTP.app" "$1/TouchOTP.xcarchive/dSYMs/TouchOTP.app.dSYM" signed
 }
-find_build() {      # find_build <version>: sets $folder
-    [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
+find_build() {      # find_build <version>-<build>: sets $folder, $version, $build and $commit
+    [[ "$1" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)$ ]] || usage
+    version="${BASH_REMATCH[1]}"; build="${BASH_REMATCH[2]}"
     folder="$builds/$1"
     [ -f "$folder/TouchOTP.ipa" ] && [ -f "$folder/about.txt" ] || fail "there is no build $1 in $builds."
     [ "$(sed -n 's/^sha256  *//p' "$folder/about.txt")" = "$(shasum -a 256 < "$folder/TouchOTP.ipa" | cut -d' ' -f1)" ] ||
         fail "$folder/TouchOTP.ipa changed after it was made."
+    commit="$(sed -n 's/^commit  *//p' "$folder/about.txt")"
+    [ "$(sed -n 's/^build  *//p' "$folder/about.txt")" = "$build" ] && [ -n "$commit" ] || fail "$folder/about.txt does not name build $build and its commit."
 }
+# Looks at the commit and names the version, before anything on this Mac is asked or changed.
 start_build() {
-    local line
     xcode
     clean
     commit="$(git rev-parse HEAD)"
-    line="$(value Resources/Info.plist CFBundleShortVersionString)"     # install.sh makes the Mac app's version the same way
-    version="$line.$(git rev-list --count "$commit")"
-    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "\"$version\" is not a version. Resources/Info.plist must say something like 2.0."
+    version="$(project_version "$commit")"
 }
 
 make_signed() {
@@ -266,31 +271,35 @@ make_signed() {
     xcode
     signing
     start_build
-    folder="$builds/$version"
-    [ ! -e "$folder" ] || fail "$folder exists already. A new commit gives a new version; to make this one again, move that folder away first."
+    build="$(reserve_number "$commit" "$version" ios)"
+    folder="$builds/$version-$build"
+    [ ! -e "$folder" ] || fail "$folder exists already. Each build number is used once; to make this one again, move that folder away and its line out of dist/builds.txt first."
     install_profile
     archive CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$signer" PROVISIONING_PROFILE_SPECIFIER="$uuid"
     export_ipa
     mkdir -p "$work/done"
     mv "$work/TouchOTP.xcarchive" "$work/export/TouchOTP.ipa" "$work/done/"
-    examine_build "$work/done" "$version"
+    examine_build "$work/done"
     app="$work/inside/Payload/TouchOTP.app"
     {
         echo "app      TouchOTP for iPhone ($id)"
         echo "version  $version"
+        echo "build    $build"
         echo "commit   $commit"
         echo "branch   $(git rev-parse --abbrev-ref HEAD)"
         echo "sha256   $(shasum -a 256 < "$work/done/TouchOTP.ipa" | cut -d' ' -f1)"
     } > "$work/done/about.txt"
+    mkdir -p "$builds"
     mv "$work/done" "$folder"
     echo "ok     signed and checked, nothing sent: $folder/TouchOTP.ipa"
-    echo "To send it to Apple: bash iOS/archive.sh upload $version"
+    echo "To send it to Apple: bash iOS/archive.sh upload $version-$build"
 }
 make_unsigned() {
     start_build
+    build="$(trial_number "$commit")"
     archive CODE_SIGNING_ALLOWED=NO
-    examine "$work/TouchOTP.xcarchive/Products/Applications/TouchOTP.app" "$work/TouchOTP.xcarchive/dSYMs/TouchOTP.app.dSYM" "$version" unsigned
-    echo "ok     $version unsigned: it builds and passes every check that needs no signature. Nothing was kept."
+    examine "$work/TouchOTP.xcarchive/Products/Applications/TouchOTP.app" "$work/TouchOTP.xcarchive/dSYMs/TouchOTP.app.dSYM" unsigned
+    echo "ok     $version ($build) unsigned: it builds and passes every check that needs no signature. Nothing was kept."
 }
 list_builds() {
     local each any=""
@@ -301,7 +310,7 @@ list_builds() {
         echo
     done
     [ -n "$any" ] || fail "there is no signed build yet. Make one with: bash iOS/archive.sh"
-    echo "Nothing was sent. To send one: bash iOS/archive.sh upload <version>"
+    echo "Nothing was sent. To send one: bash iOS/archive.sh upload <version>-<build>"
 }
 setting() { sed -n "s/^$1  *//p" signing/upload.txt 2>/dev/null | head -1 | tr -d '[:space:]' || true; }
 # Writes the key where only this script and altool read it. Never to the screen
@@ -323,26 +332,26 @@ upload_key() {      # upload_key <service> <key ID>
 apple() {           # apple <path>
     printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -g -sS -f -m 60 -K - "https://api.appstoreconnect.apple.com$1"
 }
-# Apple would refuse a version that it has, but only after the whole upload.
-not_sent() {        # not_sent <version> <key ID> <issuer ID>
+# Apple would refuse a build number that it has, or one that is not higher than before, but only after the whole upload.
+not_sent() {        # not_sent <key ID> <issuer ID>: $build must be set
     local token app found
-    token="$(API_PRIVATE_KEYS_DIR="$work/upload" xcrun altool --generate-jwt --api-key "$2" --api-issuer "$3" 2>&1 | grep -Eo 'eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+' | head -1 || true)"
+    token="$(API_PRIVATE_KEYS_DIR="$work/upload" xcrun altool --generate-jwt --api-key "$1" --api-issuer "$2" 2>&1 | grep -Eo 'eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+' | head -1 || true)"
     app="$(apple "/v1/apps?filter[bundleId]=$id" | jq -r --arg id "$id" '.data[] | select(.attributes.bundleId == $id).id' || true)"
-    found="$(apple "/v1/apps/${app:-none}/buildUploads?filter[cfBundleShortVersionString]=$1&limit=200" |
-        jq -r --arg v "$1" '[.data[].attributes | select(.cfBundleShortVersionString == $v and .state.state != "FAILED")] | length' || true)"
-    [ -n "$found" ] || fail "App Store Connect did not say whether version $1 was sent before. Nothing was sent."
-    [ "$found" = 0 ] || fail "version $1 was sent before, and Apple takes every version once. Commit, then build again for a new version."
+    found="$(apple "/v1/apps/${app:-none}/buildUploads?limit=200" |
+        jq -r '[.data[].attributes | select(.state.state != "FAILED") | .cfBundleVersion | tonumber? // empty] | max // 0' || true)"
+    [ -n "$found" ] || fail "App Store Connect did not say which build numbers it has. Nothing was sent."
+    [ "$build" -gt "$found" ] || fail "build $build is not higher than build $found, which App Store Connect has already. Build again for a new number."
 }
 upload() {
     local service key issuer
     find_build "$1"
-    if grep -q '^sent ' "$folder/about.txt"; then fail "version $1 was sent before, and Apple takes every version once. Commit, then build again for a new version."; fi
+    if grep -q '^sent ' "$folder/about.txt"; then fail "build $1 was sent before, and Apple takes every build number once. Build again for a new number."; fi
     service="$(setting service)"; key="$(setting key)"; issuer="$(setting issuer)"
     [ -n "$service" ] && [[ "$key" =~ ^[A-Z0-9]+$ ]] && [[ "$issuer" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] ||
         fail "uploading is not set up on this Mac. signing/upload.txt must name the Keychain entry of the App Store Connect API key (service), its key ID (key) and the issuer ID (issuer)."
     upload_key "$service" "$key"
-    not_sent "$1" "$key" "$issuer"
-    examine_build "$folder" "$1"
+    not_sent "$key" "$issuer"
+    examine_build "$folder"
     echo "Sending this to App Store Connect, team $team:"
     cat "$folder/about.txt"
     ls -l "$folder/TouchOTP.ipa" | awk '{ printf "size     %.1f MB\n", $5 / 1000000 }'
@@ -356,7 +365,8 @@ upload() {
 case "$#:${1:-}" in
 0:) make_signed ;;
 1:unsigned) make_unsigned ;;
-2:check) find_build "$2"; examine_build "$folder" "$2"; echo "ok     check $2" ;;
+2:check) find_build "$2"; examine_build "$folder"; echo "ok     check $2" ;;
+1:version) commit="$(git rev-parse HEAD)"; version="$(project_version)"; build="$(next_number "$commit" "$version")"; echo "$version ($build) from commit ${commit:0:7}" ;;
 1:upload) list_builds ;;
 2:upload) upload "$2" ;;
 *) usage ;;

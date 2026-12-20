@@ -8,7 +8,11 @@ struct ConnectView: View {
     private var isSheet: Bool { model.sheet == .connect }
     var body: some View {
         CloudSteps {
-            EmptyView()
+            if let asks = model.cloud.asks {        // another device changed the Recovery Key, or started over
+                Text(asks == "over" ? "TouchOTP was started over on another device, with a new Recovery Key. Nothing was erased, and your accounts here are kept. Enter the new Recovery Key, and they come together with the others. On that device it is in Settings."
+                                    : "The Recovery Key was changed on another device. Enter the new one, and this \(Device.name) seals its files in iCloud again with it. Nothing is lost. On that device it is in Settings.")
+                    .font(.body.weight(.semibold)).multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
+            }
         } footer: {
             EmptyView()
         } connected: {
@@ -145,9 +149,9 @@ struct CloudSteps<Header: View, Footer: View>: View {
         case .needsPassword, .asksPassword:
             if !working {
                 BigPasteButton([.plainText]) { copied in
-                    run { try await model.connect(password:Pasted.password(in:copied)) }
+                    run { try await model.connect(password:Pasted.password(in:copied,called:"Recovery Key")) }
                 }
-                PasswordField(text:$now.typed,done:useTyped)
+                PasswordField(name:"Recovery Key",text:$now.typed,done:useTyped)
             }
             if working || !now.typed.trimmed.isEmpty {
                 BigButton("Connect",symbol:"icloud",busy:working,action:useTyped)
@@ -161,6 +165,7 @@ struct CloudSteps<Header: View, Footer: View>: View {
                 .contentShape(Rectangle())
                 .disabled(working || checking)
             }
+            if mayStartOver { StartOverLink(run:run) }
         case .nothing where searching:
             BigButton("Stop Looking",kind:.plain) { keepsLooking = false }
         case .nothing:
@@ -171,6 +176,11 @@ struct CloudSteps<Header: View, Footer: View>: View {
         }
     }
 
+    // Only on a device that is not connected and finds files that it cannot open. A connected one turns iCloud off first.
+    private var mayStartOver: Bool {
+        guard !working, !model.syncing else { return false }
+        switch finding { case .needsPassword(let n), .asksPassword(let n): return n > 0; default: return false }
+    }
     private func useTyped() {
         let typed = now.typed
         run { try await model.connect(password:typed) }

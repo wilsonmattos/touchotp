@@ -5,7 +5,7 @@ import Security
 
 // Somebody who has the phone and knows its passcode can add their own face in
 // Settings, and the vault's key opens for every enrolled face. So the app
-// remembers which enrollment it trusts, and asks for the backup password when
+// remembers which enrollment it trusts, and asks for the Recovery Key when
 // it changes. This check is in the app. It is not part of the key.
 
 // What is remembered. Two separate things, because a new vault belongs to
@@ -35,6 +35,9 @@ struct FaceStore: Sendable {
     var save: @Sendable (FaceRecord) -> Bool
     // Seconds, also while the phone sleeps. Starts again with the phone, and no setting moves it.
     var clock: @Sendable () -> TimeInterval = { TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW))/1e9 }
+    // The same as enrolled, also while Face ID cannot be used, as after too many tries. nil: the system gives none.
+    // Without it, enrolled. Only the Access PIN asks this, because it opens while Face ID is locked out.
+    var glimpse: (@Sendable () -> Data?)? = nil
     #if TESTING
     static let live = FaceStore(enrolled:{ Data("the only face".utf8) },load:{ nil },save:{ _ in true })
     #else
@@ -46,7 +49,12 @@ struct FaceStore: Sendable {
             throw problem.flatMap { LockProblem($0) } ?? .faceUnread
         }
         return ctx.domainState.biometry.stateHash ?? Data()     // only the faces, not a paired watch
-    },load:FaceItem.load,save:FaceItem.save)
+    },load:FaceItem.load,save:FaceItem.save,glimpse:{
+        let ctx = LAContext()
+        defer { ctx.invalidate() }
+        _ = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,error:nil)       // the state is empty before this, whatever it answers
+        return ctx.domainState.biometry.stateHash
+    })
     #endif
 }
 
@@ -82,7 +90,7 @@ private enum FaceItem {
 final class FaceGuard: @unchecked Sendable {
     enum Verdict: Equatable { case known, asksPassword, waits(TimeInterval) }
     static let delay: TimeInterval = 3600
-    static let wrong = "That is not the backup password of these accounts. Nothing was changed."
+    static let wrong = "That is not the Recovery Key of these accounts. Nothing was changed."
     static let live = FaceGuard(.live)
     private let store: FaceStore, lock = NSLock()
     private var unsaved: FaceRecord?        // the Keychain refused it, so it holds until the app ends
@@ -109,6 +117,41 @@ final class FaceGuard: @unchecked Sendable {
                 (known.vault,known.wait) = (now,nil)
                 keep(known)
                 return .known
+            }
+            known.wait = .init(face:now,since:time)
+            keep(known)
+            return .waits(Self.delay)
+        }
+    }
+    // Right after the Access PIN opened the vault. The PIN opens only after Face ID said no or could not ask, so
+    // asking for the Recovery Key after it would protect nothing more: with iCloud a right PIN trusts the new faces,
+    // as the Recovery Key does, but only for this vault, never for taking the Recovery Key from iCloud Keychain
+    // untyped. Without iCloud the hour stays as it is, and the PIN moves nothing: the next Face ID after the hour does.
+    // When the faces cannot be read at all, nothing is known to have changed, and the PIN alone opens. A record
+    // that cannot be read throws, as it does after Face ID: that is no first use, and it opens nothing.
+    func openedByPin(syncs: Bool) throws -> Verdict {
+        try lock.withLock {
+            // The record first: one that cannot be read stops the PIN as it stops Face ID, also when the faces cannot be read.
+            let saved = try record()
+            guard let now = store.glimpse.map({ $0() }) ?? (try? store.enrolled()), !now.isEmpty else {
+                // The faces cannot be read now, as during a lockout. An hour that already began without iCloud still runs.
+                guard !syncs, var known = saved, let wait = known.wait else { return .known }
+                let time = store.clock()
+                if wait.since <= time { let left = wait.since+Self.delay-time; return left > 0 ? .waits(left) : .known }
+                known.wait = .init(face:wait.face,since:time)        // a restart: the hour begins again
+                keep(known)
+                return .waits(Self.delay)
+            }
+            guard var known = saved, known.vault != now else { return .known }
+            if syncs {
+                (known.vault,known.wait) = (now,nil)
+                keep(known)
+                return .known
+            }
+            let time = store.clock()
+            if let wait = known.wait, wait.face == now, wait.since <= time {
+                let left = wait.since+Self.delay-time
+                return left > 0 ? .waits(left) : .known
             }
             known.wait = .init(face:now,since:time)
             keep(known)

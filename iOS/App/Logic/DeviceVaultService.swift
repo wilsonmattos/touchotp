@@ -67,11 +67,13 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
     static var usualFolder: URL { URL.applicationSupportDirectory.appendingPathComponent("TouchOTP",isDirectory:true) }
     let unlockName: String
     private let cloud: any CloudService, folder: URL, check: DeviceCheck, faces: FaceGuard
+    private let pins: PinGuard?                 // nil: no Access PIN on this device
     private let queue = DispatchQueue(label:"com.rapidcrush.touchotp.open",qos:.userInitiated)
     private let lock = NSLock()
     private weak var latest: PhoneVault?        // weak: dropping a visit has to drop its key
-    init(cloud: any CloudService,folder: URL = DeviceVaultService.usualFolder,check: DeviceCheck = .live,faces: FaceGuard = .live) {
+    init(cloud: any CloudService,folder: URL = DeviceVaultService.usualFolder,check: DeviceCheck = .live,faces: FaceGuard = .live,pins: PinGuard? = .live) {
         self.faces = faces
+        self.pins = pins
         self.cloud = cloud; self.folder = folder; self.check = check
         unlockName = check.name()
     }
@@ -90,12 +92,64 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
         }
         lock.withLock { latest = vault }
         let syncs = await vault.syncing()
-        switch try await ask({ try $0.opened(existed:existed,syncs:syncs) }) {
-        case .known: return vault
-        case .asksPassword: throw FaceChanged(gate:PhoneGate(vault:vault,faces:faces))
+        return try handOut(vault,await ask({ try $0.opened(existed:existed,syncs:syncs) }))
+    }
+    private func handOut(_ vault: PhoneVault,_ verdict: FaceGuard.Verdict) throws -> PhoneVault {
+        switch verdict {
+        case .known: pins?.opened(); return vault
+        case .asksPassword: throw FaceChanged(gate:PhoneGate(vault:vault,faces:faces,pins:pins))
         case .waits(let left): throw LockProblem.newFaceWaits(max(1,Int((left/60).rounded(.up))))
         }
     }
+
+    // The Access PIN. Every guess goes through the chip of this device, and is counted before it does.
+    var hasPin: Bool { pins != nil }
+    func pinState() async -> PinState {
+        guard let pins else { return .off }
+        return (try? await away { pins.state(self.header()) }) ?? .off
+    }
+    func open(pin: String) async throws -> any VaultSession {
+        guard let pins else { throw PinProblem.off }
+        let (header,key) = try await away { () -> (Data,SymmetricKey) in
+            guard let header = self.header() else { throw PinProblem.off }
+            return (header,try pins.open(pin,header:header))
+        }
+        let earlier = await lock.withLock({ latest })?.retire()
+        // The file is read again after the visit before was retired. It has to be the same vault.
+        let vault: PhoneVault
+        do {
+            vault = try await away { try self.read({ file in
+                let raw = try readLimited(file), envelope = try JSONDecoder().decode(DeviceFile.self,from:raw)
+                guard envelope.header == header else { throw LockProblem.notNow }
+                return (raw,envelope,key)
+            },after:earlier) }
+        } catch LockProblem.unopenable { throw LockProblem.notNow }        // never an offer to start again after a right PIN
+        lock.withLock { latest = vault }
+        // After the faces changed the PIN opens as the Recovery Key does, see FaceGuard.openedByPin. The hour without iCloud stays.
+        let syncs = await vault.syncing()
+        return try handOut(vault,await ask({ try $0.openedByPin(syncs:syncs) }))
+    }
+    func setPin(_ pin: String,for session: any VaultSession) async throws {
+        guard let pins else { throw Problem("An Access PIN is not available on this \(Device.name).") }
+        if let problem = PinGuard.problem(pin) { throw Problem(problem) }
+        guard let vault = session as? PhoneVault, lock.withLock({ latest === vault }) else { throw LockProblem.canceled }
+        guard exists else { throw Problem("Add an account first. Then you can set an Access PIN.") }
+        // The face or finger once more, so that whoever finds the app open cannot give it a PIN of their own.
+        let opener: DeviceCheck.Opener
+        do { opener = try await check.face("Set your Access PIN") } catch { throw LockProblem(error) ?? error }
+        guard try await ask({ try $0.stillKnown() }) else { throw LockProblem.newFace }
+        try await away {
+            guard self.exists else { throw LockProblem.notNow }
+            let (_,envelope,key) = try opener(self.file)
+            try pins.set(pin,key:key,header:envelope.header)
+        }
+    }
+    func turnOffPin() async throws {
+        guard let pins else { return }
+        try await away { try pins.turnOff() }
+    }
+    // Of the vault file on the disk, read without a key. nil: there is none, or it cannot be read now.
+    private func header() -> Data? { (try? readLimited(file)).flatMap { try? JSONDecoder().decode(DeviceFile.self,from:$0).header } }
     // The Keychain can be slow, and an odd answer from it must not open anything. It
     // says nothing about the vault either, so it must not offer to start again.
     private func ask<T>(_ question: @escaping (FaceGuard) throws -> T) async throws -> T {
@@ -111,6 +165,7 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
     func setAside() async throws {
         _ = await lock.withLock({ latest })?.retire()
         try await away { try self.rename() }
+        try? await away { try self.pins?.turnOff() }      // its PIN belongs to the vault that was set aside
     }
 
     private func read(_ opener: DeviceCheck.Opener,after earlier: Task<Void,Never>?) throws -> PhoneVault {
@@ -175,10 +230,11 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
 
 // The vault is open in here, and nobody gets it without its own password.
 private struct PhoneGate: VaultGate {
-    let vault: PhoneVault, faces: FaceGuard
+    let vault: PhoneVault, faces: FaceGuard, pins: PinGuard?
     func enter(_ password: String) async throws -> any VaultSession {
         guard let own = await vault.backupPassword(), samePassword(password,own) else { throw Problem(FaceGuard.wrong) }
         faces.proved(own)
+        pins?.opened()
         return vault
     }
 }

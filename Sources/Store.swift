@@ -4,6 +4,11 @@ import LocalAuthentication
 import Security
 import Darwin
 
+// Touch ID cannot be used right now: locked out, turned off or without fingers. The Access PIN may help then.
+struct TouchIDUnavailable: LocalizedError {
+    var errorDescription: String? { "Touch ID is unavailable. Check fingerprint enrollment or unlock the Mac and try again." }
+}
+
 // Only a device-wrapped key reference leaves the Secure Enclave. A new
 // context is created for each user operation. Never cache it in the menu bar.
 struct Session {
@@ -26,7 +31,7 @@ struct Session {
     static var moved: [TrashItem] = []
     private let shares: Bool   // false for the disposable vault in otp doctor
 
-    init(create: Bool = false, reason: String = "View your TouchOTP accounts", testDirectory: URL? = nil) throws {
+    init(create: Bool = false, reason: String = "open your vault", testDirectory: URL? = nil) throws {
         let fm = FileManager.default
         let dir = testDirectory ?? Self.directory
         try fm.createDirectory(at:dir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
@@ -41,9 +46,30 @@ struct Session {
         defer { ctx.invalidate() }
         var err: NSError?
         guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,error:&err), ctx.biometryType == .touchID else {
-            throw Problem("Touch ID is unavailable. Check fingerprint enrollment or unlock the Mac and try again.")
+            throw TouchIDUnavailable()
         }
         let (bytes,env,derived) = try DeviceVault.open(file,create:create,context:ctx)
+        // Touch ID opened it: the wrong tries of the Access PIN start again from nothing.
+        if testDirectory == nil, bytes != nil { PinGuard.live?.opened() }
+        try self.init(file:file,bytes:bytes,env:env,derived:derived,shares:testDirectory == nil)
+    }
+    // The Access PIN in place of Touch ID, see AccessPin.swift. Throws PinProblem for a PIN that does not open.
+    init(pin: String,with pins: PinGuard) throws {
+        let file = Self.directory.appendingPathComponent("vault.v1")
+        guard let header = Self.header else { throw PinProblem.off }
+        let key = try pins.open(pin,header:header)
+        let raw = try readLimited(file), env = try JSONDecoder().decode(DeviceFile.self,from:raw)
+        // The file is read again. It has to be the vault the PIN belongs to.
+        guard env.header == header else { throw Problem("Your vault did not open. Nothing was changed. Try again.") }
+        try self.init(file:file,bytes:raw,env:env,derived:key,shares:true)
+    }
+    // Of the vault file, read without a key. nil: there is none, or it cannot be read now.
+    static var header: Data? {
+        (try? readLimited(directory.appendingPathComponent("vault.v1"))).flatMap { try? JSONDecoder().decode(DeviceFile.self,from:$0).header }
+    }
+    // The vault is open. Both ways in go on from here.
+    private init(file: URL,bytes: Data?,env: DeviceFile,derived: SymmetricKey,shares: Bool) throws {
+        let testDirectory: URL? = shares ? nil : file.deletingLastPathComponent()
         // Go by what was read, not by the check above: a vault made in between must never look empty.
         var body = bytes == nil ? VaultBody(accounts:[],sync:nil) : try DeviceVault.read(file,envelope:env,key:derived)
         var current = bytes
@@ -53,15 +79,50 @@ struct Session {
         self.shares = testDirectory == nil
         let today = DeviceVault.time(beside:file)
         // Bring in changes from other Macs. Any problem leaves the accounts as they were. The 30 days end all the same.
-        if testDirectory == nil, let state = body.sync {
+        if testDirectory == nil, body.sync != nil, Cloud.copyGone() {
+            // The iCloud copy was deleted elsewhere. Every account and the Trash stay, nothing is written there,
+            // and iCloud is turned off here, so that the person decides whether a new iCloud copy begins.
+            if let saved = try? DeviceVault.write(Sync.alone(body),over:body,to:file,envelope:env,key:derived,expecting:bytes) {
+                (current,body) = saved
+                Cloud.note(enabled:false)
+                Cloud.note(gone:true)
+            }
+        } else if testDirectory == nil, let state = body.sync, let stop = Cloud.held(state) {
+            // Started over elsewhere, or not ready to tell: nothing is read or sent until that is solved.
+            Cloud.note(problem:stop)
+            if stop == CloudText.startedOver { Cloud.note(asks:"over") }
+            // The 30 days end all the same, in the files of this Mac only. Nothing is sent.
+            let tidy = Sync.tidied(body,now:today.now)
+            if tidy != body, let saved = try? DeviceVault.write(tidy,over:body,to:file,envelope:env,key:derived,expecting:current) { (current,body) = saved }
+        } else if testDirectory == nil, var state = body.sync {
+            // The Recovery Key was changed on another device. From iCloud Keychain it is taken at once, and this visit
+            // seals this Mac's files again with it. Without it the person is asked, and this Mac goes on with the old one.
+            // Also when this Mac changed it at the same time as another device, whose note came first (Cloud.lost).
+            let lost = Cloud.next(state) == nil ? Cloud.lost(state) : nil
+            if let next = Cloud.next(state) ?? lost {
+                if let found = CloudKey.find(salt:next), let key = try? Backup.derive(found.password,salt:found.salt).withUnsafeBytes({ Data($0) }) {
+                    var taken = body
+                    taken.sync = state.taking(password:found.password,salt:found.salt,key:key,changedHere:false)
+                    if let saved = try? DeviceVault.write(taken,over:body,to:file,envelope:env,key:derived,expecting:bytes) {
+                        (current,body) = saved
+                        state = body.sync!
+                        Cloud.note(asks:lost == nil ? nil : "both")
+                    }
+                } else { Cloud.note(asks:"changed") }
+            } else if Cloud.asks == "changed" { Cloud.note(asks:nil) }
             let merged = (try? Sync.merge(body,with:Cloud.others(state),now:today.now,opened:today.opened)) ?? Sync.tidied(body,now:today.now)
-            if merged != body, let saved = try? DeviceVault.write(merged,over:body,to:file,envelope:env,key:derived,expecting:bytes,keepPrevious:true) {
+            if merged != body, let saved = try? DeviceVault.write(merged,over:body,to:file,envelope:env,key:derived,expecting:current,keepPrevious:true) {
                 Self.moved += Sync.moved(body,saved.body,now:today.now)
                 (current,body) = saved
                 Cloud.push(body)
             // The last change never arrived, or the app ended before it was sent. Comparing needs no
             // note that could get lost too.
             } else if Cloud.problem != nil || !Cloud.holds(body) { Cloud.push(body) }
+            // The keys before this one go once no file in iCloud is locked with them.
+            if let now = body.sync, now.earlier != nil, Cloud.settled(now),
+               let saved = try? DeviceVault.write(VaultBody(accounts:body.accounts,sync:now.settled,trash:body.trash),over:body,to:file,envelope:env,key:derived,expecting:current) {
+                (current,body) = saved
+            }
         } else if bytes != nil {
             // Without iCloud only the 30 days can change something.
             let tidy = Sync.tidied(body,now:today.now)
@@ -72,6 +133,8 @@ struct Session {
         self.original = current
         self.body = body
     }
+    // A new Access PIN for this vault, kept in this Mac's Keychain. Only from a visit Touch ID has just opened.
+    func keepPin(_ pin: String,in pins: PinGuard) throws { try pins.set(pin,key:key,header:envelope.header) }
     // The same visit after a change. No second Touch ID.
     private init(_ last: Session,_ body: VaultBody,_ bytes: Data) {
         (url,original,envelope,key,self.body,shares) = (last.url,bytes,last.envelope,last.key,body,last.shares)
@@ -98,9 +161,74 @@ struct Session {
         CloudKey.share(mine)
         Cloud.push(saved)
     }
+    // This Mac's file says, as its last word, that iCloud is off here, so that another device may delete the
+    // iCloud copy. Without that word, for example offline, this Mac still counts there.
     func stopSync() throws {
+        if shares, let state = body.sync, Cloud.held(state) == nil { Cloud.push(body,leaving:true) }
         try DeviceVault.write(Sync.alone(body),over:body,to:url,envelope:envelope,key:key,expecting:original)
         Cloud.note(enabled:false)
+    }
+
+    // Change Recovery Key. The vault takes the new key first and keeps the old one, so every file in iCloud stays
+    // readable here at any moment. Then the note for the other devices, this Mac's daily copies and its own
+    // file, each sealed again. The old key goes once no file in iCloud is locked with it. Returns the new key.
+    func changeKey() throws -> (session: Session,password: String) {
+        guard let state = body.sync else { throw Problem("iCloud is off on this Mac.") }
+        if shares, let stop = Cloud.held(state) { throw Problem(stop) }
+        let password = Sync.newPassword(), salt = Sync.newSalt()
+        let key = try Backup.derive(password,salt:salt).withUnsafeBytes { Data($0) }
+        var next = body
+        next.sync = state.taking(password:password,salt:salt,key:key,changedHere:true)
+        var saved = try DeviceVault.write(next,over:body,to:url,envelope:envelope,key:self.key,expecting:original)
+        if shares {
+            CloudKey.shareChanged(saved.body.sync!)
+            Cloud.note(asks:nil)
+            Cloud.push(saved.body)
+            saved = (try? settle(saved)) ?? saved      // the key has switched: it is shown whatever this says. The next opening settles
+        }
+        return (Session(self,saved.body,saved.bytes),password)
+    }
+    // The new Recovery Key, entered after Change Recovery Key or Start Over on another device. It must open a file
+    // that this Mac's keys do not, and none that a Start Over set aside. The accounts here stay, and come together
+    // with the others as at any connection.
+    func takeKey(_ password: String) throws {
+        guard let state = body.sync else { throw Problem("iCloud is off on this Mac.") }
+        let typed = password.trimmed, over = Cloud.held(state) == CloudText.startedOver
+        let match = try Cloud.unlock(typed)
+        guard !state.knows(match.salt) else { throw Problem(CloudText.notNew) }
+        var mine = body
+        mine.sync = state.taking(password:typed,salt:match.salt,key:match.key,changedHere:false)
+        let now = time.now
+        let next = try Sync.merge(mine,with:Cloud.others(mine.sync!),now:now,joining:over)
+        let saved = try DeviceVault.write(next,over:body,to:url,envelope:envelope,key:key,expecting:original,keepPrevious:true)
+        Self.moved += Sync.moved(body,saved.body,now:now)
+        Cloud.note(asks:nil)
+        CloudKey.shareChanged(saved.body.sync!)
+        Cloud.push(saved.body)
+        _ = try? settle(saved)                      // the key has switched already. The next opening settles
+    }
+    private func settle(_ saved: (bytes: Data,body: VaultBody)) throws -> (bytes: Data,body: VaultBody) {
+        guard let state = saved.body.sync, state.earlier != nil, Cloud.settled(state) else { return saved }
+        return try DeviceVault.write(VaultBody(accounts:saved.body.accounts,sync:state.settled,trash:saved.body.trash),over:saved.body,to:url,envelope:envelope,key:key,expecting:saved.bytes)
+    }
+
+    // Delete the iCloud Copy, see "Deleting the iCloud copy" in Design/SYNC.md. This visit read iCloud just now.
+    func eraseCheck() -> EraseCheck {
+        guard let state = body.sync else { return EraseCheck(problem:"iCloud is off on this Mac.") }
+        guard Cloud.prepare() else { return EraseCheck(problem:CloudText.downloading) }
+        return Cloud.eraseCheck(state)
+    }
+    // Checks once more, leaves iCloud as Turn Off does, and only then erases. A refusal changes nothing. From
+    // then on this vault is never touched, and an end at any moment leaves iCloud partly erased with the
+    // Recovery Key still in iCloud Keychain. Settings then offers Delete the Rest, also after a restart.
+    func eraseCloud() throws -> Erased {
+        let check = eraseCheck()
+        guard check.mayErase else { throw Problem(check.problem ?? CloudText.stillUsed) }
+        guard body.sync != nil else { throw Problem("iCloud is off on this Mac.") }
+        try DeviceVault.write(Sync.alone(body),over:body,to:url,envelope:envelope,key:key,expecting:original)
+        Cloud.note(enabled:false)
+        Cloud.note(erasing:true)
+        return Cloud.eraseAll(forget:CloudKey.forgetAll)
     }
 }
 

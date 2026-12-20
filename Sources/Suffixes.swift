@@ -3,10 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // The Public Suffix List from https://publicsuffix.org/list/public_suffix_list.dat
-// VERSION: 2026-12-17_07-21-38_UTC
-// COMMIT: d55ac0cfb7319178f9a0fa26a12a5d259a553226
+// VERSION: 2026-12-18_13-31-53_UTC
+// COMMIT: 12c041cdee5e0c1f58bbb79e9b5bb8866d556023
 // Made by Design/suffixes.swift. Do not edit by hand. Comments are removed and names
-// are in A-label form. 10598 rules are text, 4 are kept as hashes (see the script).
+// are in A-label form. 10607 rules are text, 4 are kept as hashes (see the script).
 // This is the only file in TouchOTP under this license.
 
 let suffixRules = #"""
@@ -8222,6 +8222,7 @@ realm.cz
 hosting.agentlab.run
 ctfd.io
 crbts.app
+cutveysites.com
 cfolks.pl
 cyon.link
 cyon.site
@@ -9399,7 +9400,9 @@ ip.linodeusercontent.com
 we.bs
 filegear-sg.me
 ggff.net
+liveme.page
 *.user.localcert.dev
+localhost.cc
 localtonet.com
 *.localto.net
 lodz.pl
@@ -9475,6 +9478,7 @@ modelscape.com
 mwcloudnonprod.com
 polyspace.com
 mayfirst.info
+mazeusercontent.co
 mcdir.me
 mcdir.ru
 vps.mcdir.ru
@@ -9886,6 +9890,7 @@ website.one
 simplesite.pl
 123paginaweb.pt
 123minsida.se
+one9x.app
 onid.ca
 is-a-fullstack.dev
 is-cool.dev
@@ -9925,6 +9930,7 @@ pagelemon.dev
 pgfog.com
 gotpantheon.com
 pantheonsite.io
+path.build
 *.paywhirl.com
 *.xmit.co
 xmit.dev
@@ -9949,6 +9955,7 @@ us.platform.sh
 *.tst.site
 playcode.site
 pley.games
+plurabase.app
 cans.page
 onporter.run
 co.bn
@@ -10045,6 +10052,7 @@ repl.run
 resindevice.io
 devices.resinstaging.io
 retool.app
+rigaway.app
 itcouldbewor.se
 aus.basketball
 nz.basketball
@@ -10457,6 +10465,7 @@ inc.hk
 ltd.hk
 hk.org
 it.com
+uk.app
 umso.co
 lifedb.host
 uncld.dev

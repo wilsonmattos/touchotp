@@ -101,6 +101,8 @@ end run
 A
 sync
 hdiutil detach "$mount" -quiet; mount=""
+# install.sh --dmg has already refused a second image of one version, unless it was given --replace.
+[ ! -e "$out" ] || [ -n "${TOUCHOTP_REPLACE:-}" ] || { echo "FAILED $out exists already. Run install.sh --dmg --replace to make it again." >&2; exit 1; }
 rm -f "$out"
 hdiutil convert "$work/rw.dmg" -quiet -format UDZO -imagekey zlib-level=9 -o "$out"
 case "$sign" in

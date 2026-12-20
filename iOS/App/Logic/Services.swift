@@ -14,7 +14,7 @@ enum LockProblem: Error, Equatable, Sendable {
     case unopenable     // this phone cannot open the vault file
     case notNow         // the key gave an odd answer, and the next try may work
     case faceUnread     // what is remembered about the faces could not be read. The vault is fine
-    case newFace        // the enrolled faces changed: the backup password comes first
+    case newFace        // the enrolled faces changed: the Recovery Key comes first
     case newFaceWaits(Int)  // the same without iCloud, so there is no password. Minutes left
 }
 
@@ -27,7 +27,7 @@ extension LockProblem: LocalizedError {
 struct FaceChanged: Error { let gate: any VaultGate }
 // Dropping it drops the key, as with a visit.
 protocol VaultGate: Sendable {
-    // The backup password of this very vault. A wrong one changes nothing and can be repeated.
+    // The Recovery Key of this very vault. A wrong one changes nothing and can be repeated.
     func enter(_ password: String) async throws -> any VaultSession
 }
 
@@ -45,6 +45,21 @@ protocol VaultService: Sendable {
     func clearLockout() async throws
     // Renames a vault that cannot be opened. Never deletes it.
     func setAside() async throws
+    // The Access PIN, see AccessPin.swift. Each has a default for a vault without one.
+    var hasPin: Bool { get }                // this device can have one
+    func pinState() async -> PinState       // never asks
+    // Opens with the PIN alone. Throws PinProblem, LockProblem or FaceChanged.
+    func open(pin: String) async throws -> any VaultSession
+    // Asks Face ID or Touch ID once more before the PIN is kept.
+    func setPin(_ pin: String,for session: any VaultSession) async throws
+    func turnOffPin() async throws
+}
+extension VaultService {
+    var hasPin: Bool { false }
+    func pinState() async -> PinState { .off }
+    func open(pin: String) async throws -> any VaultSession { throw PinProblem.off }
+    func setPin(_ pin: String,for session: any VaultSession) async throws { throw Problem("An Access PIN is not available here.") }
+    func turnOffPin() async throws {}
 }
 
 // One unlocked visit. It can save any number of times. Dropping the last
@@ -65,7 +80,7 @@ protocol VaultSession: Sendable {
     // before iCloud was turned on here. Nobody deleted it on this phone, so somebody has to say it.
     func taken() async -> [TrashItem]
     func backup(password: String) async throws -> Data
-    // nil tries the iCloud backup password that is already in the vault.
+    // nil tries the iCloud Recovery Key that is already in the vault.
     func openBackup(_ file: Data,password: String?) async throws -> [Account]
     func syncing() async -> Bool
     // Reads the other devices' files and combines them. Never throws: a problem
@@ -76,6 +91,24 @@ protocol VaultSession: Sendable {
     func connect(_ state: SyncState) async throws -> [Account]
     func disconnect() async throws
     func backupPassword() async -> String?
+    func changeKey() async throws -> String
+    func eraseCheck() async -> EraseCheck
+    func removeDevice(_ device: CloudDevice) async throws -> EraseCheck
+    func eraseCloud() async throws -> Erased
+    func eraseRest() async throws -> Erased
+}
+
+// Change Recovery Key and Delete the iCloud Copy, see Design/SYNC.md. Each has a default for a vault without them.
+extension VaultSession {
+    // A new Recovery Key. The old one stays until no file in iCloud needs it. Returns the new one, to be shown at once.
+    func changeKey() async throws -> String { throw Problem("iCloud is not available here.") }
+    // Reads iCloud once more, then says what still needs the iCloud copy.
+    func eraseCheck() async -> EraseCheck { EraseCheck(problem:"iCloud is not available here.") }
+    func removeDevice(_ device: CloudDevice) async throws -> EraseCheck { throw Problem("iCloud is not available here.") }
+    // Checks again, turns iCloud off here as Turn Off does, then erases. Throws only before anything changed.
+    func eraseCloud() async throws -> Erased { throw Problem("iCloud is not available here.") }
+    // With iCloud off, after an erase that did not finish.
+    func eraseRest() async throws -> Erased { throw Problem("iCloud is not available here.") }
 }
 
 // What iCloud holds, as far as this phone can tell right now.
@@ -97,6 +130,10 @@ struct CloudStatus: Equatable, Sendable {
     var strangers = 0           // files here that our password does not open
     var waiting = 0             // other devices' files that are still on their way
     var news = false            // one of them arrived or changed since it was last read
+    var asks: String? = nil     // a new Recovery Key is wanted: "changed" on another device, or "over" after a Start Over there
+    var stillOld = 0            // files of a device that still uses a key that a Start Over set aside
+    var gone = false            // off: the iCloud copy was deleted elsewhere, so iCloud was turned off here
+    var erasing = false         // off: Delete the iCloud Copy did not finish
 }
 
 protocol CloudService: Sendable {
@@ -105,19 +142,49 @@ protocol CloudService: Sendable {
     func search() -> AsyncStream<CloudFinding>
     // nil uses the password from iCloud Keychain. Changes nothing by itself.
     func join(password: String?) async throws -> SyncState
-    // Makes a new backup password. Throws unless the person said that no other
+    // Makes a new Recovery Key. Throws unless the person said that no other
     // device uses TouchOTP, because a second password would split them.
     func startNew(noOtherDevice: Bool) async throws -> SyncState
     func others(_ state: SyncState) async -> [SharedBody]
     func send(_ body: VaultBody) async
     func connected(_ state: SyncState) async
     func disconnected() async
+    func held(_ state: SyncState) async -> String?
+    func copyGone(_ state: SyncState) async -> Bool
+    func taking(after state: SyncState) async -> SyncState?
+    func shareChanged(_ state: SyncState) async
+    func settled(_ state: SyncState) async -> Bool
+    func leave(_ body: VaultBody) async
+    func eraseCheck(_ state: SyncState) async -> EraseCheck
+    func remove(_ device: CloudDevice) async throws
+    func eraseAll() async -> Erased
+    func startOver() async throws -> SyncState
+}
+
+// Change Recovery Key, Start Over in iCloud and Delete the iCloud Copy. Each has a default for an iCloud without them.
+extension CloudService {
+    // Why this device must not read or write in iCloud now, or nil. See Cloud.held.
+    func held(_ state: SyncState) async -> String? { nil }
+    // The iCloud copy was deleted elsewhere. Only after iCloud's whole list.
+    func copyGone(_ state: SyncState) async -> Bool { false }
+    // A Recovery Key that another device changed this one to: from iCloud Keychain, for the faces that were
+    // trusted for the old one, or nil, and then the person is asked.
+    func taking(after state: SyncState) async -> SyncState? { nil }
+    func shareChanged(_ state: SyncState) async {}
+    func settled(_ state: SyncState) async -> Bool { true }
+    // Turn Off: the last word in this device's file.
+    func leave(_ body: VaultBody) async {}
+    func eraseCheck(_ state: SyncState) async -> EraseCheck { EraseCheck(problem:"iCloud is not available here.") }
+    func remove(_ device: CloudDevice) async throws { throw Problem("iCloud is not available here.") }
+    func eraseAll() async -> Erased { Erased(left:1) }
+    // For somebody who lost the Recovery Key: what is in iCloud is set aside, and a new key is made.
+    func startOver() async throws -> SyncState { throw Problem("iCloud is not available here.") }
 }
 
 enum Haptic: Sendable { case done, warning }
 
 // The few things only the phone can do, so the model can be tested without one.
-// Who can paste a copy. Codes may go to the person's other devices, passwords never do.
+// Who can paste a copy. Codes and the Recovery Key may go to the other devices, any other password never does.
 enum CopyReach: Sendable { case thisDevice, nearbyDevices }
 
 struct PhoneActions: Sendable {

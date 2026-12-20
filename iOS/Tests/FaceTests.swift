@@ -123,7 +123,7 @@ private func finding(_ cloud: PhoneCloud) async -> CloudFinding? {
     try await refuses("\(when): an account was put back") { try await m.putBack(deleted) }
     try await refuses("\(when): an account was deleted for good") { try await m.erase([deleted]) }
     let secret = await m.backupPassword()
-    try expect(secret == nil,"\(when): the backup password was shown")
+    try expect(secret == nil,"\(when): the Recovery Key was shown")
     try await refuses("\(when): a backup was exported") { _ = try await m.makeBackup(password:Sync.newPassword()) }
     try await refuses("\(when): iCloud was turned off") { try await m.turnOffCloud() }
     try await refuses("\(when): an account was added") { try await m.add(demoAccount("Dummy")) }
@@ -531,10 +531,10 @@ enum FaceTests { @MainActor static func run() async {
             told = 0
         }
     }
-    await test("T-155 the first backup password comes with the advice to keep it") {
+    await test("T-155 the first Recovery Key comes with the advice to keep it") {
         @MainActor func advised(_ m: AppModel) async throws -> Bool {
             for _ in 0..<240 where m.notice == nil { try await Task.sleep(for:.milliseconds(5)) }
-            return m.notice?.text.contains("Show Backup Password") == true
+            return m.notice?.text.contains("Show Recovery Key") == true
         }
         let phone = try await Owned.new(), m = try await phone.app()
         try await m.startNewBackup()

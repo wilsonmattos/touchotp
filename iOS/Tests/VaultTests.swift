@@ -109,7 +109,7 @@ private final class FakeCloud: CloudService, @unchecked Sendable {
     func disconnected() async { await pass("disconnected"); lock.withLock { now = CloudStatus() } }
 }
 
-// A Mac with the same backup password, as far as the phone can see it.
+// A Mac with the same Recovery Key, as far as the phone can see it.
 private struct Mac {
     var body: VaultBody
     var accounts: [Account] { body.accounts }
@@ -174,7 +174,7 @@ enum VaultTests { @MainActor static func run() async {
         // The big button is where Unlock was a moment ago. It must never cost anybody the accounts.
         for problem in all+[.canceled] {
             try expect(problem.step != .startAgain,"\(problem) starts again with the big button")
-            try expect(problem.mayStartAgain == [.unopenable,.notNow,.newFace].contains(problem),"\(problem): Start Again is missing, or offered for nothing")
+            try expect(problem.mayStartAgain == [.unopenable,.newFace].contains(problem),"\(problem): Start Again is missing, or offered for nothing")
         }
     }
     await test("T-35 what iOS answers becomes the right problem") {
@@ -961,14 +961,14 @@ enum VaultTests { @MainActor static func run() async {
         let opened = try await vault.openBackup(copy,password:nil)
         try expect(opened == [a,b],"it holds \(sites(opened))")
         let fresh = try await Phone().visit()
-        try expect(await message { _ = try await fresh.openBackup(copy,password:nil) } == "Enter the password of this backup.","a phone without iCloud did not ask")
+        try expect(await message { _ = try await fresh.openBackup(copy,password:nil) } == "Enter the File Password of this backup.","a phone without iCloud did not ask")
     }
-    await test("T-123 a wrong backup password adds nothing") {
+    await test("T-123 a wrong File Password adds nothing") {
         let phone = try Phone(), vault = try await phone.visit()
         _ = try await vault.add(a)
         let before = try Data(contentsOf:phone.file), file = try Backup.seal([b],password:Sync.newPassword())
         let said = await message { _ = try await vault.importAccounts(vault.openBackup(file,password:Sync.newPassword())) }
-        try expect(said == "Incorrect password or damaged backup. Nothing was imported.","said \(said ?? "nothing")")
+        try expect(said == "Incorrect File Password or damaged backup. Nothing was imported.","said \(said ?? "nothing")")
         try expect(try Data(contentsOf:phone.file) == before,"the file changed")
         try expect(await vault.accounts() == [a],"the list changed")
     }

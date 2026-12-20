@@ -31,7 +31,53 @@ struct SyncState: Codable, Equatable {
     var marks: [UUID:Mark] = [:]
     var gone: [UUID:Mark] = [:]
     var since: Int? = nil  // when iCloud was turned on here. 0: no believed clock has said so yet. Earlier versions drop it
+    var earlier: [EarlierKey]? = nil    // Recovery Keys this one replaced, while a file in iCloud may still be locked with one
     var highest: Int { max(marks.values.map(\.count).max() ?? 0,gone.values.map(\.count).max() ?? 0) }
+}
+
+// A Recovery Key that this device used before the one it has now. It stays in the vault until no
+// file in iCloud is locked with it anymore, so every file there can be read here at any moment of a
+// change. It never leaves the device. See "Changing the Recovery Key" in Design/SYNC.md.
+struct EarlierKey: Codable, Equatable {
+    var password: String
+    var salt: Data
+    var key: Data
+    var changedHere: Bool? = nil        // the person changed it on this device: a note in iCloud tells the others
+}
+extension SyncState {
+    // Whether a file with this salt is one of this vault's: locked with its Recovery Key or one it replaced.
+    func knows(_ salt: Data) -> Bool { salt == self.salt || earlier?.contains { $0.salt == salt } == true }
+    var earlierSalts: Set<Data> { Set((earlier ?? []).map(\.salt)) }
+    // Another Recovery Key takes the place of this one, which is kept as an earlier one. Nothing else
+    // changes: the device, its marks and its removals stay. One without a derived key cannot be kept.
+    func taking(password: String,salt: Data,key: Data,changedHere: Bool) -> SyncState {
+        var next = self
+        var kept = (earlier ?? []).filter { $0.salt != salt && $0.salt != self.salt }
+        if salt != self.salt, let old = self.key { kept.append(EarlierKey(password:self.password,salt:self.salt,key:old,changedHere:changedHere ? true : nil)) }
+        (next.password,next.salt,next.key,next.earlier) = (password,salt,key,kept.isEmpty ? nil : kept)
+        return next
+    }
+    // Once no file in iCloud needs them.
+    var settled: SyncState { var next = self; next.earlier = nil; return next }
+}
+
+// The note that a Recovery Key was changed, in iCloud as Keys/<salt of the old key>. It is sealed with the
+// old key, so only who has that key learns the salt of the new one, never its password: that comes only
+// through iCloud Keychain or typed. Its own header, so that Import never takes it for a backup.
+enum KeyNote {
+    static let magic = Data("TouchOTP/key-note/1\n".utf8)
+    static func seal(next: Data,key: SymmetricKey,salt: Data) throws -> Data {
+        let header = magic+salt
+        guard let box = try AES.GCM.seal(next,using:key,authenticating:header).combined else { throw Problem("The note for iCloud could not be sealed.") }
+        return header+box
+    }
+    // The salt of the key that came after, or nil when this key does not open it.
+    static func open(_ file: Data,key: SymmetricKey) -> Data? {
+        let cut = magic.count+32
+        guard file.count > cut+28, file.starts(with:magic), let box = try? AES.GCM.SealedBox(combined:Data(file.dropFirst(cut))),
+              let next = try? AES.GCM.open(box,using:key,authenticating:Data(file.prefix(cut))), next.count == 32 else { return nil }
+        return next
+    }
 }
 
 // How long a deleted account can be put back. Only `now` reads the clock. The
@@ -150,16 +196,18 @@ struct SharedBody: Equatable {
     var marks: [UUID:Mark]
     var gone: [UUID:Mark]
     var trash: [UUID:Trashed] = [:]
+    var off = false         // the last word of a device that turned iCloud off. Only for Delete the iCloud Copy
 }
-// Earlier versions skip the trash. Without one the file looks as they write it.
+// Earlier versions skip the trash and `off`. Without them the file looks as they write it.
 extension SharedBody: Codable {
-    private enum Key: String, CodingKey { case accounts, marks, gone, trash }
+    private enum Key: String, CodingKey { case accounts, marks, gone, trash, off }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy:Key.self)
         accounts = try c.decode([Account].self,forKey:.accounts)
         marks = try c.decode([UUID:Mark].self,forKey:.marks)
         gone = try c.decode([UUID:Mark].self,forKey:.gone)
         trash = (try? c.decode(TrashList.self,forKey:.trash))?.trash ?? [:]     // a strange one never costs the accounts
+        off = (try? c.decode(Bool.self,forKey:.off)) ?? false
     }
     func encode(to e: Encoder) throws {
         var c = e.container(keyedBy:Key.self)
@@ -167,6 +215,7 @@ extension SharedBody: Codable {
         try c.encode(marks,forKey:.marks)
         try c.encode(gone,forKey:.gone)
         if !trash.isEmpty { try c.encode(TrashList(trash),forKey:.trash) }
+        if off { try c.encode(true,forKey:.off) }
     }
 }
 
@@ -448,5 +497,53 @@ struct SyncFolder {
             $0.hasPrefix(prefix) && $0.hasSuffix(Self.suffix) && $0.count == prefix.count + 10 + Self.suffix.count
         }.sorted()
         for old in mine.dropLast(limit) { try fm.removeItem(at:history.appendingPathComponent(old)) }
+    }
+    // This device's own daily copies.
+    func copies(_ device: UUID) -> [URL] {
+        let prefix = "TouchOTP-"+device.uuidString.prefix(8)+"-"
+        return ((try? FileManager.default.contentsOfDirectory(atPath:history.path)) ?? [])
+            .filter { $0.hasPrefix(prefix) && $0.hasSuffix(Self.suffix) && $0.count == prefix.count + 10 + Self.suffix.count }
+            .sorted().map { history.appendingPathComponent($0) }
+    }
+    // The name of a device file, also while an older system keeps only a hidden placeholder
+    // (.TouchOTP-1A2B3C4D.touchotp.icloud). nil for everything else, such as a daily copy.
+    static func deviceFile(_ name: String) -> String? {
+        var plain = name[...]
+        if plain.hasPrefix("."), plain.hasSuffix(".icloud") { plain = plain.dropFirst().dropLast(7) }
+        guard plain.hasPrefix("TouchOTP-"), plain.hasSuffix(suffix) else { return nil }
+        let device = plain.dropFirst(9).dropLast(suffix.count)
+        return device.count == 8 && device.allSatisfy(\.isHexDigit) ? String(plain) : nil
+    }
+    // Everything at the top of the folder, hidden names too.
+    func top() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath:url.path)) ?? [] }
+
+    // Change Recovery Key. The note that names the key after this one, see KeyNote.
+    var keys: URL { url.appendingPathComponent("Keys",isDirectory:true) }
+    func note(_ salt: Data) -> URL { keys.appendingPathComponent(salt.map { String(format:"%02x",$0) }.joined()) }
+
+    // Start Over in iCloud moves everything into a folder of its own, such as "Set Aside 2026-12-20 15.30.12".
+    // Nothing in there is read as anybody's iCloud again, written or erased, except by Delete the iCloud Copy.
+    static let asidePrefix = "Set Aside "
+    static func asideName(_ date: Date = Date()) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier:"en_US_POSIX")
+        f.calendar = Calendar(identifier:.gregorian)
+        f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return asidePrefix+f.string(from:date)
+    }
+    func asideFolders() -> [URL] { top().filter { $0.hasPrefix(Self.asidePrefix) }.sorted().map { url.appendingPathComponent($0,isDirectory:true) } }
+
+    // Written as a new file outside the folder first, read back, and then put in the place of the old one in one
+    // step. So an end at any moment leaves the old file or the new one, never neither and never half of one.
+    func replace(_ data: Data,at target: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at:target.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        let aside = try fm.url(for:.itemReplacementDirectory,in:.userDomainMask,appropriateFor:target,create:true)
+        defer { try? fm.removeItem(at:aside) }
+        let new = aside.appendingPathComponent(target.lastPathComponent)
+        try data.write(to:new)
+        guard try Data(contentsOf:new) == data else { throw Problem("A file for iCloud could not be checked. Nothing was replaced.") }
+        if fm.fileExists(atPath:target.path) { _ = try fm.replaceItemAt(target,withItemAt:new) } else { try fm.moveItem(at:new,to:target) }
+        guard try Data(contentsOf:target) == data else { throw Problem("The iCloud copy could not be verified.") }
     }
 }

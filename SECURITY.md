@@ -18,11 +18,11 @@ A weakness in Sparkle itself is best reported to [its project](https://github.co
 
 It keeps its own vault, encrypted with a key that the iPhone's security chip holds and that opens only with Face ID or Touch ID. The passcode does not open it. The vault cannot be moved to another iPhone, and it is left out of iPhone backups. iCloud gets the same password-encrypted files as from a Mac.
 
-**When Face ID changes.** The key opens for every face that is set up on the iPhone, so someone who knows the passcode could add their own. The app therefore remembers which faces it trusts and asks for the backup password when they change. Without iCloud there is no such password, and the app waits one hour. Please know its limits:
+**When Face ID changes.** The key opens for every face that is set up on the iPhone, so someone who knows the passcode could add their own. The app therefore remembers which faces it trusts and asks for the Recovery Key when they change. Without iCloud there is no such password, and the app waits one hour. Please know its limits:
 
 - This check is in the app. It is not part of the key.
 - The faces that are set up when the app is first used are trusted. It cannot know about one that was added before.
-- Whoever can read the backup password passes the check. So do not keep it only in a password manager that opens with the same face.
+- Whoever can read the Recovery Key passes the check. So do not keep it only in a password manager that opens with the same face.
 - The Mac app has no such check. Every finger that is set up for your Mac user opens the vault.
 
 ## Deleted accounts

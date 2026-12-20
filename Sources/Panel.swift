@@ -115,3 +115,19 @@ enum Action: String, CaseIterable {
     runWindow(PickerView(model:model),NSSize(width:640,height:500),title:action.rawValue,lifetime:60,secret:true) { model.key($0) }
     return model.result
 }
+
+extension Action {
+    // macOS shows "TouchOTP is trying to <reason>.", so it starts in lowercase and does not name the app.
+    var touchIDReason: String {
+        switch self {
+        case .vault: return "open your vault"
+        case .add: return "add an account"
+        case .scan,.qr: return "add an account"
+        case .showQR: return "show a setup QR code"
+        case .edit: return "edit an account"
+        case .remove: return "delete an account"
+        case .backup: return "export your accounts"
+        case .restore: return "import accounts"
+        }
+    }
+}

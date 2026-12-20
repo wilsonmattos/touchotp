@@ -1,7 +1,7 @@
 import SwiftUI
 
-// The enrolled faces changed. The codes stay away until somebody gives the backup
-// password, once. It is shown in place of the lock screen.
+// The enrolled faces changed. The codes stay away until somebody gives the Recovery Key,
+// once. It is shown in place of the lock screen.
 struct NewFaceView: View {
     @Environment(AppModel.self) private var model
     @Binding var typed: String
@@ -17,19 +17,20 @@ struct NewFaceView: View {
             Text(words?.text ?? "")
             // Small and up here: the place where Unlock was must not cost anybody the accounts.
             Button(action:startAgain) {
-                Text("I Don't Have the Password").font(.headline).multilineTextAlignment(.leading).frame(minHeight:Metrics.target).contentShape(Rectangle())
+                Text("I Don't Have the Recovery Key").font(.headline).multilineTextAlignment(.leading).frame(minHeight:Metrics.target).contentShape(Rectangle())
             }
             .disabled(busy)
         } actions: {
             if let problem = problem { ProblemLabel(problem).frame(maxWidth:.infinity,alignment:.leading) }
             BigPasteButton([.plainText]) { copied in
                 Task {
-                    do { typed = try await Pasted.password(in:copied) } catch { show(error); return }
+                    do { typed = try await Pasted.password(in:copied,called:"Recovery Key") } catch { show(error); return }
                     open(typed)
                 }
             }
-            PasswordField(text:$typed) { open(typed) }
+            PasswordField(name:"Recovery Key",text:$typed) { open(typed) }
             if busy || !typed.trimmed.isEmpty { BigButton("Open",symbol:"lock.open",busy:busy) { open(typed) } }
+            if model.offersPin { BigButton("Use Access PIN",symbol:"circle.grid.3x3",kind:.plain) { model.usePin() }.disabled(busy) }
         }
     }
     private func open(_ password: String) {
