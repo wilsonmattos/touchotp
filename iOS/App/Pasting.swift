@@ -13,8 +13,8 @@ enum Pasted {
             _ = type == .url ? item.loadObject(ofClass:NSURL.self,completionHandler:done) : item.loadObject(ofClass:NSString.self,completionHandler:done)
         }
     }
-    static func password(in copied: [NSItemProvider]) async throws -> String {
-        let nothing = "Nothing could be pasted. Copy the password again."
+    static func password(in copied: [NSItemProvider],called name: String) async throws -> String {
+        let nothing = "Nothing could be pasted. Copy the \(name) again."
         guard let item = copied.first(where:{ $0.canLoadObject(ofClass:NSString.self) }) else { throw Problem(nothing) }
         let text = try await text(item,otherwise:nothing).trimmed
         guard !text.isEmpty else { throw Problem(nothing) }
@@ -66,11 +66,12 @@ struct BigPasteButton: View {
 
 // Beside every paste button for a password, because the copy may be on another device.
 struct PasswordField: View {
+    let name: String                // "Recovery Key" or "File Password"
     @Binding var text: String
     let done: () -> Void            // Return, because the button may be behind the keyboard
     @FocusState private var typing: Bool
     var body: some View {
-        TextField("Password",text:$text,prompt:Text("Or type it here").foregroundStyle(Color.primary.opacity(0.65)),axis:.vertical)
+        TextField(name,text:$text,prompt:Text("Or type it here").foregroundStyle(Color.primary.opacity(0.65)),axis:.vertical)
             .focused($typing)
             .submitLabel(.go)
             // In a field of several lines Return is a character.
@@ -86,7 +87,7 @@ struct PasswordField: View {
             .padding(Metrics.gap)
             .frame(minHeight:Metrics.button)
             .background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous))
-            .accessibilityLabel("Password")
+            .accessibilityLabel(name)
     }
 }
 

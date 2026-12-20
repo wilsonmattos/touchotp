@@ -6,11 +6,11 @@ One feature does both jobs. It is off until someone turns it on in Settings.
 
 - Each Mac writes one file, `TouchOTP-<device>.touchotp`, in the app's own iCloud container (`iCloud.com.rapidcrush.touchotp`), which appears in iCloud Drive as a TouchOTP folder. Builds without Apple's provisioning profile use an ordinary `TouchOTP` folder in iCloud Drive, so they do not share with released builds by themselves. Each Mac writes only its own file and reads all of them. Two Macs never write the same file, so iCloud never makes conflict copies.
 - Every file is complete. It uses the normal password backup format (PBKDF2-HMAC-SHA256, 1,200,000 rounds, AES-256-GCM), so **Import encrypted backup** can open it.
-- The backup password is generated, at about 148 bits, unless the user types their own. It is kept, with the key derived from it, inside the vault that Touch ID protects. It is never in preferences or logs.
-- A copy of the backup password goes into iCloud Keychain, which Apple encrypts end to end, so a new Mac can connect by itself. Only TouchOTP signed by the same developer can read it. This means that someone who controls the Apple account and a trusted device can connect a Mac of their own. Builds without Apple's provisioning profile skip this and ask for the password.
+- The Recovery Key is generated, at about 148 bits, unless the user types their own. It is kept, with the key derived from it, inside the vault that Touch ID protects. It is never in preferences or logs.
+- A copy of the Recovery Key goes into iCloud Keychain, which Apple encrypts end to end, so a new Mac can connect by itself. Only TouchOTP signed by the same developer can read it. This means that someone who controls the Apple account and a trusted device can connect a Mac of their own. Builds without Apple's provisioning profile skip this and ask for the password.
 - The live vault stays locked to its own Mac. Nothing encrypted with a device key is shared.
 
-- `TouchOTP/History` holds one dated copy for each day this Mac made or received changes, up to the newest 30. Each is a complete backup with the same password. Import fills in that password by itself on a Mac where iCloud is on.
+- `TouchOTP/History` holds one dated copy for each day this Mac made or received changes, up to the newest 30. Each is a complete backup with the same Recovery Key. Import fills it in by itself on a Mac where iCloud is on.
 
 ## When it runs
 
@@ -83,9 +83,66 @@ The Trash keeps every setup key and all text, and up to 4 MB of icons, the newes
 | Exported backups, Time Machine | you delete them |
 | `vault.old-…`, `trash.old-…` | they stay. No app opens them |
 
+## Changing the Recovery Key
+
+Settings offers a quiet **Change Recovery Key** on a connected device: on the Mac below the iCloud row, on the iPhone and iPad in the iCloud section. A warning says that a new key is made and that a device that does not receive it through iCloud Keychain asks for it, so it is saved first. Then Touch ID or Face ID. Without it nothing changes.
+
+1. A new Recovery Key with a new salt is made. The vault takes it and keeps the old one beside it in `earlier`, marked as changed here. The new key goes into iCloud Keychain under an entry of its own (account `recovery-key-<first 8 bytes of its salt>`), so the first entry is never replaced. It is shown at once, "Not saved yet".
+2. The next send writes a note, `Keys/<salt of the old key>`, sealed with the old key under a header of its own (`TouchOTP/key-note/1`). It holds only the salt of the new key, never a password, so it tells a device with the old key that the new one replaces it and is no second key made apart.
+3. The same send seals this device's daily copies and then its own file again with the new key. Each is written as a new file outside the folder, read back, and only then put in the place of the old one in one step. An end at any moment leaves the old file or the new one, and the vault holds both keys throughout, so every file in iCloud can be read here. Every send repeats what is left.
+4. The old key is forgotten only when this device's own file and daily copies are sealed with the new one, no device file in iCloud is locked with the old one, also none that is still on its way, and the note names the new key.
+
+**Two changes at the same time.** A note is never written over: it is written beside its place and renamed into it in one step that fails when another device's note got there first. When two devices change the same key before either has read the other's note, the note that is there first wins: the other device finds a note that names a key it does not have, takes that key from iCloud Keychain (or asks for it), seals its files again with it, and Settings says that its own change was replaced and offers to show the key. So all devices end with one key, and sync does not split.
+
+Exports have their own File Password and are not touched. On the Mac, Copy keeps the new key on that Mac, as for the Recovery Key itself.
+
+If another window of the app saves while the change settles, the new key is still shown; the next opening settles it.
+
+**Other devices.** Each looks for a note sealed with its key at its next visit. When the new key has arrived through iCloud Keychain, it takes it by itself (on the iPhone and iPad only for the faces that were trusted for the old key), keeps the old one in `earlier`, and seals its own file and daily copies again in the same order. Without it, the device goes on with the old key, which the device that changed it can still read, and Settings asks for the new one. Only a key that opens a file that this device's keys do not is taken there, so the old one is refused. Joining with another key in any other way also keeps the old one until it is settled.
+
+## Starting over
+
+For somebody who lost the Recovery Key. A device that is not connected, and finds TouchOTP files in iCloud that no key in its iCloud Keychain opens, offers **Start Over in iCloud** where it asks for the key. A connected device turns iCloud off first.
+
+1. A warning says that what is in iCloud is set aside, not erased, that a device with the old key keeps its own accounts, and that this device starts a new iCloud copy with a new key. Start Over, or Cancel. Then Touch ID or Face ID.
+2. Once every device file is here, and on the iPhone and iPad once iCloud gave its whole list, every device file at the top, `History` and `Keys` are moved, byte for byte, into a folder of their own, such as `Set Aside 2026-12-20 15.30.12/`, the device files first. Anything else at the top stays.
+3. A new Recovery Key is made, this device connects with it, its accounts become the new iCloud copy, and the key is shown at once.
+
+**The folder that was set aside** is never read as anybody's iCloud again, never written to, and never erased: not by the 30 days, not by Delete for Good, not by removing a device. Only Delete the iCloud Copy erases it, with everything else. Only the salt at the start of each device file in there is read, to know which keys were set aside.
+
+**A device that still has the old key** sees at its next visit that its salt is in such a folder. It then reads, writes and sends nothing in iCloud, so the two keys never mix. Its accounts and Trash stay and it keeps working, and the 30 days of its Trash still end in its own files. Settings says "TouchOTP was started over" and asks for the new key, typed or from iCloud Keychain. A key that was set aside is refused. Once connected, its accounts come together with the new copy as at any connection. While its own file in that folder is still on its way, it cannot tell yet and waits, writing nothing.
+
+**A late file.** A device in the middle of a visit at that moment can write its file once more at the top, with the old key. Such a file is never offered as a key to connect to, and Settings says that a device still uses the key that was set aside. That device stops at its next visit.
+
+## Deleting the iCloud copy
+
+Turn Off offers **Keep the iCloud Copy** (turning off as before) and **Delete the iCloud Copy**, which has a page of its own.
+
+**Turn Off writes a last word.** Before the vault leaves iCloud, the device's own file is written once more with `off: true` and without a daily copy. Earlier versions skip that field. Without that word, for example offline, the device still counts.
+
+**When it may.** Only when no other device may still use the copy: every device file at the top, and on the iPhone and iPad every one in iCloud's list, except this device's own, counts unless it was read just now and says `off`. A file that is not here, cannot be read with this device's keys, or is from a newer version counts. The page lists those that count, with Remove (its file and daily copies go; what is on that device stays) and Check Again. The check comes right after a whole visit to iCloud, so every account that another readable device sent is here. A Start Over that set this device's key aside, or a list that is not complete, refuse too.
+
+**The order**, so that nothing on any device is lost:
+
+1. A plain warning, then Touch ID or Face ID (on the Mac when the page opens) and one more question.
+2. The same check once more. A refusal changes nothing.
+3. In one save the vault leaves iCloud as Turn Off does, and the device notes `cloudErasing`. From here on its vault and Trash are never touched.
+4. Everything in the app's folder in iCloud is erased: the device files first, then `History` and `Keys`, then the folders set aside, then anything this version does not know.
+5. Only when nothing is left, every Recovery Key entry of TouchOTP in iCloud Keychain is removed, under the old and the new names, and the note goes. The page says how many device files, daily copies and folders were erased.
+
+An end or a failure after step 3 leaves iCloud partly erased and the Recovery Key in iCloud Keychain. So does a key that iCloud Keychain would not remove. The note stays, also after a restart, and Settings offers **Delete the Rest**, which erases whatever is left in the folder after Touch ID or Face ID, and then the keys.
+
+**What this accepts.** Delete checks once, before it starts, that no other device uses iCloud. Delete the Rest does not check again. If an erase is interrupted, and another device starts a new iCloud copy before Delete the Rest, that newer copy is erased too, with its Recovery Key in iCloud Keychain. No device loses an account: each keeps its own vault, and the device that comes back to an empty iCloud turns iCloud off, as below.
+
+**A device that comes back.** A device that had sent its file (`cloudLast`), and finds, once iCloud's whole list is in, no file of any device and no folder set aside, reads that as the copy being deleted, never as deletions of its accounts. It keeps every account and its Trash, writes, sends and erases nothing there, turns iCloud off in one save, and notes `cloudGone`, so Settings says "The iCloud copy was deleted". Turning iCloud on again then begins a new copy. On the Mac, which has no list of iCloud's own, the folder can look empty for a while after signing in to iCloud again, so only the same answer at a second look, at least ten minutes after the first, counts. When its own file is gone and no file of another device can be read, the list may still name files that were just erased, so it waits and writes nothing. A removed device joins again once it can read a file of another device. Since the device files go first, a device that comes back during step 4 stops as well. Deleting TouchOTP's data in the iCloud settings looks the same.
+
 ## Limits
 
 - Sync copies deletions too. The Trash covers a mistake noticed within 30 days. The dated copies cover about a month of use. An exported backup kept elsewhere covers the rest.
 - A device without this version has no Trash. What is deleted on it can be put back from an updated device that still had the account.
-- Anyone with the backup password and the files can read every account. Turning iCloud off on a lost Mac is not possible from another one, so reset the affected sites if a Mac is lost while unlocked.
-- If every Mac is lost, the files can be opened only with the backup password.
+- A folder that a Start Over set aside takes up space in iCloud until Delete the iCloud Copy erases it.
+- A device that turned iCloud off and on again, and whose new file has not arrived on the deleting device yet, can be counted as off from its old file. Its files are then erased with the rest. Nothing on it is lost: it finds the copy deleted and stops.
+- When the Recovery Key is changed, the daily copies of a device that is never opened again stay locked with the old key. Import asks for that key to open them.
+- Whether erasing the folder also erases files that are not downloaded on that device, and how long iCloud's list goes on naming erased files, is known only from a real iCloud. Until the list stops naming them, a device that comes back waits.
+- Anyone with the Recovery Key and the files can read every account. Turning iCloud off on a lost Mac is not possible from another one, so reset the affected sites if a Mac is lost while unlocked.
+- If every Mac is lost, the files can be opened only with the Recovery Key.

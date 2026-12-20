@@ -85,7 +85,7 @@ actor PhoneVault: VaultSession {
     func backup(password: String) async throws -> Data {
         try offMain()
         // A file that may be handed to somebody must not open everything in iCloud too.
-        guard password != body.sync?.password else { throw Problem("This is your iCloud backup password. Use a different one for this file.") }
+        guard password != body.sync?.password else { throw Problem("This is your iCloud Recovery Key. Use a different one for this file.") }
         return try Backup.seal(body.accounts,password:password)
     }
     func openBackup(_ file: Data,password: String?) async throws -> [Account] {
@@ -104,6 +104,33 @@ actor PhoneVault: VaultSession {
             return body.accounts
         }
         if !status.on { await cloud.connected(before) }     // or halfway through connecting
+        // The iCloud copy was deleted elsewhere. Every account and the Trash stay, nothing is written there,
+        // and iCloud is turned off here, so that the person decides whether a new iCloud copy begins.
+        if await cloud.copyGone(before) {
+            guard !retired, body.sync != nil else { return body.accounts }
+            try? store(Sync.alone(body))
+            if body.sync == nil {
+                await finishSending()
+                await cloud.disconnected()
+                Cloud.note(gone:true)
+            }
+            return body.accounts
+        }
+        // Started over elsewhere, or not ready to tell: nothing is read or sent until that is solved.
+        // The 30 days end all the same, in the files of this device only. Nothing is sent.
+        if await cloud.held(before) != nil {
+            let tidy = Sync.tidied(body,now:time().now)
+            if !retired, tidy != body { try? store(tidy) }
+            return body.accounts
+        }
+        // The Recovery Key was changed on another device. From iCloud Keychain it is taken at once, for the same
+        // faces, and the next send seals this phone's files again with it. Otherwise the person is asked.
+        if let taken = await cloud.taking(after:before), let key = taken.key, !retired, let now = body.sync, now.salt == before.salt {
+            var next = body
+            next.sync = now.taking(password:taken.password,salt:taken.salt,key:key,changedHere:false)
+            try? store(next)
+        }
+        guard let before = body.sync else { return body.accounts }
         let others = await cloud.others(before)
         guard !retired, body.sync != nil else { return body.accounts }
         // Any problem leaves the accounts as they were, and the next refresh tries again.
@@ -120,7 +147,7 @@ actor PhoneVault: VaultSession {
         if status.problem != nil || !iCloudHas(body) {
             send()
             await finishSending()       // so Settings can say whether it worked this time
-        }
+        } else { await settle() }
         return body.accounts
     }
     func connect(_ state: SyncState) async throws -> [Account] {
@@ -141,15 +168,73 @@ actor PhoneVault: VaultSession {
     // The first time, every account here starts without a mark, which counts as 0.
     // It may come from an old backup, and the Macs' accounts start at 1. So what
     // iCloud has wins, also when its file arrives only after connecting.
+    // The key it had is kept until no file in iCloud needs it: this phone's daily copies are sealed again with
+    // the new one first, see SyncState.earlier.
     private func joined(_ state: SyncState) -> SyncState {
         guard var now = body.sync else { return state }
+        if let key = state.key { return now.taking(password:state.password,salt:state.salt,key:key,changedHere:false) }
         (now.password,now.salt,now.key) = (state.password,state.salt,state.key)
         return now
     }
+    // This phone's file says, as its last word, that iCloud is off here, so that another device may delete the
+    // iCloud copy. Without that word, for example offline, this phone still counts there.
     func disconnect() async throws {
+        await finishSending()
+        if body.sync != nil, !retired { await cloud.leave(body) }
         if body.sync != nil { try store(Sync.alone(body)) }      // the trash stays too
         await finishSending()           // a late one would note a new date after the note below
         await cloud.disconnected()
+    }
+
+    // Change Recovery Key. The vault takes the new key first and keeps the old one, so every file in iCloud stays
+    // readable here at any moment. The send that follows writes the note for the other devices, then seals this
+    // phone's daily copies and its own file again. The old key goes once no file in iCloud is locked with it.
+    func changeKey() async throws -> String {
+        guard let state = body.sync else { throw Problem(CloudWords.off) }
+        if let stop = await cloud.held(state) { throw Problem(stop) }
+        try offMain()
+        let password = Sync.newPassword(), salt = Sync.newSalt()
+        let key = try Backup.derive(password,salt:salt).withUnsafeBytes { Data($0) }
+        guard let now = body.sync, now.salt == state.salt else { throw Problem("iCloud changed meanwhile. Nothing was changed. Try again.") }
+        var next = body
+        next.sync = now.taking(password:password,salt:salt,key:key,changedHere:true)
+        try store(next)
+        await cloud.shareChanged(next.sync!)
+        send()
+        return password
+    }
+
+    // Delete the iCloud Copy, see "Deleting the iCloud copy" in Design/SYNC.md. A whole visit to iCloud first,
+    // so that every account another device sent is here.
+    func eraseCheck() async -> EraseCheck {
+        guard body.sync != nil else { return EraseCheck(problem:CloudWords.off) }
+        _ = await refresh()
+        await finishSending()
+        guard let state = body.sync else { return EraseCheck(problem:CloudWords.off) }
+        return await cloud.eraseCheck(state)
+    }
+    func removeDevice(_ device: CloudDevice) async throws -> EraseCheck {
+        guard body.sync != nil else { throw Problem(CloudWords.off) }
+        try await cloud.remove(device)
+        return await eraseCheck()
+    }
+    // Checks once more, leaves iCloud as Turn Off does, and only then erases. A refusal changes nothing. From then
+    // on this vault is never touched, and an end at any moment leaves iCloud partly erased with the Recovery Key
+    // still in iCloud Keychain. Settings then offers Delete the Rest, also after a restart.
+    func eraseCloud() async throws -> Erased {
+        let check = await eraseCheck()
+        guard check.mayErase else { throw Problem(check.problem ?? CloudText.stillUsed) }
+        guard body.sync != nil, !retired else { throw LockProblem.canceled }
+        try store(Sync.alone(body))
+        await finishSending()
+        await cloud.disconnected()
+        Cloud.note(erasing:true)
+        return await cloud.eraseAll()
+    }
+    func eraseRest() async throws -> Erased {
+        guard body.sync == nil, Cloud.erasing else { throw Problem("Nothing is left to delete in iCloud.") }
+        guard !retired else { throw LockProblem.canceled }
+        return await cloud.eraseAll()
     }
 
     // Returns when the newest change has been handed over, or has failed.
@@ -163,11 +248,22 @@ actor PhoneVault: VaultSession {
     private func sendAll() async {
         await earlier?.value
         earlier = nil
-        while unsent, body.sync != nil {
-            unsent = false
-            await cloud.send(body)
-        }
+        // A change saved while settle waits is sent too, before this ends: nobody else sends it.
+        repeat {
+            while unsent, body.sync != nil {
+                unsent = false
+                await cloud.send(body)
+            }
+            await settle()
+        } while unsent && body.sync != nil
         sending = nil
+    }
+    // The keys that ours replaced go once no file in iCloud is locked with them. The files are the same either way.
+    private func settle() async {
+        guard let state = body.sync, state.earlier != nil, await cloud.settled(state), !retired, let now = body.sync, now == state else { return }
+        var next = body
+        next.sync = now.settled
+        try? store(next)
     }
     // Called before the next visit reads the file. From then on this one writes
     // nothing, or the next one could not save anymore. What it already wrote is
@@ -218,7 +314,7 @@ func adding(_ incoming: [Account],to local: [Account]) throws -> [Account] {
 // Needs no vault, so a new iPhone can look into a backup before it saves anything.
 func openBackupFile(_ file: Data,password: String?) throws -> [Account] {
     try offMain()
-    guard let given = password else { throw Problem("Enter the password of this backup.") }
+    guard let given = password else { throw Problem("Enter the File Password of this backup.") }
     do { return try Backup.open(file,password:given) } catch {
         // Copying a password often takes a space or a line break along.
         guard given.trimmed != given, !given.trimmed.isEmpty else { throw error }

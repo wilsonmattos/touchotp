@@ -56,23 +56,23 @@ struct ExportBackupView: View {
         BackupPage {
             if saved {
                 Label("Backup saved",systemImage:"checkmark.circle.fill").font(.title2.bold()).foregroundStyle(Theme.tint)
-                Text("Did you save the password? It is gone when you leave this page.")
+                Text("Did you save the File Password? It is gone when you leave this page.")
             } else {
-                Text("This password opens the file").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("This File Password opens the file").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Text("Save it in a password manager that has its own password, not in Apple Passwords on this \(Device.name). Without it nobody can open the file.")
             }
             secret
             if let problem = problem { ProblemLabel(problem) }
         } actions: {
             if saved {
-                BigButton("Copy Password Again",symbol:"doc.on.doc",kind:.plain) { Task { await copy() } }
+                BigButton("Copy File Password Again",symbol:"doc.on.doc",kind:.plain) { Task { await copy() } }
                 BigButton("Done") { dismiss() }
             } else {
-                BigButton("1. Copy Password",symbol:copied ? "checkmark" : "doc.on.doc",kind:copied ? .plain : .main) { Task { await copy() } }
+                BigButton("1. Copy File Password",symbol:copied ? "checkmark" : "doc.on.doc",kind:copied ? .plain : .main) { Task { await copy() } }
                     .accessibilityValue(copied ? "Copied" : "")
-                BigButton("2. Save File",symbol:"square.and.arrow.down",busy:making) { Task { await save() } }
+                BigButton("2. Export",symbol:"square.and.arrow.down",busy:making) { Task { await save() } }
                     .disabled(!copied)
-                    .accessibilityHint(copied ? "" : "Copy the password first")
+                    .accessibilityHint(copied ? "" : "Copy the File Password first")
             }
         }
     }
@@ -84,11 +84,11 @@ struct ExportBackupView: View {
                 .frame(maxWidth:.infinity,alignment:.leading)
                 .padding(Metrics.gap)
                 .background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous))
-                .accessibilityLabel("Password \(password)")
+                .accessibilityLabel("File Password \(password)")
         } else if captured {
-            ProblemLabel("The password is hidden while the screen is recorded or shared. You can still copy it.")
+            ProblemLabel("The File Password is hidden while the screen is recorded or shared. You can still copy it.")
         } else {
-            BigButton("Show Password",symbol:"eye",kind:.plain) { Task { if await allowed() { shown = true } } }
+            BigButton("Show File Password",symbol:"eye",kind:.plain) { Task { if await allowed() { shown = true } } }
         }
     }
 
@@ -102,12 +102,12 @@ struct ExportBackupView: View {
     // While it is on screen, Face ID has already said yes to it.
     private func allowed() async -> Bool {
         if shown { return true }
-        return await model.confirm("Show the password of this backup")
+        return await model.confirm("Show the File Password of this backup")
     }
     private func copy() async {
         guard await allowed() else { return }
         if !captured { shown = true }
-        model.copy(password,saying:"Password copied. Paste it within 30 seconds.")
+        model.copy(password,saying:"File Password copied. Paste it within 30 seconds.")
         copied = true
     }
     private func save() async {

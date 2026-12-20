@@ -75,7 +75,7 @@ import UIKit
         let needed = model.showsCover
         guard window.isHidden == needed else { return }
         if needed { main.endEditing(true) }         // the keyboard would stay above the cover
-        else if window.isKeyWindow {                // the backup password was typed up here
+        else if window.isKeyWindow {                // the Recovery Key was typed up here
             window.endEditing(true)
             main.makeKey()
         }
@@ -102,7 +102,7 @@ private struct CoverView: View {
             Color(uiColor:.systemBackground).ignoresSafeArea()
             if model.showsLock { LockView() } else { AppMark(size:96) }
             // The app switcher must not show a password that is half typed.
-            if model.covered && model.phase == .locked(.newFace) {
+            if model.covered && (model.phase == .locked(.newFace) || model.entersPin) {
                 Color(uiColor:.systemBackground).ignoresSafeArea()
                 AppMark(size:96)
             }

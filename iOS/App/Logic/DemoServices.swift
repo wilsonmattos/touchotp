@@ -19,6 +19,9 @@ enum DemoScenario: String, CaseIterable, Sendable {
 
 enum DemoScreen: String, CaseIterable, Sendable {
     case list, search, detail, remove, setupQR, add, cameraOff, manual, review, edit, connect, settings, password, export, restore, trash
+    case erase, newKey                                              // Delete the iCloud Copy, and a new Recovery Key
+    case changeKey, turnOff, startOver, eraseRest, restPage         // the questions of those, and an erase that did not finish
+    case pin, pinSetup, pinOn                       // the Access PIN: on the lock screen, offered, and in Settings. With -pin YES it is set
 }
 
 // Set with launch arguments: -demo full -screen detail
@@ -29,7 +32,7 @@ enum Demo {
     static var link: URL? { UserDefaults.standard.string(forKey:"link").flatMap { URL(string:$0) } }
     // -touch YES: a device with Touch ID, as most iPads are. No simulator says so by itself.
     static var touch: Bool { UserDefaults.standard.bool(forKey:"touch") }
-    // The backup password of the made-up Macs.
+    // The Recovery Key of the made-up Macs.
     static let password = "DEMQ2-DEMR3-DEMS4-DEMT5-DEMU6-DEMV7"
     static let salt = Data(SHA256.hash(data:Data("demo-salt".utf8)))
 
@@ -167,10 +170,15 @@ final class DemoVault: VaultService, @unchecked Sendable {
     private var saved: VaultBody?
     private var problem: LockProblem?
     private var waits: Bool
+    let chip = DemoChip(), pinStore = DemoPinStore()
+    private let pins: PinGuard
+    private static let header = Data("a demo vault".utf8)
     init(_ scenario: DemoScenario = .full,cloud: any CloudService = DemoCloud()) {
         self.cloud = cloud
         problem = scenario.problem
         waits = scenario == .locked
+        pins = PinGuard(chip:chip.chip,store:pinStore.store)
+        if Demo.pin, scenario.hasVault { try? pins.set(Demo.accessPin,key:SymmetricKey(size:.bits256),header:Self.header) }
         guard scenario.hasVault else { return }
         let accounts = scenario.accounts, deleted = scenario.deleted.sorted { $0.1 < $1.1 }
         let all = accounts+deleted.map(\.0)
@@ -206,11 +214,25 @@ final class DemoVault: VaultService, @unchecked Sendable {
     }
     fileprivate func visit() -> any VaultSession {
         lock.withLock { problem = nil }
+        pins.opened()
         return DemoSession(self,cloud:cloud)
     }
     func confirm(_ reason: String) async throws {}
     func clearLockout() async throws { lock.withLock { if problem == .lockedOut { problem = nil } } }
-    func setAside() async throws { lock.withLock { problem = nil; saved = nil } }
+    func setAside() async throws { lock.withLock { problem = nil; saved = nil }; try? pins.turnOff() }
+    var hasPin: Bool { true }
+    func pinState() async -> PinState { pins.state(exists ? Self.header : nil) }
+    // A right PIN trusts the new face, as the Recovery Key does. The hour without iCloud never offers it.
+    func open(pin: String) async throws -> any VaultSession {
+        guard exists else { throw PinProblem.off }
+        _ = try pins.open(pin,header:Self.header)
+        return visit()
+    }
+    func setPin(_ pin: String,for session: any VaultSession) async throws {
+        try? await Task.sleep(for:.seconds(0.3))
+        try pins.set(pin,key:SymmetricKey(size:.bits256),header:Self.header)
+    }
+    func turnOffPin() async throws { try pins.turnOff() }
 }
 
 private struct DemoGate: VaultGate {
@@ -277,7 +299,7 @@ actor DemoSession: VaultSession {
     }
     func backup(password: String) throws -> Data { try Backup.seal(body.accounts,password:password) }
     func openBackup(_ file: Data,password: String?) throws -> [Account] {
-        guard let password = password ?? body.sync?.password else { throw Problem("Enter the password of this backup.") }
+        guard let password = password ?? body.sync?.password else { throw Problem("Enter the File Password of this backup.") }
         return try Backup.open(file,password:password)
     }
     func syncing() -> Bool { body.sync != nil }
@@ -346,6 +368,7 @@ final class DemoCloud: CloudService, @unchecked Sendable {
     init(_ scenario: DemoScenario = .full) {
         self.scenario = scenario
         now = CloudStatus()
+        if [.eraseRest,.restPage].contains(Demo.screen) { now.erasing = true; return }     // an erase that did not finish, iCloud off
         guard scenario.syncs else { return }
         now = CloudStatus(on:true,devices:3,updated:Date().addingTimeInterval(-120))
         if scenario == .cloudTrouble {
@@ -398,5 +421,15 @@ final class DemoCloud: CloudService, @unchecked Sendable {
         }
     }
     func disconnected() async { lock.withLock { now = CloudStatus() } }
+}
+// Delete the iCloud Copy: two made-up devices that may still use iCloud, one of them not here yet.
+extension DemoCloud {
+    func eraseCheck(_ state: SyncState) async -> EraseCheck {
+        try? await Task.sleep(for:.seconds(0.3))
+        return EraseCheck(devices:[CloudDevice(file:"TouchOTP-1A2B3C4D.touchotp",changed:Date().addingTimeInterval(-2*86_400)),CloudDevice(file:"TouchOTP-9F8E7D6C.touchotp",changed:nil)])
+    }
+}
+extension DemoSession {
+    func eraseCheck() async -> EraseCheck { await cloud.eraseCheck(SyncState(password:Demo.password,salt:Demo.salt)) }
 }
 #endif

@@ -12,7 +12,7 @@ extension Services {
 extension PhoneActions {
     @MainActor static var live: PhoneActions {
         var actions = PhoneActions()
-        // Apple's Universal Clipboard may carry a code to a Mac, never a password: localOnly
+        // Apple Universal Clipboard may carry a code or the Recovery Key to a Mac, never any other password: localOnly
         // keeps that here. iOS itself removes the copy after 30 seconds, also when the app is
         // closed by then. The two marks ask a Mac's clipboard manager
         // not to record it, in case they travel along.

@@ -149,7 +149,7 @@ import AppKit
     guard confirm("Show setup QR for 30 seconds?",detail,"Reveal with Touch ID") else { return nil }
     // No reuse of the vault's authorization. Require a fresh Secure Enclave
     // operation, and refuse an entry that changed during the confirmation.
-    let fresh = try Session(reason:"Reveal a reusable authenticator setup QR")
+    let fresh = try Session(reason:"show a setup QR code")
     guard let verified = fresh.accounts.first(where:{ $0 == selection }) else {
         throw Problem("The account changed. Select it again.")
     }

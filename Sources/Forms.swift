@@ -22,6 +22,7 @@ import UniformTypeIdentifiers
     // The account forms look like the vault: as wide, the account's row on top, the buttons below a line.
     var wide = false
     var heading: Account?
+    var cancel = "Cancel"         // "Close" where nothing is left to undo, such as a key shown
     fileprivate var width: CGFloat { wide ? 596 : 492 }
     fileprivate var fields: [NSControl] = []
     private var titles: [String] = []
@@ -126,7 +127,7 @@ private struct FormFields: NSViewRepresentable {
                 Spacer(minLength:0)
                 Divider()
                 HStack(spacing:12) {
-                    Button("Cancel") { form.finish(false) }
+                    Button(form.cancel) { form.finish(false) }
                     Spacer()
                     Button(form.submit) { form.finish(true) }.buttonStyle(.borderedProminent).tint(accent)
                 }.controlSize(.large).frame(height:32)
@@ -142,7 +143,7 @@ private struct FormFields: NSViewRepresentable {
                 FormFields(view:form.body).frame(width:492,height:form.body.frame.height).padding(.top,14)
                 HStack(spacing:12) {
                     Spacer()
-                    Button("Cancel") { form.finish(false) }
+                    Button(form.cancel) { form.finish(false) }
                     Button(form.submit) { form.finish(true) }.buttonStyle(.borderedProminent).tint(accent)
                 }.controlSize(.large).frame(height:32).padding(.top,18)
             }.padding(EdgeInsets(top:12,leading:24,bottom:20,trailing:24))
@@ -236,19 +237,19 @@ private func accountFormDetail(existing: Account?,qr: String?,enrollment: Enroll
 
 @MainActor func transferPassword(exporting: Bool) -> String? {
     let form = Form(exporting ? "Encrypt backup" : "Unlock backup",
-        exporting ? "Use a password manager to generate 32 random characters. Minimum 24 characters, including 10 distinct characters. Save it separately. There is no password reset." :
-                    "Use the password you set on the exporting Mac.",exporting ? "Encrypt" : "Unlock")
-    let password = form.field("Password",secret:true)
-    let again = exporting ? form.field("Repeat",secret:true) : nil
+        exporting ? "Use a password manager to generate 32 random characters. Minimum 24 characters, including 10 distinct characters. Save this File Password separately. It cannot be reset." :
+                    "Enter the File Password you chose when you exported this file.",exporting ? "Export" : "Unlock")
+    let password = form.field("File Password",secret:true)
+    let again = exporting ? form.field("File Password again",secret:true) : nil
     defer { password.stringValue = ""; again?.stringValue = "" }
     while form.ask() {
         if exporting {
             guard password.stringValue == again?.stringValue else {
-                notice("Passwords did not match")
+                notice("The File Passwords did not match")
                 continue
             }
             do { try Backup.checkPassword(password.stringValue) }
-            catch { notice("Choose a stronger password",error.localizedDescription); continue }
+            catch { notice("Choose a stronger File Password",error.localizedDescription); continue }
         }
         return password.stringValue
     }
@@ -289,7 +290,7 @@ typealias Added = (session: Session,id: UUID)
 // nil: the form was canceled, and nothing was saved.
 @MainActor func addAccount(from qr: String?,enrollment: EnrollmentSite? = nil,note: String? = nil,session known: Session? = nil) throws -> Added? {
     NSApp.activate(ignoringOtherApps:true)
-    let session = try known ?? Session(create:true,reason:"Add a TouchOTP account")
+    let session = try known ?? Session(create:true,reason:"add an account")
     guard var entry = try accountForm(existing:nil,qr:qr,enrollment:enrollment,note:note) else { return nil }
     let picture = SiteIcon.begin(for:entry)
     guard !session.accounts.contains(where: { $0.token.key == entry.token.key }) else {
@@ -305,7 +306,7 @@ typealias Added = (session: Session,id: UUID)
     case .add,.qr,.scan,.vault:
         throw Problem("Use the menu bar to launch this action.")
     case .edit,.remove,.showQR:
-        let session = try Session(reason:action.rawValue)
+        let session = try Session(reason:action.touchIDReason)
         guard !session.accounts.isEmpty else { throw Problem("Add an account first.") }
         guard let selected = selectAccount(session.accounts,action:action,query:query) else { return }
         if action == .showQR {
@@ -331,12 +332,12 @@ typealias Added = (session: Session,id: UUID)
         guard target.pathExtension.lowercased() == "touchotp" else { throw Problem("Choose a new filename ending in .touchotp.") }
         guard !FileManager.default.fileExists(atPath:target.path) else { throw Problem("Choose a new filename. Existing backups are preserved.") }
         guard let password = transferPassword(exporting:true) else { return }
-        let session = try Session(reason:"Export all TouchOTP accounts")
+        let session = try Session(reason:"export your accounts")
         guard !session.accounts.isEmpty else { throw Problem("No accounts to export.") }
         let data = try Backup.seal(session.accounts,password:password)
         try data.write(to:target,options:.withoutOverwriting)
         guard try readLimited(target) == data else { throw Problem("On-disk backup verification failed. Keep previous backups.") }
-        notice("Backup verified","\(session.accounts.count) accounts. Store the password separately.")
+        notice("Backup verified","\(session.accounts.count) accounts. Store the File Password separately.")
     case .restore:
         let panel = NSOpenPanel()
         panel.title = "Choose a TouchOTP backup"
@@ -344,14 +345,14 @@ typealias Added = (session: Session,id: UUID)
         guard panel.runModal() == .OK, let file = panel.url else { return }
         let data = try readLimited(file)
         // Copies from iCloud open with the password already in the vault.
-        let early = Cloud.enabled ? try Session(create:true,reason:"Import TouchOTP accounts on this Mac") : nil
+        let early = Cloud.enabled ? try Session(create:true,reason:"import accounts") : nil
         let incoming: [Account]
         if let known = early?.sync?.password, let list = try? Backup.open(data,password:known) { incoming = list }
         else {
             guard let password = transferPassword(exporting:false) else { return }
             incoming = try Backup.open(data,password:password)
         }
-        let session = try early ?? Session(create:true,reason:"Import TouchOTP accounts on this Mac")
+        let session = try early ?? Session(create:true,reason:"import accounts")
         let result = try merge(incoming,into:session.accounts)
         let count = result.count - session.accounts.count
         guard count > 0 else { notice("No new accounts"); return }

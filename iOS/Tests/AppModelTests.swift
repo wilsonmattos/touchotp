@@ -403,6 +403,19 @@ enum AppModelTests { @MainActor static func run() async {
         await m.startAgain()
         try expect(m.phase == .welcome && m.path.isEmpty,"no welcome")
     }
+    // A passing error says nothing about the accounts, so giving them up is never offered for it.
+    await test("T-436 Start Again is offered for a vault this device cannot open and for a changed face, never after a passing error") {
+        for problem in [LockProblem.failed,.lockedOut,.notEnrolled,.turnedOff,.noPasscode,.notNow,.faceUnread,.newFaceWaits(5)] {
+            try expect(!problem.mayStartAgain,"\(problem) offers Start Again")
+        }
+        try expect(LockProblem.unopenable.mayStartAgain && LockProblem.newFace.mayStartAgain,"a vault that cannot open, or a changed face, does not offer it")
+        let s = Stage(), m = try await s.opened()
+        s.answers = [.notNow]
+        m.lock(); await m.unlock()
+        try expect(m.phase == .locked(.notNow),"not said")
+        await m.startAgain()
+        try expect(s.exists && m.phase == .locked(.notNow),"a passing error let the accounts go")
+    }
 }
 
 @MainActor private static func codes() async {
@@ -455,17 +468,37 @@ enum AppModelTests { @MainActor static func run() async {
         m.choose(a,beside:true)
         try expect(s.copied.count == 2 && m.path == [a.id],"not copied and shown")
     }
-    await test("T-390 a code may reach nearby devices, a password never does") {
+    await test("T-390 a code and the Recovery Key may reach nearby devices, any other password never does") {
         let s = Stage(), m = try await s.opened()
         m.copyCode(s.accounts[0])
-        m.copy("a-password",saying:"Copied")
-        try expect(s.reaches == [.nearbyDevices,.thisDevice],"\(s.reaches)")
+        m.copyRecoveryKey("a-recovery-key")
+        m.copy("a-file-password",saying:"Copied")
+        try expect(s.reaches == [.nearbyDevices,.nearbyDevices,.thisDevice],"\(s.reaches)")
         let repo = ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? ""
         let live = try String(contentsOfFile:repo+"/iOS/App/Live.swift",encoding:.utf8), mac = try String(contentsOfFile:repo+"/Sources/Browser.swift",encoding:.utf8)
         try expect(live.contains(".localOnly:reach == .thisDevice,.expirationDate:Date().addingTimeInterval(30)"),"the iPhone's clipboard does not follow")
         try expect(mac.contains("pb.prepareForNewContents(with:reach == .thisMac ? .currentHostOnly : [])"),"the Mac's clipboard does not follow")
         let callers = try ["CloudWindows","Vault","Store","main"].flatMap { try String(contentsOfFile:repo+"/Sources/\($0).swift",encoding:.utf8).split(separator:"\n").filter { $0.contains("Paste.put(") } }
         try expect(callers.count == 4 && callers.allSatisfy { $0.contains("password") == $0.contains(".thisMac") },"a Mac copy with the wrong reach: \(callers)")
+    }
+    await test("T-435 a copied Recovery Key goes to the Universal Clipboard and is gone after 30 seconds") {
+        let s = Stage(), m = try await s.opened()
+        m.copyRecoveryKey("recovery-key-demo")
+        try expect(s.copied == ["recovery-key-demo"] && s.reaches == [.nearbyDevices],"copied \(s.copied.count) things, reach \(s.reaches)")
+        try expect(m.banner?.text == "Copied for 30 seconds","banner: \(m.banner?.text ?? "none")")
+        // What the phone does with a copy that may travel: kept off the device-only list, ended after 30 seconds, marked concealed and transient.
+        let repo = ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? ""
+        func source(_ path: String) throws -> String { try String(contentsOfFile:repo+"/"+path,encoding:.utf8) }
+        let live = try source("iOS/App/Live.swift")
+        try expect(live.contains(".localOnly:reach == .thisDevice,.expirationDate:Date().addingTimeInterval(30)"),"the copy does not end after 30 seconds")
+        try expect(live.contains("org.nspasteboard.ConcealedType") && live.contains("org.nspasteboard.TransientType"),"the copy lost its marks")
+        // The Recovery Key screen asks for that copy, and the file password's screen never does.
+        let key = try source("iOS/App/Setup/BackupPasswordView.swift"), file = try source("iOS/App/Vault/ExportBackupView.swift")
+        try expect(key.contains("model.copyRecoveryKey(") && !key.contains("model.copy("),"the Recovery Key screen copies the wrong way")
+        try expect(file.contains("model.copy(password,") && !file.contains("copyRecoveryKey"),"the File Password screen copies the wrong way")
+        // A File Password stays on this device.
+        m.copy("file-password-demo",saying:"Copied")
+        try expect(s.reaches == [.nearbyDevices,.thisDevice],"\(s.reaches)")
     }
     await test("T-50 the banner names the site, then goes away") {
         let s = Stage(), m = try await s.opened()
@@ -510,6 +543,15 @@ enum AppModelTests { @MainActor static func run() async {
 }
 
 @MainActor private static func changes() async {
+    await test("T-438 importing into an open vault asks Face ID first, and a no adds nothing") {
+        let s = Stage(), m = try await s.opened()
+        let before = s.confirmed, count = s.accounts.count
+        s.answers = [.canceled]
+        do { _ = try await m.importAccounts([demoAccount("Stranger")]); throw Problem("imported without Face ID") } catch LockProblem.canceled {}
+        try expect(s.confirmed == before+1 && s.accounts.count == count,"asked \(s.confirmed-before), now \(s.accounts.count)")
+        let added = try await m.importAccounts([demoAccount("Friend")])
+        try expect(s.confirmed == before+2 && added == 1 && s.accounts.count == count+1,"asked \(s.confirmed-before), added \(added)")
+    }
     await test("T-81 the first account: one question, then the vault exists") {
         let s = Stage()
         s.exists = false; s.accounts = []; s.syncs = false
@@ -844,7 +886,7 @@ enum AppModelTests { @MainActor static func run() async {
         try await m.add(demoAccount("Own")); try await m.remove(m.accounts[0])
         try expect(m.accounts.isEmpty && !m.awaitsAccounts,"waits again after the last account was deleted")
     }
-    await test("T-111 the backup password needs a fresh look every time") {
+    await test("T-111 the Recovery Key needs a fresh look every time") {
         let s = Stage(), m = try await s.opened()
         s.answers = [.canceled]
         let no = await m.backupPassword(), yes = await m.backupPassword()

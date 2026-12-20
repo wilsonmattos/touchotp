@@ -27,7 +27,7 @@ enum DeviceTests { @MainActor static func run() async {
         }
         try expect(pad.filter { $0.contains("iPad") }.count >= 12,"too few name the iPad, so this proves little: \(pad.filter { $0.contains("iPad") }.count)")
         // What a person reads on the iPhone is what it was before there was an iPad app.
-        try expect(LockProblem.newFace.words("Face ID")! == ("Face ID changed on this iPhone","Enter your TouchOTP backup password once. Your Mac shows it in TouchOTP → Settings → Show Backup Password. An iOS update can also cause this."),"the iPhone's words changed")
+        try expect(LockProblem.newFace.words("Face ID")! == ("Face ID changed on this iPhone","Enter your TouchOTP Recovery Key once. Your Mac shows it in TouchOTP → Settings → Show Recovery Key. An iOS update can also cause this."),"the iPhone's words changed")
         try expect(LockProblem.turnedOff.words("Face ID")! == ("Face ID is off for TouchOTP","Turn it on in Settings → Apps → TouchOTP."),"the iPhone's words changed")
         try expect(Device.name == "iPhone","a test left the iPad on")
     }
@@ -68,7 +68,7 @@ enum DeviceTests { @MainActor static func run() async {
             if problem != .turnedOff { try expect(problem.step(with:"Touch ID") == problem.step && problem.wayOut(with:"Touch ID") == problem.wayOut,"\(problem) changed with Touch ID") }
         }
     }
-    // Whoever answers no gets a second backup password, and that splits the devices.
+    // Whoever answers no gets a second Recovery Key, and that splits the devices.
     await test("T-272 the question about other devices names all three kinds") {
         for text in [CloudFinding.nothing.text,onPad { CloudFinding.nothing.text }] {
             for kind in ["Mac","iPhone","iPad"] { try expect(text.contains(kind),"\(kind) is missing: \(text)") }

@@ -45,6 +45,8 @@ struct RootView: View {
         case .settings: SettingsView()
         case .restore: ImportBackupView()
         case .trash: TrashView(isSheet:true)
+        case .pin: AccessPinView(offered:true)
+        case .newKey: NewKeyView(model.newKey ?? "").onDisappear { model.newKey = nil }
         }
     }
     #if DEBUG
@@ -62,9 +64,12 @@ struct RootView: View {
         case .edit: if let first = first { model.path = [first.id]; model.sheet = .edit(first.id) }
         case .add, .cameraOff, .manual, .review: model.sheet = .add(link:nil)
         case .connect: model.sheet = .connect
+        case .startOver: break                          // its question comes up on the page that offers it
         case .trash: model.sheet = .trash
         case .restore where model.phase == .welcome: model.sheet = .restore
-        case .settings, .password, .export, .restore: model.sheet = .settings
+        case .settings, .password, .export, .restore, .pinOn, .erase, .newKey, .changeKey, .turnOff, .eraseRest, .restPage: model.sheet = .settings
+        case .pin: break                                // the lock screen, see LockView
+        case .pinSetup: model.pin.offering = true; model.sheet = .pin
         }
     }
     #endif

@@ -7,8 +7,29 @@ if [ "$(id -u)" = 0 ]; then echo "Run as your normal Mac login, without sudo." >
 if ! xcrun --find swiftc >/dev/null 2>&1; then
     echo "Run xcode-select --install first and rerun this script after installation." >&2; exit 1
 fi
+. ./number.sh
+# bash install.sh version: the version, the build number a signed disk image would take, and the commit.
+# iOS/archive.sh version says the same for the iPhone app, and the two must agree (iOS/check.sh version).
+if [ "${1:-}" = version ]; then
+    commit="$(git rev-parse HEAD)"; release="$(project_version)"
+    echo "$release ($(next_number "$commit" "$release")) from commit ${commit:0:7}"
+    exit 0
+fi
 # Released copies update themselves. The framework for that is downloaded, checked and added only
 # here; a build from source has no part of it. Design/updates.sh explains signing/updates.txt.
+# The image of a version may have been handed out already, and its build number stays recorded, so a second
+# image of the same version is made only on purpose: bash install.sh --dmg --replace
+if [ -n "${2:-}" ] && { [ "${1:-}" != --dmg ] || [ "$2" != --replace ] || [ $# -gt 2 ]; }; then
+    echo "Usage: bash install.sh [--test | --updater | --dmg [--replace] | version]" >&2; exit 1
+fi
+if [ "${1:-}" = --dmg ]; then
+    existing="dist/TouchOTP-$(project_version).dmg"
+    if [ -e "$existing" ] && [ "${2:-}" != --replace ]; then
+        echo "FAILED $existing exists already. A disk image of this version may have been handed out, and making another one would replace it while its build number stays on record. Nothing was changed. To replace it on purpose, run: bash install.sh --dmg --replace" >&2
+        exit 1
+    fi
+    [ "${2:-}" != --replace ] || export TOUCHOTP_REPLACE=1
+fi
 updates="${TOUCHOTP_UPDATE_KEY:-signing/updates.txt}"
 updater=""
 case "${1:-}" in
@@ -29,13 +50,27 @@ old="$HOME/Applications/TouchOTP.app"   # where versions before 1.4 were install
 cli="$HOME/.local/bin/otp"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Resources/Info.plist "$app/Contents/"
-# 2.0 in Info.plist becomes 2.0.N, where N is the number of commits, so every
-# committed change gives the app and its disk image a new version by itself.
-build="$(git rev-list --count HEAD 2>/dev/null || true)"
-if [ -n "$build" ]; then
-    release="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
-    plutil -replace CFBundleShortVersionString -string "$release.$build" "$app/Contents/Info.plist"
+# Prefer an Apple Developer ID, then the local certificate. Both keep macOS
+# permissions across rebuilds. Ad hoc ties every permission to this exact build.
+sign="${TOUCHOTP_SIGN_IDENTITY:-}"
+if [ -z "$sign" ]; then
+    found="$(security find-identity -p codesigning 2>/dev/null || true)"
+    sign="$(printf '%s\n' "$found" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)"
+    if [ -z "$sign" ]; then case "$found" in *'"TouchOTP Local Signing"'*) sign="TouchOTP Local Signing" ;; *) sign=- ;; esac; fi
+fi
+case "$sign" in "Developer ID Application"*) stamp=--timestamp ;; *) stamp=--timestamp=none ;; esac
+# The version is set by hand in Resources/Info.plist, such as 2.5.0. The build number comes from number.sh:
+# the day and a serial for a disk image signed with a Developer ID, which is reserved in dist/builds.txt at once
+# (a failed build keeps its number), and the number of commits for every other build, which is never written down.
+# The commit goes into the app too, so every copy can be traced.
+commit="$(git rev-parse HEAD 2>/dev/null || true)"
+
+if [ -n "$commit" ]; then
+    release="$(project_version)"
+    case "${1:-} $sign" in "--dmg Developer ID Application"*) build="$(reserve_number "$commit" "$release" mac)" ;; *) build="$(trial_number)" ;; esac
     plutil -replace CFBundleVersion -string "$build" "$app/Contents/Info.plist"
+    plutil -replace TouchOTPCommit -string "${commit:0:7}" "$app/Contents/Info.plist"
+    echo "Version $release ($build) from commit ${commit:0:7}"
 fi
 cp Resources/TouchOTP.icns "$app/Contents/Resources/"
 extra=()
@@ -64,15 +99,6 @@ fi
 echo "Compiling native app and terminal picker…"
 xcrun swiftc "${common[@]}" Sources/*.swift -o "$app/Contents/MacOS/TouchOTP" \
     -framework AppKit -framework SwiftUI -framework Security -framework LocalAuthentication -framework CoreImage -framework Vision -framework ScreenCaptureKit -framework ServiceManagement ${extra[@]+"${extra[@]}"}
-# Prefer an Apple Developer ID, then the local certificate. Both keep macOS
-# permissions across rebuilds. Ad hoc ties every permission to this exact build.
-sign="${TOUCHOTP_SIGN_IDENTITY:-}"
-if [ -z "$sign" ]; then
-    found="$(security find-identity -p codesigning 2>/dev/null || true)"
-    sign="$(printf '%s\n' "$found" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)"
-    if [ -z "$sign" ]; then case "$found" in *'"TouchOTP Local Signing"'*) sign="TouchOTP Local Signing" ;; *) sign=- ;; esac; fi
-fi
-case "$sign" in "Developer ID Application"*) stamp=--timestamp ;; *) stamp=--timestamp=none ;; esac
 echo "Signing with: $sign"
 if [ -n "$updater" ]; then
     case "$updater $sign" in "check "*|"release Developer ID Application"*) ;;
@@ -80,7 +106,7 @@ if [ -n "$updater" ]; then
     bash Design/updates.sh embed "$work/sparkle" "$app" "$sign" "$stamp"
 fi
 # iCloud Keychain needs Apple's provisioning profile for this app ID. Without it
-# the app still works and asks for the backup password on each new Mac.
+# the app still works and asks for the Recovery Key on each new Mac.
 rights=Resources/automation.plist
 profile="${TOUCHOTP_PROFILE:-signing/TouchOTP.provisionprofile}"
 case "$sign" in "Developer ID Application"*)
@@ -100,7 +126,7 @@ if [ "${1:-}" = --dmg ]; then
     if [ -n "$updater" ]; then bash Design/updates.sh appcast "$updates" "dist/TouchOTP-$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist").dmg"; fi
     exit 0
 fi
-if [ -n "${1:-}" ]; then echo "Usage: bash install.sh [--test | --updater | --dmg]" >&2; exit 1; fi
+if [ -n "${1:-}" ]; then echo "Usage: bash install.sh [--test | --updater | --dmg [--replace] | version]" >&2; exit 1; fi
 if [ ! -w /Applications ]; then echo "Your account cannot write to /Applications. Use an administrator account." >&2; exit 1; fi
 if [ -L "$cli" ] || { [ -e "$cli" ] && ! grep -q '^# TouchOTP CLI launcher' "$cli"; }; then
     echo "Refusing to replace the existing launcher at $cli. Move it first." >&2; exit 1

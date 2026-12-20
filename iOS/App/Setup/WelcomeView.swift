@@ -9,7 +9,7 @@ struct WelcomeView: View {
             VStack(spacing:12) {
                 AppMark(size:88)
                 Text("TouchOTP").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                Text("Your sign-in codes, behind \(model.unlockName).").font(.body).foregroundStyle(Color.primary.opacity(0.8))
+                Text("Your sign-in codes. Only you can open them, with \(model.unlockName) or an Access PIN you choose.").font(.body).foregroundStyle(Color.primary.opacity(0.8))
                     .multilineTextAlignment(.center)
             }
             .padding(.top,24)

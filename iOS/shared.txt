@@ -7,3 +7,4 @@ CloudKey.swift
 Cloud.swift
 DeviceVault.swift
 Icons.swift
+AccessPin.swift

@@ -111,10 +111,10 @@ enum Backup {
         let k = try derive(password,salt:Data(header.suffix(32)))
         var clear: Data
         do { clear = try decrypt(Data(file.dropFirst(offset)),key:k,aad:header) }
-        catch { throw Problem("Incorrect password or damaged backup. Nothing was imported.") }
+        catch { throw Problem("Incorrect File Password or damaged backup. Nothing was imported.") }
         defer { clear.resetBytes(in: 0..<clear.count) }
         do { return try parse(clear) }
-        catch { throw Problem("The password is correct, but this version cannot read the backup contents. Nothing was imported. Keep the file.") }
+        catch { throw Problem("The File Password is correct, but this version cannot read the backup contents. Nothing was imported. Keep the file.") }
     }
 }
 

@@ -5,7 +5,7 @@ struct CloudKnown: Equatable, Sendable {
     var reachable = true            // signed in, and TouchOTP's iCloud folder exists
     var files = 0                   // TouchOTP files of other devices, here or not
     var waiting = 0                 // how many of them are not on this phone yet
-    var password = false            // iCloud Keychain has a backup password
+    var password = false            // iCloud Keychain has a Recovery Key
     var opens = false               // and it opens at least one of the files
     var sameFace = true             // the enrolled faces are still the ones that may use it
     var gathered = false            // iCloud has finished its first list
@@ -16,7 +16,7 @@ struct CloudKnown: Equatable, Sendable {
 }
 
 // The one place that decides what may be said. A late file or a late password
-// must never look like a new person: a second backup password would split
+// must never look like a new person: a second Recovery Key would split
 // somebody's devices without a sign. The first line that fits wins.
 func cloudFinding(_ known: CloudKnown) -> CloudFinding {
     if !known.reachable { return .off }
@@ -72,10 +72,10 @@ extension CloudFinding {
         case .looking: return "This can take a minute on a new \(Device.name)."
         case .downloading(1): return "1 file is on its way."
         case .downloading(let n): return "\(n) files are on their way."
-        case .ready(0): return "The backup password is here already. Connect now, and your accounts appear as soon as iCloud brings them."
+        case .ready(0): return "The Recovery Key is here already. Connect now, and your accounts appear as soon as iCloud brings them."
         case .ready: return "They are encrypted. Connect to use them on this \(Device.name)."
         // The Mac's own Copy stays on the Mac, so it is no way to bring it here.
-        case .needsPassword: return "The backup password has not arrived from iCloud Keychain yet. Wait a moment, or paste it or type it here. \(Device.showsPassword)"
+        case .needsPassword: return "The Recovery Key has not arrived from iCloud Keychain yet. Wait a moment, or paste it or type it here. \(Device.showsPassword)"
         case .asksPassword: return LockProblem.newFace.words(Device.unlockName(.none))?.text ?? ""
         case .nothing: return "Do you already use TouchOTP on \(Device.others)?"
         }
@@ -88,8 +88,8 @@ extension CloudFinding {
 
 enum CloudWords {
     static let off = "iCloud Drive is off. Turn it on in Settings → your name → iCloud → iCloud Drive."
-    static let late = "The backup password has not arrived from iCloud Keychain yet."
-    static let wrong = "That password does not open your TouchOTP files. Nothing was changed."
+    static let late = "The Recovery Key has not arrived from iCloud Keychain yet."
+    static let wrong = "That Recovery Key does not open your TouchOTP files. Nothing was changed."
     static let downloading = "iCloud is still downloading your TouchOTP files. Try again in a minute."
     static var slow: String { "iCloud has not answered yet. Check that this \(Device.name) is online, then try again." }
     static let nothing = "There is nothing in iCloud to connect to yet."
@@ -97,5 +97,5 @@ enum CloudWords {
     static let ask = "First say whether another device already uses TouchOTP."
     static var full: String { "Your iCloud storage is full. Your newest changes are only on this \(Device.name)." }
     // The Keychain holds another device's password, and none of its files is readable yet.
-    static let split = "Another device uses a different backup password. Reconnect to share accounts with it."
+    static let split = "Another device uses a different Recovery Key. Reconnect to share accounts with it."
 }

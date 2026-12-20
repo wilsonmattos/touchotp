@@ -53,9 +53,9 @@ struct ImportBackupView: View {
     }
     private var password: some View {
         BackupPage {
-            Text("Password of this backup").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("Copy it from your password manager, then come back and tap Paste.")
-            PasswordField(text:$typed) { Task { await open() } }
+            Text("File Password").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text("Enter the File Password you chose when you exported this file. Copy it from your password manager, then come back and tap Paste.")
+            PasswordField(name:"File Password",text:$typed) { Task { await open() } }
             if let problem = problem { ProblemLabel(problem) }
             Button("Choose Another File") { restart(); choosing = true }
                 .font(.headline)
@@ -114,7 +114,7 @@ struct ImportBackupView: View {
     }
     // One touch: what was copied is tried at once.
     private func paste(_ copied: [NSItemProvider]) async {
-        do { typed = try await Pasted.password(in:copied) } catch { show(error); return }
+        do { typed = try await Pasted.password(in:copied,called:"File Password") } catch { show(error); return }
         await open()
     }
     private func open() async {

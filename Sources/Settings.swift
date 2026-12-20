@@ -26,7 +26,9 @@ enum Look: String, CaseIterable {
         get { UserDefaults.standard.object(forKey:key) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue,forKey:key) }
     }
-    static func apply() { NSApp.setActivationPolicy(shown ? .regular : .accessory) }
+    static func apply() { NSApp.setActivationPolicy(shown ? .regular : .accessory); badge() }
+    // A "1" on the Dock icon while an update waits, as in the shield menu. Nothing while the icon is hidden.
+    static func badge() { NSApp.dockTile.badgeLabel = shown && Updates.updater?.found != nil ? "1" : nil }
 }
 
 @MainActor final class SettingsModel: ObservableObject {
@@ -49,7 +51,10 @@ enum Look: String, CaseIterable {
     @Published private(set) var cloudFound = false
     @Published private(set) var cloudText = ""
     @Published private(set) var cloudNote = ""
+    @Published private(set) var cloudTools = CloudTools()
+    struct CloudTools: Equatable { var asks: String?, gone = false, erasing = false, lockedOut = false }
     func refreshCloud() {
+        cloudTools = CloudTools(asks:Cloud.enabled ? Cloud.asks : nil,gone:Cloud.gone,erasing:!Cloud.enabled && Cloud.erasing,lockedOut:Cloud.lockedOut)
         cloud = Cloud.enabled
         cloudNote = cloud ? (Cloud.problem.map { "The last iCloud update failed: " + $0 } ?? "") : ""
         cloudFound = Cloud.found
@@ -64,6 +69,12 @@ enum Look: String, CaseIterable {
     }
     func cloudAction(_ body: @escaping @MainActor () throws -> Void) {
         (NSApp.delegate as? MenuController)?.run(body) { self.refreshCloud(); SettingsWindow.show() }
+    }
+    // The Access PIN of this Mac. Read again whenever the window comes to the front.
+    @Published private(set) var pin = PinSettings.state
+    func refreshPin() { pin = PinSettings.state }
+    func pinAction(_ body: @escaping @MainActor () throws -> Void) {
+        (NSApp.delegate as? MenuController)?.run(body) { self.refreshPin(); SettingsWindow.show() }
     }
     @Published var icons = SiteIcon.enabled { didSet { SiteIcon.enabled = icons } }
     // The update window has a checkbox of its own for installs, so both are read back.
@@ -175,12 +186,24 @@ enum Look: String, CaseIterable {
             row("iCloud Backup & Sync",model.cloudText) {
                 if model.cloud {
                     HStack(spacing:8) {
-                        Button("Show Backup Password") { model.cloudAction(showCloudPassword) }
+                        Button("Show Recovery Key") { model.cloudAction(showCloudPassword) }
                         Button("Turn Off") { model.cloudAction(turnOffCloud) }
                     }.controlSize(.large)
                 } else { Button(model.cloudFound ? "Connect" : "Turn On") { model.cloudAction(setUpCloud) }.controlSize(.large) }
             }
             if !model.cloudNote.isEmpty { Label(model.cloudNote,systemImage:"exclamationmark.triangle.fill").fixedSize(horizontal:false,vertical:true) }
+            cloudTools
+            if PinSettings.available {
+                Divider()
+                row("Access PIN",model.pin.isOn ? "On. Opens TouchOTP when Touch ID cannot." : "Off. A PIN you choose, for when Touch ID cannot open TouchOTP.") {
+                    if model.pin.isOn {
+                        HStack(spacing:8) {
+                            Button("Change…") { model.pinAction(PinSettings.set) }
+                            Button("Turn Off") { model.pinAction(PinSettings.turnOff) }
+                        }.controlSize(.large)
+                    } else { Button("Set Up…") { model.pinAction(PinSettings.set) }.controlSize(.large) }
+                }
+            }
             Divider()
             row("Start at login","Opens quietly, so the shortcut is ready. It doesn't unlock the vault.") {
                 Toggle("Start at login",isOn:Binding(get:{ model.login },set:{ model.setLogin($0) }))
@@ -215,8 +238,49 @@ enum Look: String, CaseIterable {
                 Text("© 2026 Rapid Crush, Inc.")
             }.font(.callout).foregroundColor(.secondary)
         }.padding(EdgeInsets(top:16,leading:24,bottom:18,trailing:24))
-            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh(); model.refreshCloud(); model.refreshUpdates() }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh(); model.refreshCloud(); model.refreshUpdates(); model.refreshPin() }
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) { _ in model.stopRecording() }
+    }
+}
+
+// Change Recovery Key, Start Over in iCloud and Delete the Rest: quiet, below the iCloud row, and only when they apply.
+extension SettingsView {
+    @ViewBuilder var cloudTools: some View {
+        let tools = model.cloudTools
+        if model.cloud {
+            if tools.asks == "both" {      // this key was replaced by one changed elsewhere at the same time
+                Label(CloudText.both,systemImage:"key").fixedSize(horizontal:false,vertical:true)
+            } else if let asks = tools.asks {
+                HStack(spacing:12) {
+                    Label(asks == "over" ? "TouchOTP was started over on another device, with a new Recovery Key. Your accounts here are kept."
+                                         : "The Recovery Key was changed on another device. Your accounts here are kept.",systemImage:"key")
+                        .fixedSize(horizontal:false,vertical:true)
+                    Spacer()
+                    Button("Enter New Recovery Key…") { model.cloudAction(enterNewRecoveryKey) }.controlSize(.large)
+                }
+            } else {
+                HStack { Spacer(); Button("Change Recovery Key…") { model.cloudAction(changeRecoveryKey) }.buttonStyle(.link) }
+            }
+        } else {
+            if tools.erasing {
+                HStack(spacing:12) {
+                    Label("Deleting the iCloud copy did not finish, and part of it is still in iCloud. Nothing on this Mac was changed.",systemImage:"exclamationmark.triangle.fill")
+                        .fixedSize(horizontal:false,vertical:true)
+                    Spacer()
+                    Button("Delete the Rest") { model.cloudAction(deleteRestOfCloud) }.controlSize(.large)
+                }
+            } else if tools.gone {
+                Label("The iCloud copy was deleted, on another device or in your iCloud settings, so iCloud was turned off here. Your accounts here are kept. Turn On begins a new iCloud copy with a new Recovery Key.",systemImage:"icloud.slash")
+                    .fixedSize(horizontal:false,vertical:true)
+            }
+            if tools.lockedOut {
+                HStack(spacing:6) {
+                    Spacer()
+                    Text("Lost your Recovery Key?").foregroundColor(.secondary)
+                    Button("Start Over in iCloud…") { model.cloudAction(startOverInCloud) }.buttonStyle(.link)
+                }
+            }
+        }
     }
 }
 

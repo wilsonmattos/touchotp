@@ -479,7 +479,7 @@ private struct RowWidth: PreferenceKey {
         if Cloud.found && confirm("Use your accounts from iCloud?","Another Mac keeps an encrypted copy of your TouchOTP accounts in iCloud. Connect to use them on this Mac too.","Connect") { try setUpCloud() }
         if !Session.exists { return Visit(session:nil) }
     }
-    return Visit(session:try Session(reason:"Show your TouchOTP vault"))
+    return Visit(session:try Session(reason:"open your vault"))
 }
 
 // The account page and what follows from it, inside the visit. nil ends the visit.
@@ -548,7 +548,16 @@ private struct RowWidth: PreferenceKey {
         } catch { if VisitLock.locked { return }; throw error }
     } else {
         // A Touch ID check that the screen going away cancels is no error to show.
-        do { visit = try await onRunLoop { try unlockedVisit() } } catch { if VisitLock.locked { return }; throw error }
+        do { visit = try await onRunLoop { try unlockedVisit() } } catch {
+            if VisitLock.locked { return }
+            // Touch ID said no or cannot be used: the Access PIN, if this Mac has one.
+            guard touchIDSaidNo(error) else { throw error }
+            switch try await onRunLoop({ try openWithPin() }) {
+            case .opened(let session): visit = Visit(session:session)
+            case .canceled: return
+            case .notOffered: throw error
+            }
+        }
     }
     if VisitLock.locked { return }
     var filter = VaultFilter(scoped:context?.host != nil)

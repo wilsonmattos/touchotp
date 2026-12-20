@@ -9,8 +9,10 @@ enum Sheet: Identifiable, Hashable, Sendable {
     case settings
     case restore                // a backup file, before there is a vault
     case trash                  // from the codes list. Settings has the same page
+    case pin                    // the Access PIN, offered once when the vault is made. Settings has the same page
+    case newKey                 // the Recovery Key that Start Over in iCloud just made, see AppModel.newKey
     var id: Self { self }
-    var isSecret: Bool { if case .setupQR = self { return true } else { return false } }
+    var isSecret: Bool { switch self { case .setupQR, .newKey: return true; default: return false } }
 }
 
 enum Look: String, CaseIterable, Sendable { case system = "Match System", light = "Light", dark = "Dark" }
@@ -43,6 +45,7 @@ struct Banner: Equatable, Sendable {
     private(set) var syncing = false                // this vault shares its accounts through iCloud
     private(set) var offersCloud = false            // accounts here, iCloud off, not yet declined
     private(set) var asking = false                 // our own Face ID question is on screen
+    var newKey: String?                             // a Recovery Key that Start Over just made, until its page closes. Emptied at every lock
     private var expecting = false                   // connected to other devices, and nothing has come yet
     var path: [UUID] = []                           // account pages, by ID
     var sheet: Sheet? {
@@ -59,6 +62,7 @@ struct Banner: Equatable, Sendable {
     var websiteIcons = true {                       // saved
         didSet { if Self.savedIcons != websiteIcons { UserDefaults.standard.set(websiteIcons,forKey:Self.iconsKey) } }
     }
+    let pin = PinDesk()                             // the Access PIN, see PinModel.swift
     var hideCodes = false {                         // saved. The list shows no codes, the account pages do
         didSet { if Self.savedHiding != hideCodes { UserDefaults.standard.set(hideCodes,forKey:Self.hidingKey) } }
     }
@@ -77,7 +81,7 @@ struct Banner: Equatable, Sendable {
     @ObservationIgnored private var untold: [TrashItem] = []    // went to the trash by itself. Until the person has answered
     // The same name as in SiteIcon, so one switch decides for both.
     private static let iconsKey = "websiteIcons", lookKey = "look", hidingKey = "hideCodes", declinedKey = "cloudDeclined", expectingKey = "cloudExpecting", adviceKey = "passwordAdvice"
-    private static let advice = "Keep your backup password"
+    private static let advice = "Keep your Recovery Key"
 
     init(_ services: Services) {
         self.services = services
@@ -155,6 +159,7 @@ struct Banner: Equatable, Sendable {
             guard turn == visit else { return }
             enter(opened,list,deleted,syncs)
         } catch {
+            await refreshPin()      // what the lock screen offers besides its button
             guard turn == visit else { return }
             if let changed = error as? FaceChanged { gate = changed.gate; phase = .locked(.newFace); return }
             if let problem = error as? LockProblem { phase = .locked(problem); return }
@@ -162,7 +167,7 @@ struct Banner: Equatable, Sendable {
             explain(error,"TouchOTP could not open")
         }
     }
-    // The backup password, after the enrolled faces changed. A wrong one throws, and the next try goes on.
+    // The Recovery Key, after the enrolled faces changed. A wrong one throws, and the next try goes on.
     func prove(_ password: String) async throws {
         guard phase == .locked(.newFace) else { return }
         guard let gate = gate else { phase = .locked(nil); await unlock(); return }
@@ -182,7 +187,9 @@ struct Banner: Equatable, Sendable {
         trash = []
         copied = nil
         banner = nil
+        pin.lock()
         if sheet?.isSecret == true { sheet = nil }
+        newKey = nil
         // The lock screen asks, and has the button itself. The other one comes back after it.
         if notice?.wayOut != nil || notice?.opensTrash == true { notice = nil }
         let leaving = session
@@ -266,6 +273,7 @@ struct Banner: Equatable, Sendable {
         gate = nil
         syncing = syncs
         show(list,deleted)
+        pin.opened()
         phase = .open
         policy.touched(now())
         advise()
@@ -289,6 +297,7 @@ struct Banner: Equatable, Sendable {
         let list = await opened.accounts(), deleted = await opened.trash(), syncs = await opened.syncing()
         guard turn == visit else { throw LockProblem.canceled }
         enter(opened,list,deleted,syncs)
+        if services.vault.hasPin { offerPinSoon() }
         return opened
     }
     // The trash first: the page of an account that just went says where it is.
@@ -321,10 +330,17 @@ struct Banner: Equatable, Sendable {
             if copy == copies { copied = nil }
         }
     }
-    func copy(_ text: String,saying banner: String) {       // passwords; same 30 seconds, this device only
+    func copy(_ text: String,saying banner: String) {       // other passwords; same 30 seconds, this device only
         services.phone.copy(text,.thisDevice)
         services.phone.feel(.done)
         say(banner)
+    }
+    // The Recovery Key is offered to nearby devices like a code, because a Mac of the same person needs it,
+    // and is gone after the same 30 seconds.
+    func copyRecoveryKey(_ key: String) {
+        services.phone.copy(key,.nearbyDevices)
+        services.phone.feel(.done)
+        say("Copied for 30 seconds")
     }
     func add(_ entry: Account) async throws {
         let session = try await visitNow("Protect your accounts")
@@ -434,7 +450,7 @@ struct Banner: Equatable, Sendable {
         Task {
             try? await Task.sleep(for:.seconds(0.8))        // iOS ends an app whose alert is on a page that closes
             guard turn == visit, isOpen, syncing, notice == nil else { return }
-            notice = Notice(title:Self.advice,text:"TouchOTP made one for you, and asks for it if \(unlockName) on this \(Device.name) changes. Tap Settings, then Show Backup Password. Save it in a password manager that has its own password, not in Apple Passwords on this \(Device.name).")
+            notice = Notice(title:Self.advice,text:"TouchOTP made one for you, and asks for it if \(unlockName) on this \(Device.name) changes. Tap Settings, then Show Recovery Key. Save it in a password manager that has its own password, not in Apple Passwords on this \(Device.name).")
         }
     }
     // Accounts that left the list because iCloud was turned on. Nobody would look for them in
@@ -487,10 +503,52 @@ struct Banner: Equatable, Sendable {
         UserDefaults.standard.set(true,forKey:Self.declinedKey)
         offersCloud = false
     }
+    // Change Recovery Key, after its warning. Face ID first; the new key comes back to be shown at once, and
+    // the message to keep it comes at every unlock until it is answered, as for the first one.
+    func changeRecoveryKey() async throws -> String {
+        guard await confirm("Change the Recovery Key") else { throw LockProblem.canceled }
+        let password = try await openSession().changeKey()
+        UserDefaults.standard.set(true,forKey:Self.adviceKey)
+        await refreshStatus()
+        return password
+    }
+    // For somebody who lost the Recovery Key, after its warning: what is in iCloud is set aside, never erased,
+    // and this device begins a new iCloud copy with a new key, shown at once.
+    func startOverInCloud() async throws -> String {
+        // On the welcome there is no vault yet: making it asks for Face ID. Otherwise one more check.
+        if phase == .welcome { _ = try await visitNow("Protect your accounts") }
+        else { guard isOpen, await confirm("Start over in iCloud") else { throw LockProblem.canceled } }
+        let state = try await services.cloud.startOver()
+        try await take(state,expects:false)
+        await services.cloud.shareChanged(state)
+        // Shown at once, "Not saved yet", as after Change Recovery Key. The reminder comes at later unlocks until it is answered.
+        UserDefaults.standard.set(true,forKey:Self.adviceKey)
+        await updateOffer()
+        newKey = state.password
+        sheet = .newKey
+        return state.password
+    }
+    // Delete the iCloud Copy. Nothing here asks for Face ID except the erase itself.
+    func eraseCheck() async -> EraseCheck {
+        guard let session = session else { return EraseCheck(problem:CloudWords.off) }
+        return await session.eraseCheck()
+    }
+    func removeDevice(_ device: CloudDevice) async throws -> EraseCheck { try await openSession().removeDevice(device) }
+    func eraseCloud(rest: Bool) async throws -> Erased {
+        guard await confirm("Delete the iCloud copy") else { throw LockProblem.canceled }
+        let session = try openSession()
+        let erased = rest ? try await session.eraseRest() : try await session.eraseCloud()
+        UserDefaults.standard.removeObject(forKey:Self.adviceKey)
+        expect(false)
+        await updateOffer()
+        await refreshStatus()
+        return erased
+    }
     func backupPassword() async -> String? {                // asks for Face ID; nil when canceled
-        guard isOpen, await confirm("Show the iCloud backup password"), let session = session else { return nil }
+        guard isOpen, await confirm("Show your Recovery Key"), let session = session else { return nil }
         let turn = visit
         let password = await session.backupPassword()
+        if password != nil, Cloud.asks == "both" { Cloud.note(asks:nil); await refreshStatus() }     // seen, so it can be saved
         return turn == visit ? password : nil
     }
     private func updateOffer() async {
@@ -520,7 +578,9 @@ struct Banner: Equatable, Sendable {
         guard let combined = try? adding(incoming,to:accounts) else { return incoming.count }
         return combined.count-accounts.count
     }
+    // An open vault asks Face ID or Touch ID once more, so whoever finds the app open cannot add accounts of their own.
     @discardableResult func importAccounts(_ incoming: [Account]) async throws -> Int {
+        if session != nil { guard await confirm("Import accounts") else { throw LockProblem.canceled } }
         let session = try await visitNow("Protect your accounts")
         let added = newAccounts(in:incoming)
         try await change(session) { try await $0.importAccounts(incoming) }
@@ -560,5 +620,106 @@ struct Banner: Equatable, Sendable {
             notice = Notice(title:words.title,text:words.text,wayOut:problem.wayOut(with:unlockName))
         } else { notice = Notice(title:title,text:error.localizedDescription) }
         services.phone.feel(.warning)
+    }
+}
+
+// The Access PIN, see Sources/AccessPin.swift. Here, because it opens the vault as unlock and prove do.
+extension AppModel {
+    // Only after Face ID or Touch ID said no or could not ask, and after the faces changed, beside the Recovery Key.
+    // Never before Face ID was asked: it stays the first way in. Not while a vault without iCloud waits its hour
+    // after the faces changed: the PIN waits the same hour.
+    var offersPin: Bool {
+        guard case .locked(let problem?) = phase, [.canceled,.failed,.lockedOut,.turnedOff,.notEnrolled,.newFace].contains(problem) else { return false }
+        return pin.state.isOn
+    }
+    var entersPin: Bool { offersPin && pin.entry }
+    var hasPin: Bool { services.vault.hasPin }          // this device can have one
+    // What the lock screen says about the PIN before anybody types, such as how long to wait.
+    var pinWords: String? { pin.state.words(unlockName) }
+    func refreshPin() async {
+        let now = await services.vault.pinState()
+        if pin.state != now { pin.state = now }
+        if !now.isOn { pin.entry = false }
+    }
+    func usePin() { if offersPin { (pin.entry,pin.problem) = (true,nil) } }
+    func leavePin() { (pin.entry,pin.problem) = (false,nil) }
+
+    // On the lock screen. A right PIN after the faces changed opens as the Recovery Key does, with iCloud on.
+    func open(pin typed: String) async {
+        guard offersPin, !pin.busy else { return }
+        let turn = visit
+        (pin.busy,pin.problem) = (true,nil)
+        defer { if turn == visit { pin.busy = false } }
+        do {
+            let opened = try await services.vault.open(pin:typed)
+            let list = await opened.accounts(), deleted = await opened.trash(), syncs = await opened.syncing()
+            guard turn == visit else { return }
+            enter(opened,list,deleted,syncs)
+        } catch let changed as FaceChanged {
+            if turn == visit { gate = changed.gate; pin.entry = false; phase = .locked(.newFace) }
+        } catch LockProblem.newFaceWaits(let minutes) {
+            if turn == visit { pin.entry = false; phase = .locked(.newFaceWaits(minutes)) }
+        } catch {
+            guard turn == visit else { return }
+            await refreshPin()
+            guard turn == visit else { return }
+            pin.problem = (error as? PinProblem)?.words(unlockName) ?? reason(error) ?? "Your accounts did not open. Nothing was changed. Try again."
+            services.phone.feel(.warning)
+        }
+    }
+
+    // Settings. The two must be the same, and Face ID or Touch ID is asked once more before the PIN is kept.
+    func setPin(_ first: String,_ again: String) async -> Bool {
+        guard isOpen, let session, !pin.busy, !asking else { return false }
+        if let problem = PinGuard.problem(first) { pin.problem = problem; services.phone.feel(.warning); return false }
+        guard first == again else { pin.problem = "The two PINs are not the same."; services.phone.feel(.warning); return false }
+        let turn = visit
+        (pin.busy,pin.problem,asking) = (true,nil,true)
+        defer { if turn == visit { (pin.busy,asking) = (false,false) } }
+        do {
+            try await services.vault.setPin(first,for:session)
+            guard turn == visit else { return false }
+            await refreshPin()
+            services.phone.feel(.done)
+            say("Your Access PIN is set")
+            return true
+        } catch {
+            guard turn == visit else { return false }
+            if error as? LockProblem == .newFace {      // enrolled since the last unlock: back to the start
+                if isOpen { lock(); Task { await unlock() } }
+                return false
+            }
+            guard let words = reason(error) else { return false }      // canceled
+            pin.problem = words
+            services.phone.feel(.warning)
+            return false
+        }
+    }
+    func turnOffPin() async {
+        guard isOpen else { return }
+        let turn = visit
+        do { try await services.vault.turnOffPin() } catch {
+            if turn == visit { pin.problem = reason(error) }
+            return
+        }
+        guard turn == visit else { return }
+        await refreshPin()
+        say("The Access PIN is turned off")
+    }
+    func closePinOffer() {
+        pin.offering = false
+        pin.problem = nil
+        if sheet == .pin { sheet = nil }
+    }
+    // Once, when the vault was just made: after the page that made it has gone, and after any message.
+    // A lock first, and it is not offered again: Settings has it.
+    private func offerPinSoon() {
+        let turn = visit
+        Task {
+            repeat { try? await Task.sleep(for:.seconds(1)) } while turn == visit && (sheet != nil || notice != nil)
+            guard turn == visit, isOpen, await services.vault.pinState() == .off, turn == visit, sheet == nil, notice == nil else { return }
+            (pin.offering,pin.problem) = (true,nil)
+            sheet = .pin
+        }
     }
 }

@@ -153,7 +153,7 @@ struct SiteContext {
 
 @MainActor enum Paste {
     // Who can paste a copy. Apple's Universal Clipboard may carry a code to the person's
-    // iPhone, never the backup password.
+    // iPhone. The Recovery Key stays on this Mac.
     enum Reach { case thisMac, nearbyDevices }
     // A fixed window, so a code copied just before rollover can still be pasted.
     static let clearAfter = 30

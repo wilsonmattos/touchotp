@@ -25,7 +25,7 @@ private struct WaitingView: View {
     }
 }
 // Shows a small window while iCloud catches up. False if the user closed it.
-@MainActor private func waitForCloud() throws -> Bool {
+@MainActor func waitForCloud() throws -> Bool {
     if Cloud.prepare() { return true }
     var done = false
     let poll = Timer(timeInterval:0.3,repeats:true) { _ in
@@ -47,7 +47,7 @@ private struct WaitingView: View {
     guard try waitForCloud() else { return }
     var state: SyncState?
     let empty = Cloud.folder.files().isEmpty
-    var shared = CloudKey.load()
+    var shared = Cloud.sharedKey()
     if let found = shared, !empty, try !Cloud.matches(found.password) { shared = nil }
     if let shared = shared {
         // Another Mac already shared the key. One click and a fingerprint is enough.
@@ -59,8 +59,8 @@ private struct WaitingView: View {
         state = SyncState(password:password,salt:salt)
         state?.key = try Backup.derive(password,salt:salt).withUnsafeBytes { Data($0) }
     } else if empty {
-        let form = Form("iCloud backup","This backup password locks your files before they reach iCloud. It is not your Apple password. Save it in your password manager now. You need it on your other Macs, or if you ever lose this one. Nobody can reset it.","Turn On")
-        let password = form.field("Backup password",value:Sync.newPassword())
+        let form = Form("iCloud backup","This Recovery Key locks your files before they reach iCloud. It is not your Apple password. Save it in your password manager now. You need it on your other Macs, or if you ever lose this one. Nobody can reset it.","Turn On")
+        let password = form.field("Recovery Key",value:Sync.newPassword())
         defer { password.stringValue = "" }
         while form.ask() {
             do {
@@ -69,11 +69,11 @@ private struct WaitingView: View {
                 state = SyncState(password:password.stringValue,salt:salt)
                 state?.key = try Backup.derive(password.stringValue,salt:salt).withUnsafeBytes { Data($0) }
                 break
-            } catch { notice("Choose a stronger password",error.localizedDescription) }
+            } catch { notice("Choose a stronger Recovery Key",error.localizedDescription) }
         }
     } else {
-        let form = Form("Connect to iCloud","Another Mac already keeps TouchOTP in your iCloud Drive. Enter the TouchOTP backup password from that Mac: Settings → iCloud Backup & Sync → Show Backup Password. Accounts on both Macs are combined.","Connect")
-        let password = form.field("Backup password",secret:true)
+        let form = Form("Connect to iCloud","Another Mac already keeps TouchOTP in your iCloud Drive. Enter the TouchOTP Recovery Key from that Mac: Settings → iCloud Backup & Sync → Show Recovery Key. Accounts on both Macs are combined.","Connect")
+        let password = form.field("Recovery Key",secret:true)
         defer { password.stringValue = "" }
         while form.ask() {
             do {
@@ -86,20 +86,40 @@ private struct WaitingView: View {
         }
     }
     guard let ready = state else { return }
-    try Session(create:true,reason:"Turn on iCloud for your TouchOTP vault").startSync(ready)
+    try Session(create:true,reason:"turn on iCloud").startSync(ready)
     try tellMoved(inside:true)
 }
 
 @MainActor func showCloudPassword() throws {
-    guard let state = try Session(reason:"Show your TouchOTP backup password").sync else { Cloud.note(enabled:false); return }
-    let form = Form("Backup password","This locks your TouchOTP files in iCloud Drive. It is not your Apple password. Your other Macs get it through iCloud Keychain, or you can type it there. Keep a copy in your password manager in case you ever lose access to your Apple account. Copy clears from the clipboard after 30 seconds.","Copy")
-    let field = form.field("Backup password",value:state.password)
+    guard let state = try Session(reason:"show your Recovery Key").sync else { Cloud.note(enabled:false); return }
+    if Cloud.asks == "both" { Cloud.note(asks:nil) }       // the key that replaced this Mac's own, seen now
+    let form = Form("Recovery Key","This locks your TouchOTP files in iCloud Drive. It is not your Apple password. Your other Macs get it through iCloud Keychain, or you can type it there. Keep a copy in your password manager in case you ever lose access to your Apple account. Copy clears from the clipboard after 30 seconds.","Copy")
+    form.cancel = "Close"
+    let field = form.field("Recovery Key",value:state.password)
     (field as NSTextField).isEditable = false
     defer { field.stringValue = "" }
     if form.ask() { try Paste.put(state.password,.thisMac) }
 }
 
+// Cancel, Keep the iCloud Copy, and Delete the iCloud Copy.
+@MainActor func turnOffQuestion() -> NSAlert {
+    let alert = question("Turn off iCloud on this Mac?","Your accounts stay on this Mac, and changes here no longer reach your other devices. Keep the iCloud copy for your other devices, or delete it from iCloud. You can turn iCloud on again at any time.","Keep the iCloud Copy")
+    alert.addButton(withTitle:"Delete the iCloud Copy…")
+    return alert
+}
+// Keep the iCloud Copy is the Turn Off of earlier versions. Delete the iCloud Copy has a window of its own.
 @MainActor func turnOffCloud() throws {
-    guard confirm("Turn off iCloud on this Mac?","Your accounts stay on this Mac. The encrypted files stay in iCloud Drive, but changes here no longer update them. You can connect again from Settings.","Turn Off") else { return }
-    try Session(reason:"Turn off iCloud for your TouchOTP vault").stopSync()
+    if VisitLock.locked { return }
+    let alert = turnOffQuestion()
+    let esc = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { event in
+        let used = MainActor.assumeIsolated { cancelled(alert,event) }
+        return used ? nil : event
+    }
+    let answer = alert.runModal()
+    if let esc = esc { NSEvent.removeMonitor(esc) }
+    switch answer {
+    case .alertSecondButtonReturn: try Session(reason:"turn off iCloud").stopSync()
+    case .alertThirdButtonReturn: try deleteCloudCopy()
+    default: return
+    }
 }

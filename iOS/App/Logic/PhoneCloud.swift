@@ -1,15 +1,19 @@
 import CryptoKit
 import Foundation
 
-// The backup password in iCloud Keychain. Passed in, because a test program
+// The Recovery Key in iCloud Keychain. Passed in, because a test program
 // cannot use the real Keychain and must not.
 struct CloudKeys: Sendable {
     var load: @Sendable () -> CloudKey?
     var share: @Sendable (SyncState) -> Bool
+    // After Change Recovery Key or Start Over there can be several, each with an entry of its own.
+    var all: @Sendable () -> [CloudKey] = { [] }
+    var shareChanged: @Sendable (SyncState) -> Bool = { _ in false }
+    var forgetAll: @Sendable () -> (removed: Int,left: Int) = { (0,0) }
     #if TESTING
     static let live = CloudKeys(load:{ nil },share:{ _ in false })
     #else
-    static let live = CloudKeys(load:{ CloudKey.load() },share:{ CloudKey.share($0) })
+    static let live = CloudKeys(load:{ CloudKey.load() },share:{ CloudKey.share($0) },all:{ CloudKey.all() },shareChanged:{ CloudKey.shareChanged($0) },forgetAll:{ CloudKey.forgetAll() })
     #endif
 }
 
@@ -62,6 +66,11 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
     private struct Stamp: Equatable { var date: Date?, size: Int? }
     // Password and file pairs that were tried, so a wrong one costs its second only once.
     private var tried: [Data:Bool] = [:]
+    // Change Recovery Key and Start Over, see Design/SYNC.md. Salts only, never a password.
+    private var aside: Set<Data> = []           // keys that a Start Over set aside
+    private var next: Data?                     // the key another device changed ours to, while it is not here
+    private var holding: String?                // why this phone does not read or write in iCloud now
+    private var stillOld = 0                    // files of devices that still use a key that was set aside
 
     init(keys: CloudKeys = .live,sight: CloudSight = .live,clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          pace: TimeInterval = 1,limit: TimeInterval = 5,faces: FaceGuard = .live) {
@@ -88,9 +97,16 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
     }
     // The files a password has to open. Our own proves nothing, and once some
     // refuse our password, only those matter: the others are connected already.
+    // A late file with a key that a Start Over set aside is never one to connect to.
     private func wanted() -> [String] {
-        let all = everyone(), closed = all.intersection(strangers)
+        aside = Cloud.setAside().salts
+        let all = everyone().filter { name in Cloud.salt(url(name)).map { !aside.contains($0) } ?? true }, closed = all.intersection(strangers)
         return (closed.isEmpty ? all.filter { $0 != mine } : closed).sorted()
+    }
+    // The Recovery Key in iCloud Keychain that fits the files. After a change there can be several.
+    private func sharedKey(_ files: [String]) -> CloudKey? {
+        let salts = Set(files.compactMap { Cloud.salt(url($0)) }), every = keys.all().filter { !aside.contains($0.salt) }
+        return every.first { salts.contains($0.salt) } ?? every.first.flatMap { salts.isEmpty ? $0 : nil } ?? keys.load()
     }
     private func watch() {
         guard stop == nil, reachable else { return }
@@ -123,7 +139,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
         let files = wanted()
         ask(files)
         var known = CloudKnown(files:files.count,waiting:files.filter { sight.copy(url($0)) == .missing }.count,gathered:gathered,looked:looked)
-        if let shared = keys.load() {
+        if let shared = sharedKey(files) {
             known.password = true
             known.opens = known.waiting == 0 && files.contains { opens($0,shared.password) }
             // When Face ID cannot be asked, Connect says why. That is another problem.
@@ -166,8 +182,10 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
         var bodies: [SharedBody] = [], closed: Set<String> = []
         var salt: Data?, key: Data?         // of the first file that opened
     }
-    private func open(_ names: [String],_ password: String,salt: Data? = nil,key: Data? = nil) -> Opened {
+    // `earlier`: keys that ours replaced. A file still locked with one of them is ours too, see SyncState.earlier.
+    private func open(_ names: [String],_ password: String,salt: Data? = nil,key: Data? = nil,earlier: [EarlierKey] = []) -> Opened {
         var found = Opened(), derived: [Data:SymmetricKey] = [:]
+        for old in earlier { derived[old.salt] = SymmetricKey(data:old.key) }
         if let salt = salt, let key = key { derived[salt] = SymmetricKey(data:key) }
         for name in names where sight.copy(url(name)) != .missing {
             guard let data = try? readLimited(url(name)), let salt = Backup.salt(of:data) else { continue }
@@ -192,7 +210,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
     func join(password: String?) async throws -> SyncState {
         try await run { [self] in
             guard reachable else { throw Problem(CloudWords.off) }
-            let shared = keys.load(), typed = password?.trimmed
+            let shared = sharedKey(wanted()), typed = password?.trimmed
             guard let secret = typed ?? shared?.password else { throw Problem(CloudWords.late) }
             if typed == nil { try untyped(secret) }
             let files = wanted()
@@ -224,7 +242,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
     private func derive(_ password: String,_ salt: Data) throws -> Data {
         try Backup.derive(password,salt:salt).withUnsafeBytes { Data($0) }
     }
-    // The only place that makes a backup password.
+    // The only place that makes a Recovery Key.
     func startNew(noOtherDevice: Bool) async throws -> SyncState {
         guard noOtherDevice else { throw Problem(CloudWords.ask) }
         await run { self.readers += 1 }
@@ -256,6 +274,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
         await run { [self] in
             Cloud.note(enabled:false)
             (mine,strangers,split,heard,read) = (nil,[],false,0,[:])
+            (aside,next,holding,stillOld) = ([],nil,nil,0)
             tried = [:]
             rest()
         }
@@ -263,7 +282,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
     // A different password in the Keychain, and no device that uses ours, means
     // that the other devices' files are only late.
     private func share(_ state: SyncState) {
-        split = !keys.share(state) && heard == 0 && keys.load().map { $0.password != state.password } ?? false
+        split = !keys.share(state) && heard == 0 && !keys.all().contains { $0.password == state.password } && keys.load().map { $0.password != state.password } ?? false
     }
 
     // MARK: Syncing
@@ -280,13 +299,16 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
             mine = name(state)
             let files = everyone().filter { $0 != mine }.sorted().filter { sight.copy(url($0)) != .missing }
             read = Dictionary(uniqueKeysWithValues:files.map { ($0,stamp($0)) })       // before reading: a newer one must show
-            let found = open(files,state.password,salt:state.salt,key:state.key)
-            strangers = found.closed
+            let found = open(files,state.password,salt:state.salt,key:state.key,earlier:state.earlier ?? [])
+            // A late file of a device whose key a Start Over set aside is no other password to reconnect with.
+            aside = Cloud.setAside().salts
+            let old = found.closed.filter { Cloud.salt(url($0)).map(aside.contains) ?? false }
+            (strangers,stillOld) = (found.closed.subtracting(old),old.count)
             heard = found.bodies.count
             if Cloud.enabled { share(state) }       // tried again at each visit, as on the Mac
             // And our own, which is newer than the vault when the trash beside it cannot be read. It is no
             // other device, so it counts for nothing above.
-            return found.bodies+open([name(state)],state.password,salt:state.salt,key:state.key).bodies
+            return found.bodies+open([name(state)],state.password,salt:state.salt,key:state.key,earlier:state.earlier ?? []).bodies
         }
     }
     private func upToDate(_ state: SyncState) -> Bool {
@@ -312,7 +334,10 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
 
     func status() async -> CloudStatus {
         await run { [self] in
-            guard Cloud.enabled else { return CloudStatus() }
+            guard Cloud.enabled else { return CloudStatus(gone:Cloud.gone,erasing:Cloud.erasing) }
+            if let held = holding {
+                return CloudStatus(on:true,devices:1,updated:Cloud.updated,problem:held,asks:held == CloudText.startedOver ? "over" : nil)
+            }
             var all = everyone()
             // Before others() has run, nobody knows which file is ours.
             let theirs: Set<String> = mine == nil || !reachable ? [] : all.filter { $0 != mine }
@@ -323,9 +348,15 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
             if let owed = owed { ask([owed]) }
             if let mine = mine { all.insert(mine) }
             let closed = all.intersection(strangers).count
-            return CloudStatus(on:true,devices:max(all.count-closed,1),updated:Cloud.updated,
+            var status = CloudStatus(on:true,devices:max(all.count-closed,1),updated:Cloud.updated,
                                problem:!reachable ? CloudWords.off : Cloud.problem ?? notLeaving() ?? (split ? CloudWords.split : nil),
                                strangers:closed,waiting:late.count,news:theirs.subtracting(late).contains { read[$0] != stamp($0) } || owed.map { reachable && sight.copy(url($0)) != .missing } ?? false)
+            // The Recovery Key was changed on another device, and the new one is not here: the page asks for it.
+            if next != nil { (status.asks,status.problem) = ("changed",status.problem ?? CloudText.changed) }
+            else if Cloud.asks == "both" { status.asks = "both" }
+            if next != nil, keys.all().contains(where:{ $0.salt == next }) { status.news = true }       // it arrived
+            if stillOld > 0 { (status.stillOld,status.problem) = (stillOld,status.problem ?? CloudText.stillOld) }
+            return status
         }
     }
     // iCloud takes a file first and uploads it later. A full iCloud shows only then.
@@ -333,6 +364,98 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
         guard let mine = mine, let error = try? url(mine).resourceValues(forKeys:[.ubiquitousItemUploadingErrorKey]).ubiquitousItemUploadingError
             else { return nil }
         return error.code == NSUbiquitousFileNotUploadedDueToQuotaError ? CloudWords.full : error.localizedDescription
+    }
+}
+
+// Change Recovery Key, Start Over in iCloud and Delete the iCloud Copy. The file work is the Macs' own, in
+// Cloud.swift. What only a phone adds is iCloud's list, which also names files that are not here yet.
+extension PhoneCloud {
+    func held(_ state: SyncState) async -> String? {
+        await run { [self] in
+            guard reachable else { return nil }
+            holding = Cloud.held(state)
+            // iOS may name our own file only in iCloud's list. Not here is not the same as not there.
+            if holding == CloudText.gathering, listed.contains(name(state)) { holding = nil }
+            return holding
+        }
+    }
+    func copyGone(_ state: SyncState) async -> Bool {
+        // Only after iCloud's whole list, which may still name files that were just erased.
+        let end = clock()+limit
+        while await !run({ self.reachable && self.listedOnce() }) && clock() < end { try? await Task.sleep(for:.seconds(min(pace,0.2))) }
+        return await run { [self] in reachable && Cloud.copyGone(listed:listed,complete:gathered) }
+    }
+    private func listedOnce() -> Bool { watch(); return gathered }
+    func taking(after state: SyncState) async -> SyncState? {
+        await run { [self] in
+            // Also when this phone changed it at the same time as another device, whose note came first.
+            let lost = Cloud.next(state) == nil ? Cloud.lost(state) : nil
+            guard reachable, let after = Cloud.next(state) ?? lost else { next = nil; return nil }
+            // Only for the faces that were trusted for the old key, as when connecting without typing.
+            if let found = keys.all().first(where:{ $0.salt == after }) ?? keys.load().flatMap({ $0.salt == after ? $0 : nil }),
+               (try? faces.mayTake(state.password)) == true, let key = try? derive(found.password,found.salt) {
+                faces.typed(found.password)
+                next = nil
+                if lost != nil { Cloud.note(asks:"both") }
+                return state.taking(password:found.password,salt:found.salt,key:key,changedHere:false)
+            }
+            next = after
+            return nil
+        }
+    }
+    func shareChanged(_ state: SyncState) async {
+        await run { [self] in
+            _ = keys.shareChanged(state)
+            faces.typed(state.password)         // made here, right after Face ID: this face may take it
+            (next,holding) = (nil,nil)
+        }
+    }
+    func settled(_ state: SyncState) async -> Bool { await run { [self] in reachable && gathered && Cloud.settled(state,listed:listed) } }
+    func leave(_ body: VaultBody) async {
+        guard let state = body.sync else { return }
+        await run { [self] in
+            guard reachable, Cloud.held(state) == nil, !(everyone().contains(name(state)) && sight.copy(url(name(state))) == .missing) else { return }
+            Cloud.push(body,leaving:true)
+        }
+    }
+    func eraseCheck(_ state: SyncState) async -> EraseCheck {
+        let end = clock()+limit
+        while await !run({ self.upToDate(state) }) && clock() < end { try? await Task.sleep(for:.seconds(min(pace,0.2))) }
+        return await run { [self] in
+            guard reachable else { return EraseCheck(problem:CloudText.unreachable) }
+            guard gathered else { return EraseCheck(problem:CloudWords.slow) }
+            return Cloud.eraseCheck(state,listed:listed)
+        }
+    }
+    func remove(_ device: CloudDevice) async throws { try await run { try Cloud.remove(device) } }
+    func eraseAll() async -> Erased {
+        await run { [self] in
+            guard reachable else { return Erased(left:1) }
+            let erased = Cloud.eraseAll(forget:keys.forgetAll)
+            if erased.left == 0 { listed = [] }
+            return erased
+        }
+    }
+    // Only after iCloud gave its whole list and every device file is here: one that came later would stay outside.
+    func startOver() async throws -> SyncState {
+        await run { self.readers += 1 }
+        defer { queue.async { self.readers -= 1; self.rest() } }
+        for _ in 0..<30 {
+            let made = try await run { [self] () -> SyncState? in
+                guard reachable else { throw Problem(CloudWords.off) }
+                watch()
+                let files = everyone()
+                ask(files)
+                guard gathered, files.allSatisfy({ sight.copy(url($0)) != .missing }) else { return nil }
+                try Cloud.setAsideAll()
+                (listed,strangers,tried) = ([],[],[:])
+                let password = Sync.newPassword(), salt = Sync.newSalt()
+                return SyncState(password:password,salt:salt,key:try derive(password,salt))
+            }
+            if let made = made { return made }
+            try await Task.sleep(for:.seconds(pace))
+        }
+        throw Problem(CloudText.downloading)
     }
 }
 

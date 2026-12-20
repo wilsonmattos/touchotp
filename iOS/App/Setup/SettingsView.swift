@@ -4,12 +4,13 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var asksTurnOff = false
     @State private var turningOff = false
+    @State private var erasing = false          // Delete the iCloud Copy, from Turn Off
     @State private var inFront = true           // no page of its own is over it
     #if DEBUG
     @State private var demoPage: DemoScreen?
     #endif
     private var canReconnect: Bool { model.cloud.strangers > 0 || model.cloud.problem == CloudWords.split }
-    private var version: String { "Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")" }
+    private var version: String { "Version \(AppVersion.shown)" }
 
     var body: some View {
         @Bindable var model = model
@@ -31,6 +32,7 @@ struct SettingsView: View {
                     detail("Tap an account to see its code.").accessibilityHidden(true)
                 }
             }
+            if model.hasPin { Section("Unlock") { PinRow() } }
             Section("iCloud Backup & Sync") {
                 if model.cloud.on { on } else { off }
             }
@@ -79,24 +81,33 @@ struct SettingsView: View {
         .onAppear { inFront = true }
         .onDisappear { inFront = false }
         .alert("Turn off iCloud on this \(Device.name)?",isPresented:$asksTurnOff) {
-            Button("Turn Off") { turnOff() }
+            Button("Keep the iCloud Copy") { turnOff() }
+            Button("Delete the iCloud Copy…") { erasing = true }
             Button("Cancel",role:.cancel) {}.takesReturn()
         } message: {
-            Text("Your accounts stay on this \(Device.name). The encrypted files stay in iCloud Drive, but changes here no longer reach your other devices.")
+            Text("Your accounts stay on this \(Device.name), and changes here no longer reach your other devices. Keep the iCloud copy for your other devices, or delete it from iCloud. You can turn iCloud on again at any time.")
         }
+        .navigationDestination(isPresented:$erasing) { EraseCloudView(rest:false) }
         #if DEBUG
         .navigationDestination(item:$demoPage) { page in
             switch page {
             case .password: BackupPasswordView()
             case .export: ExportBackupView()
             case .restore: ImportBackupView()
+            case .erase: EraseCloudView(rest:false)
+            case .newKey: NewKeyView(Demo.password)
+            case .restPage: EraseCloudView(rest:true)
+            case .pinOn: AccessPinView()
             default: EmptyView()
             }
         }
         .task {
-            guard let page = Demo.screen, [.password,.export,.restore].contains(page), !Self.shownDemo else { return }
+            guard let page = Demo.screen, [.password,.export,.restore,.pinOn,.erase,.newKey,.restPage].contains(page), !Self.shownDemo else { return }
             Self.shownDemo = true
             demoPage = page
+        }
+        .task {
+            if Demo.screen == .turnOff, !Self.shownDemo { Self.shownDemo = true; try? await Task.sleep(for:.seconds(0.6)); asksTurnOff = true }
         }
         #endif
     }
@@ -121,11 +132,12 @@ struct SettingsView: View {
             }
         }
         if model.cloud.strangers > 0 {
-            ProblemLabel(model.cloud.strangers == 1 ? "1 file in iCloud uses a different backup password."
-                                                    : "\(model.cloud.strangers) files in iCloud use a different backup password.")
+            ProblemLabel(model.cloud.strangers == 1 ? "1 file in iCloud uses a different Recovery Key."
+                                                    : "\(model.cloud.strangers) files in iCloud use a different Recovery Key.")
         }
-        if canReconnect { NavigationLink { ConnectView().escapeGoesBack() } label: { Label("Reconnect",systemImage:"arrow.triangle.2.circlepath.icloud") } }
-        NavigationLink { BackupPasswordView().escapeGoesBack() } label: { Label("Show Backup Password",systemImage:"key") }
+        if canReconnect && model.cloud.asks == nil { NavigationLink { ConnectView().escapeGoesBack() } label: { Label("Reconnect",systemImage:"arrow.triangle.2.circlepath.icloud") } }
+        NavigationLink { BackupPasswordView().escapeGoesBack() } label: { Label("Show Recovery Key",systemImage:"key") }
+        CloudKeyRows()
     }
     @ViewBuilder private var off: some View {
         VStack(alignment:.leading,spacing:2) {
@@ -133,6 +145,7 @@ struct SettingsView: View {
             detail("Encrypted, and shared with your devices.")
         }
         .accessibilityElement(children:.combine)
+        CloudGoneRows()
         NavigationLink { ConnectView().escapeGoesBack() } label: { Label("Turn On",systemImage:"icloud") }
     }
     // A page of the website, shown by the browser. Leaving the app locks it, as always.
