@@ -53,7 +53,7 @@ You need an Apple silicon Mac with Touch ID and macOS 13 or newer. Scanning a QR
 
 The app is signed by Rapid Crush, Inc. and checked by Apple.
 
-From version 2.0, TouchOTP [updates itself](#updates). **To update an older version,** quit it from the shield, then install the new version the same way and choose **Replace**. You do this once. Your accounts and settings stay. The version you have, with its build number, such as 2.7.2 (2026122103), is at the bottom of the shield menu. If several Macs share your accounts, update all of them at the same time. Versions before 1.6 have no [Trash](#the-trash), so an account you delete there can only be put back from a Mac that has 1.6 and still had the account.
+From version 2.0, TouchOTP [updates itself](#updates). **To update an older version,** quit it from the shield, then install the new version the same way and choose **Replace**. You do this once. Your accounts and settings stay. The version you have, with its build number, such as 2.7.3 (2026122104), is at the bottom of the shield menu. If several Macs share your accounts, update all of them at the same time. Versions before 1.6 have no [Trash](#the-trash), so an account you delete there can only be put back from a Mac that has 1.6 and still had the account.
 
 > [!IMPORTANT]
 > Keep your current authenticator until a TouchOTP code has signed you in, and save each site's recovery codes. Then turn on [iCloud](#icloud-backup-and-several-macs) in Settings or [export a backup](#backups-you-keep-yourself). If Touch ID or your Mac is lost, nothing else opens your accounts.
@@ -415,7 +415,7 @@ Some apps ignore unusual settings. If the codes differ, check the number of digi
 
 ## Share an account with a person
 
-Give one account to someone else who uses TouchOTP, near you or far away, through any way of sending a file: Messages, Mail, AirDrop or Files. Only that person's devices can open it. A share or card you receive in Messages, Mail or Files opens straight in TouchOTP. AirDrop always puts the file in Downloads (in Files on an iPhone or iPad, a rule from Apple that no app can change): tap it there once, or double-click it on a Mac, and TouchOTP opens. The file stays in Downloads afterward, because TouchOTP never deletes your files. It opens only once and only for 5 minutes, so you can delete it. It is in **Settings → Sharing → People**, and **Share** on an account's page, on the Mac (**Share…**), the iPhone and the iPad. There is no server: the file travels the way you send it.
+Give one account to someone else who uses TouchOTP, near you or far away, through any way of sending a file: Messages, Mail, AirDrop or Files. Only that person's devices can open it. A share or card you receive in Messages, Mail or Files opens straight in TouchOTP. AirDrop always puts the file in Downloads (in Files on an iPhone or iPad, a rule from Apple that no app can change): tap it there once, or double-click it on a Mac, and TouchOTP opens. The file stays in Downloads afterward, because TouchOTP never deletes your files. It opens only once and only for 5 minutes, so you can delete it. It is in **Settings → Sharing → People**, and **Share via TouchOTP** on an account's page, on the Mac (**Share via TouchOTP…**), the iPhone and the iPad. There is no server: the file travels the way you send it.
 
 **Add the person first.** Each of you has a card: your name and the public keys of your devices, signed by one of them. A card names no devices and says nothing about what devices you have.
 
