@@ -53,6 +53,8 @@ protocol VaultService: Sendable {
     // Asks Face ID or Touch ID once more before the PIN is kept.
     func setPin(_ pin: String,for session: any VaultSession) async throws
     func turnOffPin() async throws
+    // Sharing (Sources/Sharing.swift): this device has its sharing keys, or can make them.
+    var canShare: Bool { get }
 }
 extension VaultService {
     var hasPin: Bool { false }
@@ -60,6 +62,7 @@ extension VaultService {
     func open(pin: String) async throws -> any VaultSession { throw PinProblem.off }
     func setPin(_ pin: String,for session: any VaultSession) async throws { throw Problem("An Access PIN is not available here.") }
     func turnOffPin() async throws {}
+    var canShare: Bool { false }
 }
 
 // One unlocked visit. It can save any number of times. Dropping the last
@@ -101,6 +104,10 @@ protocol VaultSession: Sendable {
     func rename(_ name: String) async throws -> [CloudDevice]
     func copies() async -> [DailyCopy]
     func accounts(in copy: DailyCopy) async throws -> [Account]
+    // Sharing, see Sources/Sharing.swift. One step: `work` gets the body, the clock (seconds since 1970), the first mark of a
+    // change made here and this device's keys, and returns its answer with the next body, which is written and sent when it
+    // differs. Every screen of sharing goes through it, so the iPhone, the demo and the tests share the same rules.
+    func sharing<T: Sendable>(_ work: @escaping @Sendable (VaultBody,Int,Int,ShareDevice) throws -> (T,VaultBody)) async throws -> T
 }
 
 // Change Recovery Key and Delete the iCloud Copy, see Design/SYNC.md. Each has a default for a vault without them.
@@ -121,6 +128,7 @@ extension VaultSession {
     // This device's daily copies in iCloud, the newest first.
     func copies() async -> [DailyCopy] { [] }
     func accounts(in copy: DailyCopy) async throws -> [Account] { throw Problem("iCloud is not available here.") }
+    func sharing<T: Sendable>(_ work: @escaping @Sendable (VaultBody,Int,Int,ShareDevice) throws -> (T,VaultBody)) async throws -> T { throw Problem(PeopleWords.unavailable) }
 }
 
 // What iCloud holds, as far as this phone can tell right now.

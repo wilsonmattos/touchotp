@@ -35,10 +35,11 @@ struct DeviceFile: Codable {
     var box: Data
     var header: Data { Data("TouchOTP/device/1".utf8) + wrapped + peer }
     var trashHeader: Data { Data("TouchOTP/trash/1".utf8) + wrapped + peer }
+    var peopleHeader: Data { Data("TouchOTP/people/1".utf8) + wrapped + peer }
 }
 
 enum DeviceVault {
-    // Every access rule of a key is in this file, and the build checks allow exactly these two (iOS/check.sh pin).
+    // Every access rule of a key is in this file, and the build checks allow exactly these three (iOS/check.sh pin).
     // The device key: only a face or a finger. Without .devicePasscode or .userPresence the passcode opens nothing.
     static func access() throws -> SecAccessControl {
         var error: Unmanaged<CFError>?
@@ -62,6 +63,24 @@ enum DeviceVault {
     // The Access PIN key itself, made here beside its rule. The PIN reaches the chip through the context.
     static func pinKey(_ ctx: LAContext) throws -> SecureEnclave.P256.KeyAgreement.PrivateKey {
         try SecureEnclave.P256.KeyAgreement.PrivateKey(compactRepresentable:false,accessControl:pinAccess(),authenticationContext:ctx)
+    }
+    // The two sharing keys (Sharing.swift): this device only, while it is unlocked, and no face or finger each time. They
+    // are used only inside a vault that Face ID, Touch ID or the Access PIN has opened already, so asking again would
+    // add a prompt and no protection. Never .devicePasscode or .userPresence, and never in iCloud Keychain.
+    static func shareAccess() throws -> SecAccessControl {
+        var error: Unmanaged<CFError>?
+        guard let rule = SecAccessControlCreateWithFlags(nil,kSecAttrAccessibleWhenUnlockedThisDeviceOnly,[.privateKeyUsage],&error) else {
+            _ = error?.takeRetainedValue()
+            throw Problem("Sharing could not be set up on this device. Nothing was changed.")
+        }
+        return rule
+    }
+    // The key that receives shares, and the one that signs cards and shares. Made here beside their rule.
+    static func shareAgreeKey() throws -> SecureEnclave.P256.KeyAgreement.PrivateKey {
+        try SecureEnclave.P256.KeyAgreement.PrivateKey(compactRepresentable:false,accessControl:shareAccess())
+    }
+    static func shareSignKey() throws -> SecureEnclave.P256.Signing.PrivateKey {
+        try SecureEnclave.P256.Signing.PrivateKey(compactRepresentable:false,accessControl:shareAccess())
     }
     // Opens the file, or makes a new device key when there is none. Nothing is
     // written here. The context decides how the person is asked.
@@ -95,6 +114,7 @@ enum DeviceVault {
     static func read(_ file: URL,envelope: DeviceFile,key: SymmetricKey) throws -> VaultBody {
         var body = try decodeBody(envelope.box,key:key,aad:envelope.header)
         body.trash = trash(beside:file,envelope,key) ?? [:]
+        body.sharing = people(beside:file,envelope,key) ?? SharingBook()
         return body
     }
     // nil: there is a file, and nothing in it can be read.
@@ -102,6 +122,24 @@ enum DeviceVault {
         let file = vault.deletingLastPathComponent().appendingPathComponent("trash.v1")
         guard FileManager.default.fileExists(atPath:file.path) else { return [:] }
         return try? openTrash(readLimited(file),key:key,aad:envelope.trashHeader)
+    }
+    // People and the rest of sharing, in people.v1 beside the vault: earlier versions never read or write it, so they keep
+    // the vault file exactly as they know it. nil: there is a file, and it cannot be read.
+    private static func people(beside vault: URL,_ envelope: DeviceFile,_ key: SymmetricKey) -> SharingBook? {
+        let file = vault.deletingLastPathComponent().appendingPathComponent("people.v1")
+        guard FileManager.default.fileExists(atPath:file.path) else { return SharingBook() }
+        return try? openPeople(readLimited(file),key:key,aad:envelope.peopleHeader)
+    }
+    static func sealPeople(_ book: SharingBook,key: SymmetricKey,aad: Data) throws -> Data {
+        var clear = try JSONEncoder().encode(book)
+        defer { clear.resetBytes(in:0..<clear.count) }
+        guard let box = try AES.GCM.seal(clear,using:key,authenticating:aad).combined else { throw Problem("People could not be saved. Nothing was changed.") }
+        return box
+    }
+    static func openPeople(_ bytes: Data,key: SymmetricKey,aad: Data) throws -> SharingBook {
+        var clear = try AES.GCM.open(AES.GCM.SealedBox(combined:bytes),using:key,authenticating:aad)
+        defer { clear.resetBytes(in:0..<clear.count) }
+        return try JSONDecoder().decode(SharingBook.self,from:clear)
     }
     // The time for the rules of the trash, judged by what this device remembers about its clock.
     // Nothing secret is in that file, and without it the clock is simply believed.
@@ -185,6 +223,21 @@ enum DeviceVault {
             let holds = (try? opened(readLimited(previous),key).body)?.accounts.contains { erased.contains($0.id) }
             if holds ?? now { try files.removeItem(at:previous) }
         }
+        // 2½. People, before the trash and the vault, so that a problem here changes nothing. One that cannot be read is set
+        //     aside, never overwritten. Nothing in it depends on the order: it holds no account.
+        let book = beside("people.v1"), hadBook = people(beside:url,envelope,key)
+        if body.sharing != hadBook {
+            if hadBook == nil {
+                var time = Trash.now
+                while files.fileExists(atPath:beside("people.old-\(time)").path) { time += 1 }
+                try files.moveItem(at:book,to:beside("people.old-\(time)"))
+            }
+            if body.sharing.isEmpty { if files.fileExists(atPath:book.path) { try files.removeItem(at:book) } } else {
+                let box = try sealPeople(body.sharing,key:key,aad:env.peopleHeader)
+                guard try openPeople(box,key:key,aad:env.peopleHeader) == body.sharing else { throw Problem("People could not be verified. Nothing was changed.") }
+                try box.write(to:book,options:options)
+            }
+        }
         // 3. The trash.
         if let box = box, first != had { try box.write(to:bin,options:options) }
         if box == nil, let had = had, !had.isEmpty { try files.removeItem(at:bin) }
@@ -194,6 +247,6 @@ enum DeviceVault {
         if first != next {
             if next.isEmpty { try? files.removeItem(at:bin) } else { try? sealed(next).write(to:bin,options:options) }
         }
-        return (data,VaultBody(accounts:body.accounts,sync:body.sync,trash:next))
+        return (data,VaultBody(accounts:body.accounts,sync:body.sync,trash:next,sharing:body.sharing))
     }
 }

@@ -10,7 +10,7 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>0</string>
 <key>TouchOTPCommit</key><string>none</string>
-<key>CFBundleShortVersionString</key><string>2.6.0</string>
+<key>CFBundleShortVersionString</key><string>2.7.0</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSUbiquitousContainers</key><dict><key>iCloud.com.rapidcrush.touchotp</key><dict>
@@ -18,6 +18,28 @@
 <key>NSUbiquitousContainerName</key><string>TouchOTP</string>
 <key>NSUbiquitousContainerSupportedFolderLevels</key><string>Any</string>
 </dict></dict>
+<key>CFBundleDocumentTypes</key><array><dict>
+<key>CFBundleTypeName</key><string>TouchOTP Shared Account</string>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>LSHandlerRank</key><string>Owner</string>
+<key>LSItemContentTypes</key><array><string>com.rapidcrush.touchotp.share</string></array>
+</dict><dict>
+<key>CFBundleTypeName</key><string>TouchOTP Card</string>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>LSHandlerRank</key><string>Owner</string>
+<key>LSItemContentTypes</key><array><string>com.rapidcrush.touchotp.card</string></array>
+</dict></array>
+<key>UTExportedTypeDeclarations</key><array><dict>
+<key>UTTypeIdentifier</key><string>com.rapidcrush.touchotp.share</string>
+<key>UTTypeDescription</key><string>TouchOTP Shared Account</string>
+<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>touchotp-share</string></array></dict>
+</dict><dict>
+<key>UTTypeIdentifier</key><string>com.rapidcrush.touchotp.card</string>
+<key>UTTypeDescription</key><string>TouchOTP Card</string>
+<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>touchotp-card</string></array></dict>
+</dict></array>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>SUFeedURL</key><string>https://github.com/wilsonmattos/touchotp/releases/latest/download/appcast.xml</string>

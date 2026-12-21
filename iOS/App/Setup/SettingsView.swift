@@ -41,6 +41,7 @@ struct SettingsView: View {
                     unlock
                     cloud
                     backup
+                    if model.canShare { sharing }
                     about
                 }
                 .padding(.horizontal,Metrics.gap).padding(.bottom,Metrics.gap)
@@ -202,6 +203,15 @@ struct SettingsView: View {
         .slab()
     }
 
+    // Sharing
+    @ViewBuilder private var sharing: some View {
+        Text("Sharing").sectionTitle()
+        VStack(spacing:0) {
+            SettingsRow("People",detail:"Share an account with someone",symbol:"person.2") { model.openPeople() }
+        }
+        .slab()
+    }
+
     // About
     @ViewBuilder private var about: some View {
         Text("About").sectionTitle()
@@ -239,6 +249,7 @@ struct SettingsView: View {
         case .erase: EraseCloudView(rest:false,close:close)
         case .eraseRest: EraseCloudView(rest:true,close:close)
         case .trash: NavigationStack { TrashView(close:close) }        // its title bar, as from the list
+        case .people: PeopleView()
         }
     }
 
@@ -258,6 +269,18 @@ struct SettingsView: View {
         case .restPage: model.settingsPage = .eraseRest
         case .turnOff: try? await Task.sleep(for:.seconds(0.6)); askTurnOff()
         case .devices: try? await Task.sleep(for:.seconds(0.6)); model.openDevices()
+        case .people, .person, .addPerson, .myCode, .scanCode, .sendCard, .yourName:
+            try? await Task.sleep(for:.seconds(0.6)); model.openPeople()
+            try? await Task.sleep(for:.seconds(0.4))
+            switch screen {
+            case .person: if let first = model.people.book.list.first { model.go(.person(first.id)) }
+            case .addPerson: model.go(.add)
+            case .myCode: model.go(.showCode)
+            case .scanCode: model.go(.scan)
+            case .sendCard: model.go(.sendCard)
+            case .yourName: model.go(.name)
+            default: break
+            }
         case .dailyBackups: try? await Task.sleep(for:.seconds(0.6)); model.openDailyBackups()
         default: break
         }

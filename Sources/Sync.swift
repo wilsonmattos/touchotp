@@ -188,8 +188,10 @@ struct VaultBody: Equatable {
     var accounts: [Account]
     var sync: SyncState?
     var trash: [UUID:Trashed] = [:]
+    var sharing = SharingBook()         // People and this device's sharing keys, see Sharing.swift. In people.v1 beside the vault
     // What the other devices get to read. Nothing without sync. The name always goes along, so the others can list this device.
-    var shared: SharedBody? { sync.map { SharedBody(accounts:accounts,marks:$0.marks,gone:$0.gone,trash:trash,name:$0.name ?? DeviceName.standard) } }
+    var shared: SharedBody? { sync.map { SharedBody(accounts:accounts,marks:$0.marks,gone:$0.gone,trash:trash,name:$0.name ?? DeviceName.standard,
+                                                   sharing:sharing.sent) } }
 }
 
 struct SharedBody: Equatable {
@@ -199,10 +201,11 @@ struct SharedBody: Equatable {
     var trash: [UUID:Trashed] = [:]
     var off = false         // the last word of a device that turned iCloud off. Only for Delete the iCloud Copy
     var name: String? = nil // what the device that wrote it is called, for the Devices page. Nothing secret, see DeviceName
+    var sharing: SharingBook? = nil     // this device's public sharing keys, the owner's name on cards, People and the shares taken
 }
-// Earlier versions skip the trash, `off` and the name. Without them the file looks as they write it.
+// Earlier versions skip the trash, `off`, the name and sharing. Without them the file looks as they write it.
 extension SharedBody: Codable {
-    private enum Key: String, CodingKey { case accounts, marks, gone, trash, off, name }
+    private enum Key: String, CodingKey { case accounts, marks, gone, trash, off, name, sharing }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy:Key.self)
         accounts = try c.decode([Account].self,forKey:.accounts)
@@ -211,6 +214,7 @@ extension SharedBody: Codable {
         trash = (try? c.decode(TrashList.self,forKey:.trash))?.trash ?? [:]     // a strange one never costs the accounts
         off = (try? c.decode(Bool.self,forKey:.off)) ?? false
         name = (try? c.decode(String.self,forKey:.name)).flatMap(DeviceName.tidy)    // nor does a strange name
+        sharing = try? c.decode(SharingBook.self,forKey:.sharing)                   // nor anything about sharing
     }
     func encode(to e: Encoder) throws {
         var c = e.container(keyedBy:Key.self)
@@ -220,6 +224,7 @@ extension SharedBody: Codable {
         if !trash.isEmpty { try c.encode(TrashList(trash),forKey:.trash) }
         if off { try c.encode(true,forKey:.off) }
         if let name = name { try c.encode(name,forKey:.name) }
+        if let sharing = sharing { try c.encode(sharing,forKey:.sharing) }
     }
 }
 
@@ -276,6 +281,8 @@ enum Sync {
     // `opened`: this device was open then, at least two days ago. See TrashTime.
     static func merge(_ body: VaultBody,with others: [SharedBody],now time: Int,opened: Int = 0,joining first: Bool = false) throws -> VaultBody {
         guard let state = body.sync else { return tidied(body,now:time) }
+        // People merge on their own, by stamp. Accounts never depend on them.
+        let sharing = body.sharing.merged(with:others.compactMap(\.sharing),now:time)
         // Turned on with a clock that is not believed. Nobody can say what is older than that, so it
         // is still being turned on until a clock is believed.
         let joining = first || state.since == 0
@@ -367,7 +374,7 @@ enum Sync {
         next.marks = live.mapValues { $0.1 }
         next.gone = gone
         if joining { next.since = Trash.sensible(time) ? time : 0 }
-        return tidied(VaultBody(accounts:try checked(order.map { live[$0]!.0 }),sync:next,trash:trash),now:time)
+        return tidied(VaultBody(accounts:try checked(order.map { live[$0]!.0 }),sync:next,trash:trash,sharing:sharing),now:time)
     }
     // Whether `body` knows everything that `file` does, so that it may take its place. A device whose vault
     // was restored, or whose trash cannot be read, knows less than its own file in iCloud. No clock is asked.
@@ -409,7 +416,7 @@ enum Sync {
     // A change somebody made here. Deleting is leaving an account out, so every
     // way of saving ends in the trash. An account that is live has no record.
     static func change(_ body: VaultBody,to accounts: [Account],now: Int,from first: Int = 1) -> VaultBody {
-        var next = VaultBody(accounts:accounts,sync:body.sync.map { record(accounts,over:body.accounts,in:$0,from:first) },trash:body.trash)
+        var next = VaultBody(accounts:accounts,sync:body.sync.map { record(accounts,over:body.accounts,in:$0,from:first) },trash:body.trash,sharing:body.sharing)
         let kept = Set(accounts.map(\.id))
         for a in body.accounts where !kept.contains(a.id) {
             let none = unshared()
@@ -448,7 +455,7 @@ enum Sync {
             // Live again: only the removal that was taken back is worth remembering.
             (t.account,t.was,t.at,t.erased) = (nil,t.mark,0,false)
             return t.undone == nil ? nil : t
-        })
+        },sharing:body.sharing)
     }
     // What the list and the clock decide: no copy of a live account is in the trash, and
     // a copy goes after 30 days. Doing it twice changes nothing more.

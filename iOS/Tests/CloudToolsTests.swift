@@ -696,6 +696,36 @@ enum CloudToolsTests { @MainActor static func run() async {
         try expect(model.newKey == nil,"the new key outlives a lock")
     }
 
+    await test("T-460 a lock during Change Recovery Key drops the new key from the screen, and the next visit says it is not saved yet") {
+        _ = try fresh()
+        let phone = try Phone("A",Shelf()), cloud = LockingCloud(phone.cloud)
+        try await phone.open(via:cloud); try await phone.add("Harbor"); try await phone.connect(oldState())
+        let model = AppModel(Services(vault:OneVault(phone.vault),cloud:cloud))
+        await model.start(); await model.unlock()
+        for _ in 0..<400 where !model.isOpen || model.refreshing { try await Task.sleep(for:.milliseconds(5)) }
+        cloud.lockOnce { model.lock() }
+        _ = try? await phone.act { try await model.changeRecoveryKey() }
+        try expect(model.newKey == nil && model.settingsPage == nil && model.sheet != .newKey,"a key of an ended visit is on the screen: \(String(describing:model.newKey))")
+        try expect(phone.setting("passwordAdvice") as? Bool == true,"the changed key is not marked as not saved yet")
+    }
+    await test("T-464 a lock during Start Over in iCloud drops the new key from the screen, and the next visit says it is not saved yet") {
+        _ = try fresh()
+        let shelf = Shelf(), old = try Phone("Old",shelf), phone = try Phone("New",shelf)
+        try await old.open(); try await old.add("Harbor"); try await old.connect(oldState())
+        await old.refresh()
+        let cloud = LockingCloud(phone.cloud)
+        try await phone.open(via:cloud); try await phone.add("Maple")
+        shelf.freeze("New",to:[])
+        let model = AppModel(Services(vault:OneVault(phone.vault),cloud:cloud))
+        await model.start(); await model.unlock()
+        for _ in 0..<400 where !model.isOpen || model.refreshing { try await Task.sleep(for:.milliseconds(5)) }
+        model.sheet = .settings
+        cloud.lockOnce { model.lock() }
+        _ = try? await phone.act { try await model.startOverInCloud() }
+        try expect(model.newKey == nil && model.settingsPage != .recoveryKey && model.sheet != .newKey,
+                   "a key of an ended visit is on the screen: \(String(describing:model.newKey)) \(String(describing:model.sheet)) \(String(describing:model.settingsPage))")
+        try expect(phone.setting("passwordAdvice") as? Bool == true,"the new key is not marked as not saved yet")
+    }
     await test("T-492 the Recovery Key page offers Later and Saved after a new key until Saved, which also ends the reminder") {
         _ = try fresh()
         let phone = try Phone("A",Shelf())
@@ -744,6 +774,36 @@ private final class NoteFacts: @unchecked Sendable {
     private var facts: [String:(current: Bool?,sent: Bool?)] = [:]
     @MainActor func set(_ phone: Phone,_ path: String,sent: Bool?,current: Bool? = true) { let key = phone.sky!.appendingPathComponent(path).standardizedFileURL.path; lock.withLock { facts[key] = (current,sent) } }
     func of(_ url: URL) -> (current: Bool?,sent: Bool?) { lock.withLock { facts[url.standardizedFileURL.path] ?? (true,true) } }
+}
+
+// The real iCloud of a test phone that locks the app while a new Recovery Key is announced: in the middle of Change
+// Recovery Key and of Start Over in iCloud, between their awaits.
+private final class LockingCloud: CloudService, @unchecked Sendable {
+    private let inner: PhoneCloud, lock = NSLock()
+    private var during: (@MainActor () -> Void)?
+    init(_ inner: PhoneCloud) { self.inner = inner }
+    func lockOnce(_ act: @escaping @MainActor () -> Void) { lock.withLock { during = act } }
+    func shareChanged(_ state: SyncState) async {
+        if let act = lock.withLock({ () -> (@MainActor () -> Void)? in let a = during; during = nil; return a }) { await act() }
+        await inner.shareChanged(state)
+    }
+    func status() async -> CloudStatus { await inner.status() }
+    func search() -> AsyncStream<CloudFinding> { inner.search() }
+    func join(password: String?) async throws -> SyncState { try await inner.join(password:password) }
+    func startNew(noOtherDevice: Bool) async throws -> SyncState { try await inner.startNew(noOtherDevice:noOtherDevice) }
+    func others(_ state: SyncState) async -> [SharedBody] { await inner.others(state) }
+    func send(_ body: VaultBody) async { await inner.send(body) }
+    func connected(_ state: SyncState) async { await inner.connected(state) }
+    func disconnected() async { await inner.disconnected() }
+    func held(_ state: SyncState) async -> String? { await inner.held(state) }
+    func copyGone(_ state: SyncState) async -> Bool { await inner.copyGone(state) }
+    func taking(after state: SyncState) async -> SyncState? { await inner.taking(after:state) }
+    func settled(_ state: SyncState) async -> Bool { await inner.settled(state) }
+    func leave(_ body: VaultBody) async { await inner.leave(body) }
+    func eraseCheck(_ state: SyncState) async -> EraseCheck { await inner.eraseCheck(state) }
+    func remove(_ device: CloudDevice) async throws { try await inner.remove(device) }
+    func eraseAll() async -> Erased { await inner.eraseAll() }
+    func startOver() async throws -> SyncState { try await inner.startOver() }
 }
 
 // The real iCloud of a test phone, whose first answer to settled waits until the test lets it go.

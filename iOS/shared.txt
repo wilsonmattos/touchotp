@@ -8,3 +8,6 @@ Cloud.swift
 DeviceVault.swift
 Icons.swift
 AccessPin.swift
+Sharing.swift
+ShareWords.swift
+ShareKeys.swift

@@ -17,13 +17,35 @@
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
 <key>NSFaceIDUsageDescription</key><string>Face ID unlocks your codes.</string>
-<key>NSCameraUsageDescription</key><string>The camera reads the setup QR code for a new account.</string>
+<key>NSCameraUsageDescription</key><string>The camera reads the setup QR code for a new account, and the code of a person you add to People.</string>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>com.rapidcrush.touchotp.setup</string>
 <key>CFBundleTypeRole</key><string>Viewer</string>
 <key>CFBundleURLSchemes</key><array><string>otpauth</string></array>
 </dict></array>
+<key>CFBundleDocumentTypes</key><array><dict>
+<key>CFBundleTypeName</key><string>TouchOTP Shared Account</string>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>LSHandlerRank</key><string>Owner</string>
+<key>LSItemContentTypes</key><array><string>com.rapidcrush.touchotp.share</string></array>
+</dict><dict>
+<key>CFBundleTypeName</key><string>TouchOTP Card</string>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>LSHandlerRank</key><string>Owner</string>
+<key>LSItemContentTypes</key><array><string>com.rapidcrush.touchotp.card</string></array>
+</dict></array>
+<key>LSSupportsOpeningDocumentsInPlace</key><false/>
 <key>UTExportedTypeDeclarations</key><array><dict>
+<key>UTTypeIdentifier</key><string>com.rapidcrush.touchotp.share</string>
+<key>UTTypeDescription</key><string>TouchOTP Shared Account</string>
+<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>touchotp-share</string></array></dict>
+</dict><dict>
+<key>UTTypeIdentifier</key><string>com.rapidcrush.touchotp.card</string>
+<key>UTTypeDescription</key><string>TouchOTP Card</string>
+<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>touchotp-card</string></array></dict>
+</dict><dict>
 <key>UTTypeIdentifier</key><string>com.rapidcrush.touchotp.backup</string>
 <key>UTTypeDescription</key><string>TouchOTP Encrypted Backup</string>
 <key>UTTypeConformsTo</key><array><string>public.data</string></array>

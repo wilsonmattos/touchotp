@@ -39,7 +39,7 @@ TouchOTP   1 / 1
 
 There is also an [iPhone app](#the-iphone-app). It is in private testing and cannot be downloaded yet.
 
-**Contents:** [Install](#install) · [Updates](#updates) · [First account](#add-your-first-account) · [Get a code](#get-a-code) · [The vault](#the-vault) · [The Trash](#the-trash) · [Icons](#account-icons) · [Settings](#settings) · [Access PIN](#access-pin) · [iCloud and other Macs](#icloud-backup-and-several-macs) · [Backups](#backups-you-keep-yourself) · [Phone](#put-an-account-on-your-phone) · [iPhone app](#the-iphone-app) · [Terminal](#using-touchotp-in-terminal) · [Troubleshooting](#troubleshooting) · [Security](#security-decisions) · [Build it yourself](#build-it-yourself)
+**Contents:** [Install](#install) · [Updates](#updates) · [First account](#add-your-first-account) · [Get a code](#get-a-code) · [The vault](#the-vault) · [The Trash](#the-trash) · [Icons](#account-icons) · [Settings](#settings) · [Access PIN](#access-pin) · [iCloud and other Macs](#icloud-backup-and-several-macs) · [Backups](#backups-you-keep-yourself) · [Phone](#put-an-account-on-your-phone) · [Share](#share-an-account-with-a-person) · [iPhone app](#the-iphone-app) · [Terminal](#using-touchotp-in-terminal) · [Troubleshooting](#troubleshooting) · [Security](#security-decisions) · [Build it yourself](#build-it-yourself)
 
 ## Install
 
@@ -409,6 +409,31 @@ The QR code hides after 30 seconds, when you switch apps, or when the Mac goes t
 
 Some apps ignore unusual settings. If the codes differ, check the number of digits and seconds.
 
+## Share an account with a person
+
+Give one account to someone else who uses TouchOTP, near you or far away, through any way of sending a file: Messages, Mail, AirDrop or Files. Only that person's devices can open it. On the iPhone and iPad it is in **Settings → People**, and **Share** on an account's page. There is no server: the file travels the way you send it.
+
+**Add the person first.** Each of you has a card: your name and the public keys of your devices, signed by one of them. A card names no devices and says nothing about what devices you have.
+
+- **Together:** one of you chooses **Show My Code**, the other **Scan Their Code**. Being there is the proof, so the person is added at once.
+- **Apart:** choose **Send My Card** and send the file. When they open it, both screens show the same 6 words. Call each other and read them. They add you only if every word is the same. If the words differ, the card may not be yours, so do not add it.
+
+The name in People is your own name for that person. It starts as the name on their card, you can change it at any time, and a new card from them never changes it. If their card says something else, their page shows **Calls themselves: …**.
+
+When the person gets a new phone, their old device signs a new card that includes it, and TouchOTP updates them without the 6 words. If they lost all their devices, add them again, with the 6 words or nearby. People are the same on all your devices through iCloud, encrypted like your accounts.
+
+**Share an account.** Open the account, choose **Share** and pick the person. TouchOTP seals the account for each of their devices and hands the file to the share sheet, named **TouchOTP Share** so the site shows in no preview. It carries the site, the username, the address, the setup key with its settings and the icon. Notes and tags stay with you.
+
+**What the 5 minutes do and do not promise.**
+
+- **A captured file never opens** anywhere but on that person's devices. Whoever carries it, or finds it later in Messages or Mail, cannot read it.
+- **TouchOTP refuses it after 5 minutes**, with 2 minutes of room for clocks that differ, and says why: "This share expired at 3:41 PM. Ask Alex to share it again." It also opens only once on all of the person's devices.
+- **The deadline is kept by TouchOTP** on the person's device, by that device's clock. It is not a lock inside the file. Somebody who controls one of their devices could still open the file later, so share only with someone you trust with the account.
+- **Your copy is erased** once you have sent it or closed the share sheet, after 5 minutes, or when TouchOTP locks, whichever comes first.
+- **Once added, it is theirs.** They can make codes for as long as the website accepts that setup key. To take it back, reset two-factor sign-in on the website.
+
+A file made for a device the person no longer has says to ask you to share it again.
+
 ## The iPhone app
 
 TouchOTP for iPhone shows the same accounts as your Macs. **It is in private testing and cannot be downloaded yet.** Its code is in [`iOS/`](iOS), and you can [build it yourself](#build-the-iphone-app). It needs iOS 18 or newer, a passcode, and Face ID or Touch ID.
@@ -430,7 +455,7 @@ TouchOTP for iPhone shows the same accounts as your Macs. **It is in private tes
 - **Locked when you are not using it.** Face ID or Touch ID opens it. It locks when you leave the app, and after three minutes without a touch.
 - **The same Trash.** A deleted account waits for 30 days. With iCloud on, you can delete it on the iPhone and put it back on a Mac, or the other way round.
 - **The same backups.** It exports and imports the same `.touchotp` files.
-- **Settings** covers the whole screen, with the same groups as on the Mac: Look (with **Show website icons** and **Hide codes**), Unlock (**Access PIN**, **Lock Now**), iCloud (**Recovery Key**, **Devices**, **Daily Backups**, **Turn Off iCloud**), Backup (**Export**, **Import**, **Trash**) and About (with the privacy policy and help). Each page opens full screen with its own buttons at the bottom, and **Done** closes Settings.
+- **Settings** covers the whole screen, with the same groups as on the Mac: Look (with **Show website icons** and **Hide codes**), Unlock (**Access PIN**, **Lock Now**), iCloud (**Recovery Key**, **Devices**, **Daily Backups**, **Turn Off iCloud**), Backup (**Export**, **Import**, **Trash**), Sharing (**People**, see [Share an account](#share-an-account-with-a-person)) and About (with the privacy policy and help). Each page opens full screen with its own buttons at the bottom, and **Done** closes Settings.
 
 **How it syncs.** It uses the same encrypted files in your own iCloud as [your Macs](#icloud-backup-and-several-macs), with the same Recovery Key. Each device writes only its own file and reads the others. The iPhone keeps its own vault, so codes work without the internet. iCloud is optional. Without it, the iPhone app works on its own.
 

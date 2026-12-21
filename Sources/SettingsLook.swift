@@ -23,7 +23,8 @@ enum Paper {
     // step of it on dark, where the plain one would be too dim to read.
     static let green = pair(0x1F9182,0x45BFAD)
     static let quiet = pair(0xDDEEEC,0x1F3B39)      // behind green words: the green, faint, on the group's white or gray
-    static let gap: CGFloat = 16, corner: CGFloat = 16, button: CGFloat = 44
+    // Main buttons and rows that can be clicked are as tall as the ISA asks: 56 points (TargetSize).
+    static let gap: CGFloat = 16, corner: CGFloat = 16, button: CGFloat = 56
 }
 
 extension View {
@@ -62,6 +63,7 @@ struct BigButton: View {
             }.font(.system(size:17,weight:.semibold))
         }
         .buttonStyle(BigStyle(kind:kind))
+        .target(title,main:true)
         .accessibilityLabel(title)
     }
 }
@@ -69,10 +71,11 @@ struct BigButton: View {
 struct BigStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     var kind = BigButton.Kind.main
+    var fill = true             // as wide as there is room; false: as wide as its words, for a button inside a row
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .padding(.horizontal,14).padding(.vertical,10)
-            .frame(maxWidth:.infinity,minHeight:Paper.button)
+            .padding(.horizontal,fill ? 14 : 20).padding(.vertical,10)
+            .frame(maxWidth:fill ? .infinity : nil,minHeight:Paper.button)
             .foregroundColor(kind == .plain ? Paper.green : .white)
             .background(kind == .main ? accent : Paper.quiet,in:RoundedRectangle(cornerRadius:Paper.button/2,style:.continuous))
             .contentShape(RoundedRectangle(cornerRadius:Paper.button/2,style:.continuous))
@@ -86,13 +89,16 @@ struct GreenSwitch: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             ZStack(alignment:configuration.isOn ? .trailing : .leading) {
-                Capsule().fill(configuration.isOn ? accent : Paper.track).frame(width:46,height:28)
-                Circle().fill(Color.white).shadow(color:.black.opacity(0.25),radius:1.5,y:1).frame(width:24,height:24).padding(2)
+                Capsule().fill(configuration.isOn ? accent : Paper.track).frame(width:60,height:36)
+                Circle().fill(Color.white).shadow(color:.black.opacity(0.25),radius:1.5,y:1).frame(width:32,height:32).padding(2)
             }
             .animation(.easeOut(duration:0.15),value:configuration.isOn)
-            .contentShape(Capsule())
+            // The whole place answers a click, not only the drawn switch.
+            .frame(width:68,height:TargetSize.least)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .target("switch")
         .opacity(enabled ? 1 : 0.55)
         .accessibilityRepresentation { Toggle(isOn:configuration.$isOn) { configuration.label } }
     }
@@ -105,7 +111,10 @@ struct QuietLink: View {
     var body: some View {
         HStack(spacing:6) {
             if let lead = lead { Text(lead).foregroundColor(Paper.soft) }
-            Button(action:action) { Text(title).fontWeight(.semibold).foregroundColor(Paper.green) }.buttonStyle(.plain)
+            Button(action:action) {
+                Text(title).fontWeight(.semibold).foregroundColor(Paper.green)
+                    .padding(.horizontal,12).frame(minHeight:TargetSize.least).contentShape(Rectangle())
+            }.buttonStyle(.plain).target(title)
         }
         .font(.system(size:15))
         .frame(maxWidth:.infinity)
@@ -139,6 +148,7 @@ struct PageRow: View {
             .padding(.horizontal,16).padding(.vertical,10).frame(minHeight:Paper.button+6)
         }
         .buttonStyle(RowStyle())
+        .target(title)
         .accessibilityLabel([title,detail].compactMap { $0 }.joined(separator:", "))
     }
 }
@@ -231,10 +241,40 @@ struct GroupField: View {
                 if secret && !shown { SecureField("",text:$text) } else { TextField("",text:$text) }
             }
             .textFieldStyle(.plain).font(.system(size:17)).foregroundColor(Paper.ink)
+            .frame(maxWidth:.infinity,alignment:.leading)
             .focused($focused)
             .accessibilityLabel(label)
         }
         .padding(.horizontal,16).padding(.vertical,12)
+        .frame(minHeight:Paper.button+10)
+        // A click anywhere in the group, its name too, puts the typing there: the whole group is what is clicked.
+        .contentShape(Rectangle()).onTapGesture { focused = true }
+        .target(label)
         .onAppear { if first { DispatchQueue.main.async { focused = true } } }
     }
+}
+
+// The ISA's sizes for anything that can be clicked: at least 52 points on its smaller side, and main buttons at least 56
+// points tall. Every control of Settings and the sharing pages wears `.target`, which reports its laid-out size to `seen`
+// when a check listens (the off-screen window checks); the app itself never sets it.
+enum TargetSize {
+    static let least: CGFloat = 52, main: CGFloat = 56
+    @MainActor static var seen: ((_ name: String,_ size: CGSize,_ main: Bool) -> Void)?
+}
+private struct TargetReport: ViewModifier {
+    let name: String, main: Bool
+    func body(content: Content) -> some View {
+        content.background {
+            if TargetSize.seen != nil {
+                GeometryReader { box in
+                    Color.clear
+                        .onAppear { TargetSize.seen?(name,box.size,main) }
+                        .onChange(of:box.size) { size in TargetSize.seen?(name,size,main) }
+                }
+            }
+        }
+    }
+}
+extension View {
+    func target(_ name: String,main: Bool = false) -> some View { modifier(TargetReport(name:name,main:main)) }
 }

@@ -11,10 +11,13 @@ enum Sheet: Identifiable, Hashable, Sendable {
     case trash                  // from the codes list. Settings has the same page
     case pin                    // the Access PIN, offered once when the vault is made. Settings has the same page
     case newKey                 // the Recovery Key that Start Over in iCloud just made, see AppModel.newKey
+    case share(UUID)            // Share on an account's page: choose a person, then the share sheet
+    case card                   // a card that came as a file, and its 6 words
+    case received               // a share that came as a file, before it is added
     var id: Self { self }
-    var isSecret: Bool { switch self { case .setupQR, .newKey: return true; default: return false } }
+    var isSecret: Bool { switch self { case .setupQR, .newKey, .share, .card, .received: return true; default: return false } }
     // Covers the whole screen, as in TouchSafe. The others are sheets.
-    var isFull: Bool { switch self { case .settings, .connect, .pin, .newKey: return true; default: return false } }
+    var isFull: Bool { switch self { case .settings, .connect, .pin, .newKey, .share, .card, .received: return true; default: return false } }
 }
 
 enum Look: String, CaseIterable, Sendable { case system = "Match System", light = "Light", dark = "Dark" }
@@ -58,6 +61,8 @@ struct Banner: Equatable, Sendable {
                 if data.page != nil { data.clear() }        // Devices and Daily Backups go with Settings too
             }
             if sheet == nil, let link = waitingLink { waitingLink = nil; openSoon(link) }
+            // A card or a share that waited for a form: its 5 minutes are running.
+            else if sheet == nil, incoming != nil { Task { try? await Task.sleep(for:.seconds(0.6)); await takeIncoming() } }
         }
     }
     var settingsPage: SettingsPage?                 // a page over Settings, see SettingsDesk.swift
@@ -76,6 +81,10 @@ struct Banner: Equatable, Sendable {
     }
     let pin = PinDesk()                             // the Access PIN, see PinModel.swift
     let data = DataDesk()                           // the Devices and Daily Backups pages, see the end of this file
+    let people = PeopleDesk()                       // People, Share and a share that came in, see the end of this file
+    @ObservationIgnored var incoming: Data?         // a card or share file another app handed over, until the vault is open
+    @ObservationIgnored var shareTurn = 0           // which sealed file the 5-minute limit belongs to
+    @ObservationIgnored var shareLife = Double(ShareRules.life)     // seconds; tests set a shorter one
     var hideCodes = false {                         // saved. The list shows no codes, the account pages do
         didSet { if Self.savedHiding != hideCodes { UserDefaults.standard.set(hideCodes,forKey:Self.hidingKey) } }
     }
@@ -98,6 +107,7 @@ struct Banner: Equatable, Sendable {
 
     init(_ services: Services) {
         self.services = services
+        Self.sweepOutbox()          // a sealed share or a card that a stopped app left behind
         if let saved = Self.savedLook { look = saved }
         if let saved = Self.savedIcons { websiteIcons = saved }
         hideCodes = Self.savedHiding
@@ -137,6 +147,7 @@ struct Banner: Equatable, Sendable {
         lookAgain()
     }
     func openLink(_ url: URL) {
+        if url.isFileURL { receive(url); return }
         guard url.scheme?.lowercased() == "otpauth", sheet != .add(link:url.absoluteString) else { return }
         if sheet != nil && holdsWork {
             waitingLink = url
@@ -206,6 +217,8 @@ struct Banner: Equatable, Sendable {
         banner = nil
         pin.lock()
         data.clear()
+        endSharing()            // the sealed file and the owner's card file are erased, and the pages forget what they showed
+        people.clear()
         if sheet?.isSecret == true { sheet = nil }
         newKey = nil
         question = nil
@@ -304,6 +317,7 @@ struct Banner: Equatable, Sendable {
         advise()
         tell()
         Task { await refresh() }        // the accounts on this phone are already showing
+        if incoming != nil { Task { await takeIncoming() } }
     }
     // Without a vault, the first save, import or connection makes one. The form stays in
     // front meanwhile, so the phase does not change before the answer.
@@ -525,10 +539,13 @@ struct Banner: Equatable, Sendable {
     }
     // Change Recovery Key, after its warning. Face ID first; the new key comes back to be shown at once, and
     // the message to keep it comes at every unlock until it is answered, as for the first one.
+    // A lock during any await ends the visit: the key is kept and marked not saved yet, and only the next visit shows it.
     func changeRecoveryKey() async throws -> String {
-        guard await confirm("Change the Recovery Key") else { throw LockProblem.canceled }
+        let turn = visit
+        guard await confirm("Change the Recovery Key"), turn == visit, isOpen else { throw LockProblem.canceled }
         let password = try await openSession().changeKey()
         markKey(saved:false)
+        guard turn == visit, isOpen else { throw LockProblem.canceled }
         newKey = password
         await refreshStatus()
         return password
@@ -536,15 +553,19 @@ struct Banner: Equatable, Sendable {
     // For somebody who lost the Recovery Key, after its warning: what is in iCloud is set aside, never erased,
     // and this device begins a new iCloud copy with a new key, shown at once.
     func startOverInCloud() async throws -> String {
+        let turn = visit
         // On the welcome there is no vault yet: making it asks for Face ID. Otherwise one more check.
         if phase == .welcome { _ = try await visitNow("Protect your accounts") }
         else { guard isOpen, await confirm("Start over in iCloud") else { throw LockProblem.canceled } }
+        guard turn == visit, isOpen else { throw LockProblem.canceled }
         let state = try await services.cloud.startOver()
         try await take(state,expects:false)
         await services.cloud.shareChanged(state)
         // Shown at once, "Not saved yet", as after Change Recovery Key. The reminder comes at later unlocks until it is answered.
         markKey(saved:false)
         await updateOffer()
+        // A lock during any await above ended the visit: the key stays marked, and only the next visit shows it.
+        guard turn == visit, isOpen else { throw LockProblem.canceled }
         newKey = state.password
         // From Settings on the Recovery Key page over it; elsewhere on a page of its own.
         if sheet == .settings { settingsPage = .recoveryKey } else { sheet = .newKey }
@@ -855,8 +876,12 @@ extension AppModel {
     }
     func closeDay() { (data.day,data.missing,data.problem) = (nil,[],nil) }
     // Added as an import adds an account: with its key, never twice, and out of the Trash if it was there.
+    // Face ID or Touch ID first, each time, as for an import into an open vault: whoever finds the app open must not
+    // add accounts. A no adds nothing and says nothing.
     func takeBack(_ shown: Account) async {
-        guard let copy = data.day else { return }
+        guard let copy = data.day, !data.working else { return }
+        let turn = visit
+        guard await confirm("Bring back \(shown.site)"), turn == visit, isOpen, data.day == copy else { return }
         await dataWork { session,turn in
             let all = try await session.accounts(in:copy)
             guard let account = all.first(where:{ $0.id == shown.id }) else { throw Problem("This account is not in this backup anymore. Nothing was changed.") }
@@ -866,5 +891,279 @@ extension AppModel {
             data.missing = DailyCopy.missing(all,from:accounts)
             say(before.contains(account.token.key) ? "\(account.site) is already in your list" : "\(account.site) is back in your list")
         }
+    }
+}
+
+// Sharing, see Sources/Sharing.swift and People.swift. People is a page over Settings; Share, a card's 6 words and a share
+// that came in are pages of their own. A lock erases every file that was made here and forgets what the pages showed.
+extension AppModel {
+    var canShare: Bool { services.vault.canShare }
+    private func shareStep<T: Sendable>(_ work: @escaping @Sendable (VaultBody,Int,Int,ShareDevice) throws -> (T,VaultBody)) async throws -> T {
+        let session = try openSession(), turn = visit
+        let answer = try await session.sharing(work)
+        guard turn == visit else { throw LockProblem.canceled }
+        return answer
+    }
+    // One step at a time. A problem is shown on the page; a cancel says nothing.
+    private func peopleWork(_ work: (Int) async throws -> Void) async {
+        guard isOpen, !people.working else { return }
+        let turn = visit
+        (people.working,people.problem) = (true,nil)
+        do { try await work(turn) } catch {
+            if turn == visit, let words = reason(error) { people.problem = words; services.phone.feel(.warning) }
+        }
+        if turn == visit { people.working = false }
+    }
+    func loadPeople() async {
+        guard isOpen, let book = try? await shareStep({ body,_,_,_ in (body.sharing,body) }) else { return }
+        people.book = book
+    }
+    // The words of a card are slow on purpose, so they are found away from the screen.
+    nonisolated static func words(_ card: Card) async throws -> [String] { try await Task.detached(priority:.userInitiated) { try card.words }.value }
+
+    // People, from Settings
+    func openPeople() {
+        guard isOpen, canShare else { return }
+        people.clear()
+        settingsPage = .people
+        Task { await loadPeople() }
+    }
+    func go(_ step: PeopleStep) {
+        endCardFile()
+        people.problem = nil
+        // Without the owner's name there is no card: that comes first.
+        if [.add,.showCode,.sendCard].contains(step), people.book.me == nil { (people.step,people.then) = (.name,step); return }
+        people.step = step
+        if step == .showCode || step == .sendCard { Task { await makeCard(file:step == .sendCard) } }
+    }
+    func closePeople() { endCardFile(); people.clear(); if settingsPage == .people { settingsPage = nil } }
+    @discardableResult func saveMyName(_ typed: String) async -> Bool {
+        var kept = false
+        await peopleWork { turn in
+            let book = try await shareStep { body,_,_,_ in let next = try Sharing.name(typed,in:body); return (next.sharing,next) }
+            guard turn == visit else { return }
+            (people.book,kept) = (book,true)
+            let next = people.then ?? .list
+            people.then = nil
+            go(next)
+        }
+        return kept
+    }
+    private func makeCard(file: Bool) async {
+        await peopleWork { turn in
+            let card = try await shareStep { body,now,_,me in try Sharing.myCard(body,me:me,now:now) }
+            let words = try await Self.words(card)
+            guard turn == visit, people.step == (file ? .sendCard : .showCode) else { return }
+            (people.card,people.cardWords) = (card,words)
+            if file { people.cardFile = try Self.keep(card.file,named:"\(card.name).\(ShareRules.cardExtension)") }
+        }
+    }
+    // The card file has left through the share sheet, or the page has gone.
+    func endCardFile() {
+        if let file = people.cardFile { Self.erase(file) }
+        people.cardFile = nil
+    }
+    // Scan Their Code: the person is there, which is the proof. Saved at once, then their page.
+    func scanned(_ text: String) async {
+        await peopleWork { turn in
+            let card = try Card(text:text)
+            let (id,book,already) = try await shareStep { body,_,_,_ in
+                let known = body.sharing.check(card)
+                let (next,id) = try Sharing.add(card,proven:true,in:body)
+                if case .same = known { return ((id,next.sharing,true),next) }
+                return ((id,next.sharing,false),next)
+            }
+            guard turn == visit else { return }
+            people.renameFirst = !already          // a new person's page opens on their name, prefilled from the card
+            (people.book,people.step) = (book,.person(id))
+            services.phone.feel(.done)
+            say(already ? "\(book.people[id]?.name ?? card.name) is already in People" : "Added \(book.people[id]?.name ?? card.name)")
+        }
+    }
+    @discardableResult func renamePerson(_ id: UUID,_ typed: String) async -> Bool {
+        var kept = false
+        await peopleWork { turn in
+            let book = try await shareStep { body,_,_,_ in let next = try Sharing.rename(id,to:typed,in:body); return (next.sharing,next) }
+            guard turn == visit else { return }
+            (people.book,kept) = (book,true)
+        }
+        return kept
+    }
+    func askRemovePerson(_ person: Person) { if !people.working { people.removing = person } }
+    func keepPerson() { people.removing = nil }
+    func removePerson(_ person: Person) async {
+        guard people.removing == person else { return }
+        people.removing = nil
+        await peopleWork { turn in
+            let book = try await shareStep { body,_,_,_ in let next = Sharing.remove(person.id,in:body); return (next.sharing,next) }
+            guard turn == visit else { return }
+            (people.book,people.step) = (book,.list)
+            say("Removed \(person.name)")
+        }
+    }
+
+    // A card that came as a file. One signed by a key already trusted for that person updates them at once; any other
+    // card waits for the 6 words, read on a call.
+    private func cardArrived(_ card: Card) async {
+        do {
+            let (check,book) = try await shareStep { body,_,_,_ in ((body.sharing.check(card),body.sharing),body) }
+            switch check {
+            case .same(let id): say("\(book.people[id]?.name ?? card.name) is already in People")
+            case .update(let id):
+                let next = try await shareStep { body,_,_,_ in let next = try Sharing.add(card,proven:false,in:body).body; return (next.sharing,next) }
+                people.book = next
+                say(PeopleWords.updated(next.people[id]?.name ?? card.name))
+            case .words(nil):
+                // Keys of somebody in People that are not their own signed update: never offered for the 6 words.
+                throw Problem(PeopleShareWords.overlap(book.overlapping(card).map(\.name).sorted().joined(separator:", ")))
+            case .new, .words(.some):
+                if card.devices.contains(where:{ d in book.mine.contains { $0.agree == d.agree } }) { throw Problem(PeopleWords.ownCard) }
+                people.clear()
+                people.book = book
+                people.checking = card
+                sheet = .card
+                people.checkWords = try await Self.words(card)
+            }
+        } catch { explain(error,"This card was not added") }
+    }
+    // The answer on the 6-word page.
+    // `name`: the owner's label, prefilled from the card on the page and editable there.
+    func cardWordsMatch(_ match: Bool,name: String? = nil) async {
+        guard let card = people.checking else { return }
+        guard match else {
+            sheet = nil
+            people.clear()
+            // After the page has gone: an alert over a page that is closing is never shown.
+            let turn = visit
+            try? await Task.sleep(for:.seconds(0.6))
+            guard turn == visit else { return }
+            notice = Notice(title:"Not added",text:"\(card.name) was not added. If the words differ, the card may not be theirs. Ask them to send it again.")
+            return
+        }
+        await peopleWork { turn in
+            let (book,id) = try await shareStep { body,_,_,_ in let (next,id) = try Sharing.add(card,proven:true,name:name,in:body); return ((next.sharing,id),next) }
+            guard turn == visit else { return }
+            sheet = nil
+            people.clear()
+            say("Added \(book.people[id]?.name ?? card.name)")
+        }
+    }
+
+    // Share, from an account's page.
+    func startShare(_ account: Account) {
+        guard isOpen, canShare, self.account(account.id) != nil else { return }
+        people.clear()
+        sheet = .share(account.id)
+        Task { await loadPeople() }
+    }
+    // Sealed for every device of that person, then handed to the share sheet. The file here is erased once it is sent or the sheet closes,
+    // after 5 minutes, and at the lock, whichever comes first.
+    func share(_ account: UUID,with person: Person) async {
+        await peopleWork { turn in
+            let file = try await shareStep { body,now,_,me in try Sharing.seal(account,for:person.id,in:body,me:me,now:now) }
+            guard turn == visit, sheet == .share(account) else { return }
+            endSharing()
+            people.outgoing = try Self.keep(file,named:ShareRules.shareFileName)
+            people.sharingFor = person.name
+            shareTurn += 1
+            let mine = shareTurn
+            Task {
+                try? await Task.sleep(for:.seconds(shareLife))
+                if mine == shareTurn, people.outgoing != nil { endSharing(); if case .share = sheet { sheet = nil } }
+            }
+        }
+    }
+    // What the share sheet said. Over only when it was sent (completed) or closed (no activity). An activity that came
+    // back while the sheet is still up ends nothing.
+    func shareSheetReported(activity: Bool,completed: Bool) {
+        guard completed || !activity else { return }
+        let to = people.sharingFor
+        endSharing()
+        if completed { sheet = nil; if let to { say("Shared with \(to)") } }
+    }
+    func endSharing() {
+        shareTurn += 1
+        if let file = people.outgoing { Self.erase(file) }
+        people.outgoing = nil
+        people.sharingFor = nil
+        endCardFile()
+    }
+
+    // A file from another app: read at once, its copy in the app's inbox erased, and opened once the vault is open.
+    func receive(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let read = try? readLimited(url)
+        if Self.ours(url) { Self.erase(url) }
+        guard let read, read.count <= ShareRules.fileLimit else {
+            notice = Notice(title:"This file could not be opened",text:"TouchOTP could not read it. Nothing was changed.")
+            return
+        }
+        incoming = read
+        if isOpen { Task { await takeIncoming() } }
+    }
+    func takeIncoming() async {
+        guard isOpen, let file = incoming else { return }
+        incoming = nil
+        // A page that would lose what was typed stays; the file waits for it.
+        if sheet != nil {
+            if holdsWork { incoming = file; notice = Notice(title:"Finish this page first",text:"TouchOTP opens the file after that."); return }
+            sheet = nil
+            try? await Task.sleep(for:.seconds(0.6))
+            guard isOpen else { incoming = file; return }
+        }
+        if ShareFile.isCard(file) {
+            do { await cardArrived(try Card(file:file)) } catch { explain(error,"This card was not added") }
+            return
+        }
+        do {
+            let received = try await shareStep { body,now,_,me in (try ShareFile.open(file,me:me,book:body.sharing,now:now),body) }
+            people.clear()
+            people.received = received
+            sheet = .received
+        } catch let refusal as ShareRefusal {
+            let words = refusal.words()
+            notice = Notice(title:words.title,text:words.text)
+            services.phone.feel(.warning)
+        } catch { explain(error,"This share did not open") }
+    }
+    func addReceived() async {
+        guard let received = people.received else { return }
+        await peopleWork { turn in
+            let session = try openSession()
+            try await change(session) { s in
+                try await s.sharing { body,now,first,_ in let next = try Sharing.take(received,into:body,now:now,from:first); return (next.accounts,next) }
+            }
+            guard turn == visit else { return }
+            sheet = nil
+            people.clear()
+            say("Added \(received.account.site)")
+            fetchIcon(received.account)
+        }
+    }
+    func closeReceived() { sheet = nil; people.clear() }
+
+    // Files made here for the share sheet: in this app's own temporary folder, readable only while the device is unlocked.
+    static var outbox: URL { URL.temporaryDirectory.appendingPathComponent("Sharing",isDirectory:true) }
+    static func keep(_ data: Data,named name: String) throws -> URL {
+        let plain = name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")
+        let folder = outbox.appendingPathComponent(UUID().uuidString,isDirectory:true), url = folder.appendingPathComponent(plain)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        #if os(iOS)
+        try data.write(to:url,options:[.atomic,.completeFileProtection])
+        #else
+        try data.write(to:url,options:.atomic)
+        #endif
+        return url
+    }
+    static func sweepOutbox() { try? FileManager.default.removeItem(at:outbox) }
+    static func erase(_ url: URL) {
+        let folder = url.deletingLastPathComponent()
+        try? FileManager.default.removeItem(at:folder.deletingLastPathComponent() == outbox ? folder : url)
+    }
+    // A copy that iOS made for this app (its inbox or temporary folder), never a file of another app or of Files.
+    private static func ours(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return [URL.documentsDirectory.appendingPathComponent("Inbox"),URL.temporaryDirectory].contains { path.hasPrefix($0.standardizedFileURL.resolvingSymlinksInPath().path+"/") }
     }
 }

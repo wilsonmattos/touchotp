@@ -136,6 +136,24 @@ private func listPoint(_ area: ScanArea) -> CGPoint? {
 }
 
 @MainActor func scanFromScreen(enrollment: EnrollmentSite? = nil,session: Session? = nil) async throws -> Added? {
+    guard let (frame,area) = try await screenArea() else { return nil }
+    let link = try QRCodec.detect(CIImage(cgImage:frame))
+    guard NSApp.isActive else { return nil }
+    // Read only after a QR code was found. The first time, macOS may ask whether
+    // TouchOTP may read the browser; the add form brings TouchOTP back after.
+    let (site,note) = scannedSite(area,enrollment)
+    return try await onRunLoop { try addAccount(from:link,enrollment:site,note:note,session:session) }
+}
+
+// A person's code on this screen (People, Scan Their Code): what every QR code in the chosen area says. nil: nothing chosen.
+@MainActor func scanCodesFromScreen() async throws -> [String?]? {
+    guard let (frame,_) = try await screenArea() else { return nil }
+    let codes = try QRCodec.payloads(CIImage(cgImage:frame))
+    return NSApp.isActive ? codes : nil
+}
+
+// The area the person drags around, as a picture of the screen without TouchOTP's own windows. nil: nothing chosen.
+@MainActor private func screenArea() async throws -> (CGImage,ScanArea)? {
     guard #available(macOS 14.0, *) else {
         throw Problem("Screen scanning requires macOS 14 or later. Use Add from QR image or enter the setup key.")
     }
@@ -166,11 +184,5 @@ private func listPoint(_ area: ScanArea) -> CGPoint? {
     options.width = max(1,Int(area.rect.width*scale))
     options.height = max(1,Int(area.rect.height*scale))
     options.showsCursor = false
-    let frame = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:options)
-    let link = try QRCodec.detect(CIImage(cgImage:frame))
-    guard NSApp.isActive else { return nil }
-    // Read only after a QR code was found. The first time, macOS may ask whether
-    // TouchOTP may read the browser; the add form brings TouchOTP back after.
-    let (site,note) = scannedSite(area,enrollment)
-    return try await onRunLoop { try addAccount(from:link,enrollment:site,note:note,session:session) }
+    return (try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:options),area)
 }

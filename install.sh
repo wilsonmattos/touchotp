@@ -88,7 +88,7 @@ if [ "$updater" != check ]; then echo "Building and running offline tests…"; f
 xcrun clang -O2 -Wno-deprecated-declarations -c Sources/Terminal.c -o "$work/Terminal.o"
 common=(-swift-version 5 -O -import-objc-header Sources/Terminal.h "$work/Terminal.o" -framework Carbon)
 if [ "$updater" != check ]; then
-    xcrun swiftc "${common[@]}" Sources/{Cipher,Model,Picker,QRCodec,SiteRead,Suffixes,Sync}.swift Tests/main.swift -framework CoreImage -framework Vision -o "$work/check"
+    xcrun swiftc "${common[@]}" Sources/{Cipher,Model,Picker,QRCodec,Sharing,ShareWords,SiteRead,Suffixes,Sync}.swift Tests/main.swift -framework CoreImage -framework Vision -o "$work/check"
     "$work/check"
 fi
 if [ "${1:-}" = --test ]; then

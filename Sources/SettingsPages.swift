@@ -213,6 +213,7 @@ extension SettingsModel {
         case .importFile: ImportPage(model:model)
         case .devices: if let devices = model.devicesPage { DevicesPage(model:model,devices:devices) }
         case .dailyBackups: if let backups = model.backupsPage { DailyBackupsPage(model:model,backups:backups) }
+        case .people: if let people = model.peoplePage { PeoplePage(model:model,people:people) }
         }
     }
 }
@@ -465,8 +466,8 @@ extension SettingsModel {
                 Hairline().padding(.leading,16)
                 Button { model.fileShown.toggle() } label: {
                     Label(model.fileShown ? "Hide" : "Show",systemImage:model.fileShown ? "eye.slash" : "eye").font(.system(size:17,weight:.semibold)).foregroundColor(Paper.green)
-                        .padding(.horizontal,16).padding(.vertical,12).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                        .padding(.horizontal,16).frame(minHeight:Paper.button).contentShape(Rectangle())
+                }.buttonStyle(.plain).target("Show")
             }.slab()
             Text("\(FileWords.advice) \(FileWords.keep)")
                 .font(.system(size:17)).foregroundColor(Paper.soft).fixedSize(horizontal:false,vertical:true)
@@ -537,6 +538,8 @@ extension SettingsModel {
             pair(ask.title,ask.detail,ask.yes,safe:"Keep It") { model.removeDevice(device) }
         case .removeDevicePage(let device):
             pair(DataWords.removeTitle(device),DataWords.removeText(device),"Remove",safe:"Keep It") { model.forgetDevice(device) }
+        case .removePerson(let id,let name):
+            pair("Remove \(name)?",MacPeopleWords.removeText,"Remove",safe:"Keep") { model.question = nil; model.peoplePage?.remove(id) }
         case .message(let title,let text):
             QuestionPanel(title:title,text:text) {
                 BigButton("OK") { model.back() }.keyboardShortcut(.defaultAction)
