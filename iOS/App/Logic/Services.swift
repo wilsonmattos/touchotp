@@ -96,6 +96,11 @@ protocol VaultSession: Sendable {
     func removeDevice(_ device: CloudDevice) async throws -> EraseCheck
     func eraseCloud() async throws -> Erased
     func eraseRest() async throws -> Erased
+    // The Devices and Daily Backups pages, see DataPages.swift
+    func devices() async -> [CloudDevice]
+    func rename(_ name: String) async throws -> [CloudDevice]
+    func copies() async -> [DailyCopy]
+    func accounts(in copy: DailyCopy) async throws -> [Account]
 }
 
 // Change Recovery Key and Delete the iCloud Copy, see Design/SYNC.md. Each has a default for a vault without them.
@@ -109,6 +114,13 @@ extension VaultSession {
     func eraseCloud() async throws -> Erased { throw Problem("iCloud is not available here.") }
     // With iCloud off, after an erase that did not finish.
     func eraseRest() async throws -> Erased { throw Problem("iCloud is not available here.") }
+    // Every device in iCloud, this one first. Empty with iCloud off.
+    func devices() async -> [CloudDevice] { [] }
+    // This device's name, kept in the vault and sent in its own iCloud file. Returns the list again.
+    func rename(_ name: String) async throws -> [CloudDevice] { throw Problem("iCloud is not available here.") }
+    // This device's daily copies in iCloud, the newest first.
+    func copies() async -> [DailyCopy] { [] }
+    func accounts(in copy: DailyCopy) async throws -> [Account] { throw Problem("iCloud is not available here.") }
 }
 
 // What iCloud holds, as far as this phone can tell right now.
@@ -159,6 +171,9 @@ protocol CloudService: Sendable {
     func remove(_ device: CloudDevice) async throws
     func eraseAll() async -> Erased
     func startOver() async throws -> SyncState
+    func devices(_ state: SyncState) async -> [CloudDevice]
+    func copies(_ state: SyncState) async -> [DailyCopy]
+    func accounts(in copy: DailyCopy,_ state: SyncState) async throws -> [Account]
 }
 
 // Change Recovery Key, Start Over in iCloud and Delete the iCloud Copy. Each has a default for an iCloud without them.
@@ -179,6 +194,10 @@ extension CloudService {
     func eraseAll() async -> Erased { Erased(left:1) }
     // For somebody who lost the Recovery Key: what is in iCloud is set aside, and a new key is made.
     func startOver() async throws -> SyncState { throw Problem("iCloud is not available here.") }
+    // The other devices in iCloud, with the names in their files. See Cloud.devices.
+    func devices(_ state: SyncState) async -> [CloudDevice] { [] }
+    func copies(_ state: SyncState) async -> [DailyCopy] { [] }
+    func accounts(in copy: DailyCopy,_ state: SyncState) async throws -> [Account] { throw Problem("iCloud is not available here.") }
 }
 
 enum Haptic: Sendable { case done, warning }

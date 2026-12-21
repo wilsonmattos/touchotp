@@ -819,7 +819,7 @@ enum VaultTests { @MainActor static func run() async {
             let left = await vault.trash(), said = await vault.taken()
             try expect(left.isEmpty && said.isEmpty,"something is in the Trash, or the app says so")
             try mac.take([try phone.saved().shared!],now:day(41)())
-            try expect(mac.accounts.contains(a) && mac.body.trash.isEmpty,"the Mac does not take it back")
+            try expect(mac.accounts.contains(a) && mac.body.trash.isEmpty,"the Mac does not bring it back")
             // Deleted again after that, it goes like any other.
             mac.change([b],now:day(42)())
             phone.cloud.others = [mac.shared]
@@ -931,8 +931,9 @@ enum VaultTests { @MainActor static func run() async {
         _ = try await vault.connect(state)
         try await refuses("the iCloud password was accepted") { _ = try await vault.backup(password:state.password) }
         try expect(Set((0..<100).map { _ in Sync.newPassword() }).count == 100,"a made password repeats")
+        // The person types the File Password; the page never fills in the Recovery Key.
         let screen = try String(contentsOfFile:(ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? "")+"/iOS/App/Vault/ExportBackupView.swift",encoding:.utf8)
-        try expect(screen.contains("password = Sync.newPassword()") && !screen.contains("backupPassword()"),"the export page does not make its own")
+        try expect(screen.contains("New File Password") && !screen.contains("Sync.newPassword()") && !screen.contains("backupPassword()"),"the export page fills in a password")
     }
     await test("T-121 importing adds only what is missing") {
         let phone = try Phone(), vault = try await phone.visit()

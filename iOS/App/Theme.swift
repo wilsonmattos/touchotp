@@ -14,6 +14,21 @@ enum Theme {
     static var ofViews: Color? { Device.isPad ? nil : tint }
     // Behind white text, in light and dark.
     static let fill = Color(uiColor:rgb(0x0F766A))
+
+    // Settings and its pages: a light gray ground with white groups, as in TouchSafe. Never red.
+    private static func pair(_ light: UInt32,_ dark: UInt32) -> Color { Color(uiColor:UIColor { $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) }) }
+    // In the dark a cover over Settings is a step lighter, or nobody would see where it begins.
+    private static func ground(_ light: UInt32,_ dark: UInt32,_ above: UInt32) -> Color {
+        Color(uiColor:UIColor { $0.userInterfaceStyle == .dark ? rgb($0.userInterfaceLevel == .elevated ? above : dark) : rgb(light) })
+    }
+    static let paper = ground(0xF2F2F7,0x000000,0x1C1C1E)
+    static let raised = ground(0xFFFFFF,0x1C1C1E,0x2C2C2E)     // the groups on the ground
+    static let panel = pair(0xFFFFFF,0x242427)                  // a question over the page
+    static let ink = pair(0x0B0D0E,0xFFFFFF)
+    static let soft = pair(0x565B62,0xB6BAC0)                   // words under a title. Over 5 to 1 on the ground
+    static let faint = pair(0xA9AEB6,0x6C7077)                  // arrows that only decorate
+    static let hairline = ground(0xDCDCE1,0x38383B,0x48484B)
+    static let quiet = pair(0xDCECE9,0x16332F)                  // behind tinted words, and a touched row
 }
 
 enum Metrics {
@@ -22,4 +37,5 @@ enum Metrics {
     static let target: CGFloat = 52     // smallest side of anything that can be tapped
     static let gap: CGFloat = 16
     static let corner: CGFloat = 14
+    static let slab: CGFloat = 24       // the groups of Settings and its pages
 }

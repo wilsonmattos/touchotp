@@ -237,7 +237,7 @@ private func accountFormDetail(existing: Account?,qr: String?,enrollment: Enroll
 
 @MainActor func transferPassword(exporting: Bool) -> String? {
     let form = Form(exporting ? "Encrypt backup" : "Unlock backup",
-        exporting ? "Use a password manager to generate 32 random characters. Minimum 24 characters, including 10 distinct characters. Save this File Password separately. It cannot be reset." :
+        exporting ? "\(FileWords.advice) \(FileWords.keep)" :
                     "Enter the File Password you chose when you exported this file.",exporting ? "Export" : "Unlock")
     let password = form.field("File Password",secret:true)
     let again = exporting ? form.field("File Password again",secret:true) : nil
@@ -248,13 +248,40 @@ private func accountFormDetail(existing: Account?,qr: String?,enrollment: Enroll
                 notice("The File Passwords did not match")
                 continue
             }
-            do { try Backup.checkPassword(password.stringValue) }
-            catch { notice("Choose a stronger File Password",error.localizedDescription); continue }
+            do { try Backup.checkFilePassword(password.stringValue) }
+            catch { notice("Check the File Password",error.localizedDescription); continue }
         }
         return password.stringValue
     }
     return nil
 }
+
+// An export: Touch ID, then every account in one file sealed with the File Password. Used by the menu and by Settings.
+@MainActor func sealBackup(_ password: String) throws -> (data: Data,count: Int) {
+    let session = try Session(reason:"export your accounts")
+    guard !session.accounts.isEmpty else { throw Problem("No accounts to export.") }
+    return (try Backup.seal(session.accounts,password:password),session.accounts.count)
+}
+// Written as a new file only, then read back.
+func writeBackup(_ data: Data,to target: URL) throws {
+    guard target.pathExtension.lowercased() == "touchotp" else { throw Problem("Choose a new filename ending in .touchotp.") }
+    guard !FileManager.default.fileExists(atPath:target.path) else { throw Problem("Choose a new filename. Existing backups are preserved.") }
+    try data.write(to:target,options:.withoutOverwriting)
+    guard try readLimited(target) == data else { throw Problem("On-disk backup verification failed. Keep previous backups.") }
+}
+@MainActor func backupSavePanel() -> NSSavePanel {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = "TouchOTP-\(Int(Date().timeIntervalSince1970)).touchotp"
+    panel.title = "Create a new encrypted backup"
+    return panel
+}
+@MainActor func backupOpenPanel() -> NSOpenPanel {
+    let panel = NSOpenPanel()
+    panel.title = "Choose a TouchOTP backup"
+    if Cloud.enabled { panel.directoryURL = Cloud.folder.history }
+    return panel
+}
+let importWords = "Identical entries are skipped. Different versions are kept separately. No existing entries will be replaced."
 
 @MainActor func question(_ title: String,_ detail: String,_ yes: String,no: String = "Cancel") -> NSAlert {
     let alert = NSAlert()
@@ -325,23 +352,16 @@ typealias Added = (session: Session,id: UUID)
         } else { return }
         try session.save(entries)
     case .backup:
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "TouchOTP-\(Int(Date().timeIntervalSince1970)).touchotp"
-        panel.title = "Create a new encrypted backup"
+        let panel = backupSavePanel()
         guard panel.runModal() == .OK, let target = panel.url else { return }
         guard target.pathExtension.lowercased() == "touchotp" else { throw Problem("Choose a new filename ending in .touchotp.") }
         guard !FileManager.default.fileExists(atPath:target.path) else { throw Problem("Choose a new filename. Existing backups are preserved.") }
         guard let password = transferPassword(exporting:true) else { return }
-        let session = try Session(reason:"export your accounts")
-        guard !session.accounts.isEmpty else { throw Problem("No accounts to export.") }
-        let data = try Backup.seal(session.accounts,password:password)
-        try data.write(to:target,options:.withoutOverwriting)
-        guard try readLimited(target) == data else { throw Problem("On-disk backup verification failed. Keep previous backups.") }
-        notice("Backup verified","\(session.accounts.count) accounts. Store the File Password separately.")
+        let sealed = try sealBackup(password)
+        try writeBackup(sealed.data,to:target)
+        notice("Backup verified","\(sealed.count) accounts. Store the File Password separately.")
     case .restore:
-        let panel = NSOpenPanel()
-        panel.title = "Choose a TouchOTP backup"
-        if Cloud.enabled { panel.directoryURL = Cloud.folder.history }
+        let panel = backupOpenPanel()
         guard panel.runModal() == .OK, let file = panel.url else { return }
         let data = try readLimited(file)
         // Copies from iCloud open with the password already in the vault.
@@ -356,7 +376,7 @@ typealias Added = (session: Session,id: UUID)
         let result = try merge(incoming,into:session.accounts)
         let count = result.count - session.accounts.count
         guard count > 0 else { notice("No new accounts"); return }
-        guard confirm("Import \(count) accounts?","Identical entries are skipped. Different versions are kept separately. No existing entries will be replaced.","Import") else { return }
+        guard confirm("Import \(count) accounts?",importWords,"Import") else { return }
         try session.save(result)
     }
 }

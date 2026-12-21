@@ -1,11 +1,11 @@
 import SwiftUI
 
-// Connecting to the accounts the other devices keep in iCloud. Shown as a sheet,
-// and pushed from Settings.
+// Connecting to the accounts the other devices keep in iCloud. It covers the whole screen, from the list and from
+// Settings, with Not Now at the bottom as in TouchSafe.
 struct ConnectView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    private var isSheet: Bool { model.sheet == .connect }
+    @State private var now = Connecting.shared
+    let close: () -> Void
     var body: some View {
         CloudSteps {
             if let asks = model.cloud.asks {        // another device changed the Recovery Key, or started over
@@ -16,13 +16,15 @@ struct ConnectView: View {
         } footer: {
             EmptyView()
         } connected: {
-            if !isSheet { dismiss() }
+            // From Settings. The list's own page closes itself, and Start Over has put the new key in front instead.
+            if model.settingsPage == .connect { close() }
         }
-        .navigationTitle("iCloud")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if isSheet { ToolbarItem(placement:.cancellationAction) { Button { model.sheet = nil } label: { Text("Close").frame(minWidth:Metrics.target,minHeight:Metrics.target) }.tint(Theme.tint).key(.cancelAction) } }
+        .safeAreaInset(edge:.bottom,spacing:0) {
+            BottomBar(ground:Color(uiColor:.systemBackground)) {
+                BigButton("Not Now",kind:.plain,action:close).disabled(now.working).key(.cancelAction,when:!now.working)
+            }
         }
+        .background(Color(uiColor:.systemBackground).ignoresSafeArea())
     }
 }
 
@@ -67,7 +69,7 @@ struct CloudSteps<Header: View, Footer: View>: View {
     }
     private var title: String { working ? "Connecting…" : searching ? CloudFinding.looking.title : newFace?.title ?? finding.title }
     private var text: String {
-        working ? "Your accounts appear in a moment." : searching ? "On your other device, open TouchOTP → Settings and check that iCloud Backup & Sync is on. New files can take a few minutes." : newFace?.text ?? finding.text
+        working ? "Your accounts appear in a moment." : searching ? "On your other device, open TouchOTP → Settings and check that iCloud is on. New files can take a few minutes." : newFace?.text ?? finding.text
     }
     private var symbol: String {
         if searching { return "icloud" }

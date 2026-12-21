@@ -4,10 +4,13 @@ import UniformTypeIdentifiers
 // Opens a backup file, says how many accounts it would add, and adds them.
 // iCloud's daily copies open without a question, because their password is
 // already in the vault.
+//
+// In Settings it takes the place of Settings' contents, as in TouchSafe; before there is a vault it is a sheet.
+// Either way Cancel and the next step are at the bottom, then Done.
 struct ImportBackupView: View {
     private enum Stage: Equatable { case start, reading, password, found([Account]) }
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @State private var stage = Stage.start
     @State private var choosing = false
     @State private var file = Data()            // still encrypted
@@ -17,12 +20,7 @@ struct ImportBackupView: View {
     @State private var wayOut: LockStep?
 
     var body: some View {
-        content
-            .navigationTitle("Import Backup")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if model.sheet == .restore { ToolbarItem(placement:.cancellationAction) { Button { model.sheet = nil } label: { Text("Close").frame(minWidth:Metrics.target,minHeight:Metrics.target) }.tint(Theme.tint).key(.cancelAction) } }
-            }
+        FullPage(title) { content } buttons: { buttons }
             .fileImporter(isPresented:$choosing,allowedContentTypes:[.touchOTPBackup,.data]) { result in
                 switch result {
                 case .success(let url): Task { await read(url) }
@@ -35,57 +33,53 @@ struct ImportBackupView: View {
                 if !open, case .found = stage { restart() }
             }
     }
+    private var title: String {
+        switch stage {
+        case .found(let accounts):
+            let new = model.newAccounts(in:accounts)
+            return new == 0 ? "No new accounts" : "Import \(count(new))?"
+        case .password: return "File Password"
+        default: return "Import"
+        }
+    }
     @ViewBuilder private var content: some View {
         switch stage {
         case .start:
-            BackupPage {
-                Text("Open an encrypted backup").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text("Choose a file that ends in .touchotp. The daily copies are in iCloud Drive → TouchOTP → History.")
-                if let problem = problem { ProblemLabel(problem) }
-            } actions: {
-                BigButton("Choose File",symbol:"folder") { problem = nil; choosing = true }
-            }
+            Text("Open an encrypted backup. Choose a file that ends in .touchotp. The daily copies are in iCloud Drive → TouchOTP → History.").pageWords()
         case .reading:
-            WorkingLabel("Opening the file…").frame(maxWidth:.infinity,maxHeight:.infinity).padding(Metrics.gap)
-        case .password: password
-        case .found(let accounts): found(accounts)
-        }
-    }
-    private var password: some View {
-        BackupPage {
-            Text("File Password").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("Enter the File Password you chose when you exported this file. Copy it from your password manager, then come back and tap Paste.")
+            WorkingLabel("Opening the file…").font(.title3)
+        case .password:
+            Text("Enter the File Password you chose when you exported this file. Copy it from your password manager, then come back and tap Paste.").pageWords()
             PasswordField(name:"File Password",text:$typed) { Task { await open() } }
-            if let problem = problem { ProblemLabel(problem) }
-            Button("Choose Another File") { restart(); choosing = true }
-                .font(.headline)
-                .frame(minHeight:Metrics.target)
-                .contentShape(Rectangle())
-                .disabled(busy)
-        } actions: {
             BigPasteButton([.plainText]) { copied in
                 if !busy { Task { await paste(copied) } }
             }
             .disabled(busy)
-            if busy || !typed.trimmed.isEmpty { BigButton("Open",symbol:"lock.open",busy:busy) { Task { await open() } } }
-        }
-    }
-    @ViewBuilder private func found(_ accounts: [Account]) -> some View {
-        let new = model.newAccounts(in:accounts)
-        BackupPage {
-            if new == 0 {
-                Text("No new accounts").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text(accounts.isEmpty ? "This backup is empty." : "Every account in this backup is already on this \(Device.name).")
-            } else {
-                Text("Import \(count(new))?").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text("Accounts you already have are skipped. Nothing is replaced.")
-            }
-            if let problem = problem { ProblemLabel(problem) }
-        } actions: {
+            QuietChoice("Choose Another File") { restart(); choosing = true }.disabled(busy)
+        case .found(let accounts):
+            let new = model.newAccounts(in:accounts)
+            if new == 0 { Text(accounts.isEmpty ? "This backup is empty." : "Every account in this backup is already on this \(Device.name).").pageWords() }
+            else { Text("Accounts you already have are skipped. Nothing is replaced.").pageWords() }
             if let step = wayOut { WayOutButton(step) { Task { await add(accounts) } } }
             BigButton("Choose Another File",symbol:"folder",kind:.plain) { restart(); choosing = true }.disabled(busy)
-            if new == 0 { BigButton("Done") { dismiss() } }
-            else { BigButton(new == 1 ? "Import 1 Account" : "Import \(new) Accounts",symbol:"square.and.arrow.down",busy:busy) { Task { await add(accounts) } } }
+        }
+        if let problem = problem { ProblemLabel(problem) }
+    }
+    @ViewBuilder private var buttons: some View {
+        switch stage {
+        case .start:
+            BigButton("Cancel",kind:.plain,action:close).key(.cancelAction)
+            BigButton("Choose File",symbol:"folder") { problem = nil; choosing = true }
+        case .reading: BigButton("Cancel",kind:.plain,action:close).key(.cancelAction)
+        case .password:
+            BigButton("Cancel",kind:.plain,action:close).disabled(busy).key(.cancelAction)
+            BigButton("Open",symbol:"lock.open",busy:busy) { Task { await open() } }.disabled(typed.trimmed.isEmpty)
+        case .found(let accounts):
+            let new = model.newAccounts(in:accounts)
+            if new == 0 { BigButton("Done",action:close).key(.cancelAction) } else {
+                BigButton("Cancel",kind:.plain,action:close).disabled(busy).key(.cancelAction)
+                BigButton(new == 1 ? "Import 1 Account" : "Import \(new) Accounts",symbol:"square.and.arrow.down",busy:busy) { Task { await add(accounts) } }
+            }
         }
     }
     private func count(_ n: Int) -> String { n == 1 ? "1 account" : "\(n) accounts" }
@@ -137,7 +131,7 @@ struct ImportBackupView: View {
         do {
             let added = try await model.importAccounts(accounts)
             model.say("Imported \(count(added))")
-            dismiss()
+            close()
         } catch { show(error) }
     }
     private func show(_ error: Error) {

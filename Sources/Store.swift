@@ -152,6 +152,15 @@ struct Session {
         if shares { Cloud.push(saved.body) }
         return Session(self,saved.body,saved.bytes)
     }
+    // The Devices page: this Mac's name, kept in the vault and sent in its own file in iCloud.
+    func renamed(_ typed: String) throws -> Session {
+        guard let name = DeviceName.tidy(typed) else { throw Problem(DeviceName.problem) }
+        guard let state = body.sync else { throw Problem("iCloud is off on this Mac.") }
+        guard state.name ?? DeviceName.standard != name else { return self }
+        var next = body
+        next.sync?.name = name
+        return try saved(next)
+    }
     func startSync(_ state: SyncState) throws {
         let mine = Sync.record(accounts,over:[],in:state), now = time.now
         let next = try Sync.merge(VaultBody(accounts:accounts,sync:mine,trash:body.trash),with:Cloud.others(mine),now:now,joining:true)

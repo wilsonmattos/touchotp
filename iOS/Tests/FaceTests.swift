@@ -124,7 +124,7 @@ private func finding(_ cloud: PhoneCloud) async -> CloudFinding? {
     try await refuses("\(when): an account was deleted for good") { try await m.erase([deleted]) }
     let secret = await m.backupPassword()
     try expect(secret == nil,"\(when): the Recovery Key was shown")
-    try await refuses("\(when): a backup was exported") { _ = try await m.makeBackup(password:Sync.newPassword()) }
+    try await refuses("\(when): a backup was exported") { _ = try await m.exportBackup("demo-file-password","demo-file-password") }
     try await refuses("\(when): iCloud was turned off") { try await m.turnOffCloud() }
     try await refuses("\(when): an account was added") { try await m.add(demoAccount("Dummy")) }
     await m.showSetupQR(demoAccount("Harbor"))
@@ -522,7 +522,7 @@ enum FaceTests { @MainActor static func run() async {
         for text in wide.compactMap({ $0 }) { try expect(!text.lowercased().contains("password manager") && text.contains("Your Mac or iPhone shows it") && !text.contains("this iPad shows"),text) }
         // And who is told to store a password hears where not to.
         var told = 0
-        for (file,count) in [("Logic/AppModel.swift",1),("Setup/BackupPasswordView.swift",1),("Vault/ExportBackupView.swift",1)] {
+        for (file,count) in [("Logic/AppModel.swift",1),("Setup/RecoveryKeyView.swift",1),("Vault/ExportBackupView.swift",0)] {
             let code = try source("../"+file)
             for line in code.split(separator:"\n") where line.contains("a password manager that has its own password") {
                 try expect(line.contains("Apple Passwords"),"\(file): \(line)"); told += 1

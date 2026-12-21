@@ -54,7 +54,7 @@ The app is signed by Rapid Crush, Inc. and checked by Apple.
 From version 2.0, TouchOTP [updates itself](#updates). **To update an older version,** quit it from the shield, then install the new version the same way and choose **Replace**. You do this once. Your accounts and settings stay. The version you have, with its build number, such as 2.5.0 (2026122001), is at the bottom of the shield menu. If several Macs share your accounts, update all of them at the same time. Versions before 1.6 have no [Trash](#the-trash), so an account you delete there can only be put back from a Mac that has 1.6 and still had the account.
 
 > [!IMPORTANT]
-> Keep your current authenticator until a TouchOTP code has signed you in, and save each site's recovery codes. Then turn on [iCloud Backup & Sync](#icloud-backup-and-several-macs) or [export a backup](#backups-you-keep-yourself). If Touch ID or your Mac is lost, nothing else opens your accounts.
+> Keep your current authenticator until a TouchOTP code has signed you in, and save each site's recovery codes. Then turn on [iCloud](#icloud-backup-and-several-macs) in Settings or [export a backup](#backups-you-keep-yourself). If Touch ID or your Mac is lost, nothing else opens your accounts.
 
 ### Updates
 
@@ -81,7 +81,7 @@ A copy that you [built yourself](#build-it-yourself) has no updater, and neither
 | **Add from QR image** | Pick a saved picture of a QR code |
 | **Export encrypted backup** | Save all accounts to a file with a File Password |
 | **Import encrypted backup** | Add accounts from a backup file |
-| **Settings…** | Appearance, shortcut, icons, iCloud and more |
+| **Settings…** | Look, Access PIN, iCloud, Devices, Daily Backups, export and import, the shortcut and updates |
 | **Check for Updates…** | Look for a new version now. When one was found, this line says **Update to** and its number |
 
 ## Add your first account
@@ -256,39 +256,41 @@ Icons are stored inside your encrypted vault and included in backups.
 
 Choose **Settings…** from the shield, or click the gear in any TouchOTP window.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/settings-dark.png"><img src="Design/screenshots/settings.png" width="580" alt="The Settings window"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/settings-dark.png"><img src="Design/screenshots/settings.png" width="560" alt="Settings on the Mac, scrolled to the iCloud group: iCloud is on for 2 Macs, with rows for Recovery Key, Devices, Daily Backups and Turn Off iCloud, and one Done button at the bottom"></picture>
 
-| Setting | What it does |
+Settings is one page of groups, with one **Done** at the bottom. A row with an arrow opens a page of its own inside the same window, with its own buttons at the bottom; Esc goes back one step. Questions, such as whether to turn iCloud off, come up over the page, and the safe answer is the strong button.
+
+| Group | What is in it |
 | --- | --- |
-| **Appearance** | Light, dark, or the same as your Mac |
-| **Keyboard shortcut** | Click it and press the new keys. A function key such as F6 works alone. Esc cancels, and **Reset** brings back Control–Option–O |
-| **Show icon in Dock** | Clicking the Dock icon opens the vault. The shield is always in the menu bar |
-| **Show website icons** | Asks each account's website for its icon. With this off, TouchOTP uses the internet only for iCloud, for [updates](#updates), and when you click **Get from website** |
-| **iCloud Backup & Sync** | Encrypted backup and sharing with your other Macs |
-| **Access PIN** | A PIN of your own for when Touch ID cannot open TouchOTP. See [Access PIN](#access-pin) |
-| **Start at login** | Opens TouchOTP quietly so the shortcut is ready. Your vault stays locked |
-| **Check for updates automatically** | Looks on GitHub about once a day. With this off, TouchOTP looks only when you ask. **Check Now** looks right away |
-| **Install updates automatically** | Off at first. Installs a new version while you are away from your Mac. Needs the switch above |
+| **Look** | Match System, Light or Dark |
+| **Unlock** | **Access PIN**, a PIN of your own for when Touch ID cannot open TouchOTP. See [Access PIN](#access-pin) |
+| **iCloud** | Off: what iCloud does, and **Turn On** (or **Connect** when another device is already there). On: whether it is working, then **Recovery Key**, **Devices**, **Daily Backups** and **Turn Off iCloud**. See [iCloud backup and several Macs](#icloud-backup-and-several-macs) |
+| **Backup** | **Export** and **Import**, see [Backups you keep yourself](#backups-you-keep-yourself) |
+| **Mac** | **Keyboard shortcut**: click it and press the new keys. A function key such as F6 works alone. Esc cancels, and **Reset** brings back Control–Option–O. **Show icon in Dock**: clicking the Dock icon opens the vault; the shield is always in the menu bar. **Show website icons**: asks each account's website for its icon; with this off, TouchOTP uses the internet only for iCloud, for [updates](#updates), and when you click **Get from website**. **Start at login**: opens TouchOTP quietly so the shortcut is ready; your vault stays locked |
+| **Updates** | **Check for updates automatically** looks on GitHub about once a day; with it off, TouchOTP looks only when you ask. **Install updates automatically** is off at first and installs a new version while you are away from your Mac. **Check Now** looks right away |
+| **About** | The version, with its build number |
+
+The iPhone and iPad app has the same Settings, full screen, see [The iPhone app](#the-iphone-app).
 
 ## Access PIN
 
 An Access PIN is a second way into TouchOTP, for when Touch ID or Face ID does not recognize you or cannot be used right now. It is optional, it has 6 to 32 digits, and you choose it yourself. Touch ID or Face ID always comes first: the PIN is offered only after it was canceled, did not recognize you, is locked out after too many tries, is turned off or has no finger or face set up.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/access-pin-dark.png"><img src="Design/screenshots/access-pin.png" width="550" alt="The Set Access PIN window on the Mac, with a field for the PIN, a field to enter it again, and Cancel and Save"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/access-pin-dark.png"><img src="Design/screenshots/access-pin.png" width="560" alt="The Set Access PIN page in the Mac's Settings, with a field for the PIN, a field to enter it again, and Not Now and Save"></picture>
 
 <p>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-access-pin-dark.png"><img src="Design/screenshots/iphone-access-pin.png" width="230" alt="The iPhone lock screen with the Unlock button and, below it, Use Access PIN"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-access-pin-entry-dark.png"><img src="Design/screenshots/iphone-access-pin-entry.png" width="230" alt="The iPhone asking for the Access PIN, with Open and Use Face ID below the field"></picture>
 </p>
 
-- **Set it up.** On the Mac, open **Settings** and choose **Set Up…** beside **Access PIN**. On the iPhone and iPad, TouchOTP offers it once when your first account is saved, and it is in **Settings → Access PIN**. Enter the PIN twice, then use Touch ID or Face ID once more. Rows such as 123456, 987654 or 000000 are refused.
+- **Set it up.** Open **Settings** and choose **Access PIN** under **Unlock**. On the iPhone and iPad, TouchOTP also offers it once when your first account is saved. Enter the PIN twice, then use Touch ID or Face ID once more. Rows such as 123456, 987654 or 000000 are refused.
 - **Use it.** When Touch ID or Face ID did not open TouchOTP, choose **Use Access PIN** on the iPhone or iPad. On the Mac the PIN window opens by itself.
 - **Not your passcode.** Do not use your iPhone passcode or your Mac's login password. Somebody who has watched you type it could then open your codes too. Your device passcode never opens TouchOTP in place of the PIN.
 - **The try limit.** After 5 wrong tries TouchOTP makes you wait 1 minute, then 5, 15 and 60 minutes after each further wrong try. After 10 wrong tries the PIN is turned off until Touch ID or Face ID opens TouchOTP again. Any opening starts the count again from nothing. A restart of the device does not shorten a wait.
 - **The app counts the tries, not the chip.** The PIN works through a second key in your device's security chip, so a copied vault or Keychain cannot be tried on another device. Apple documents no try limit of its own for such a key, so TouchOTP keeps the count in this device's Keychain and counts every try before the chip sees it. A count that cannot be read counts as all tries used. Someone who could run code as TouchOTP on your unlocked device could get past that count, which is why the PIN has at least 6 digits.
 - **Only on this device.** Each device has its own PIN, or none. Nothing about it, not even its length, goes to iCloud, a backup file or the clipboard. It also works only while the device has a passcode.
 - **When Face ID changes on the iPhone or iPad.** With iCloud on, the right PIN opens TouchOTP and trusts the new face, as the Recovery Key does. With iCloud off, the one-hour wait still applies. After 10 wrong PINs or a Face ID lockout the Recovery Key does not open TouchOTP; only Touch ID or Face ID does.
-- **Turn it off** in Settings. Its key is erased. A PIN also stops working when its vault is set aside with **Start Again**.
+- **Change it or turn it off** on the same page: **Change Access PIN**, or **Turn Off Access PIN**, which asks first and then wants Touch ID or Face ID. Its key is erased. A PIN also stops working when its vault is set aside with **Start Again**.
 
 ## iCloud backup and several Macs
 
@@ -296,17 +298,17 @@ Turn this on once and every change is backed up by itself. It is also how severa
 
 **On your first Mac**
 
-1. Open **Settings** and choose **Turn On** beside **iCloud Backup & Sync**.
-2. Use Touch ID. The setting then shows how many Macs are connected and when it last updated.
-3. Choose **Show Recovery Key** and save a copy in your password manager. It is what opens your backup if you ever lose access to your Apple account. Nobody can reset it.
+1. Open **Settings** and choose **Turn On** in the **iCloud** group.
+2. Use Touch ID. The group then says **iCloud is on**, how many Macs are connected and when it last updated.
+3. Choose **Recovery Key**, then **Show Recovery Key**, and save a copy in your password manager. It is what opens your backup if you ever lose access to your Apple account. Nobody can reset it. Then choose **Saved**. Until you do, the page offers **Later** and **Saved**, and the **Recovery Key** row says **Not saved yet**.
 
 **On each other Mac**
 
 1. Sign in to the same Apple account, with iCloud Drive and **Passwords & Keychain** turned on in your iCloud settings.
-2. Install TouchOTP, open **Settings**, and choose **Connect**. Opening an empty vault offers the same thing.
+2. Install TouchOTP, open **Settings**, and choose **Connect** in the **iCloud** group. Opening an empty vault offers the same thing.
 3. Use that Mac's Touch ID. Accounts from both Macs are combined.
 
-If the new Mac asks for the Recovery Key, enter the one from **Show Recovery Key** on the first Mac.
+If the new Mac asks for the Recovery Key, enter the one that **Settings → Recovery Key** shows on the first Mac.
 
 **Good to know**
 
@@ -316,22 +318,33 @@ If the new Mac asks for the Recovery Key, enter the one from **Show Recovery Key
 - **Connecting a Mac never takes an account away for good.** If that Mac still has an account that you deleted on another one, the account goes to the Trash for 30 days, even if you had deleted it for good. TouchOTP tells you and offers to open the Trash. An account that you put back on that Mac while iCloud was off stays in the list.
 - Each Mac keeps its own vault, so your codes work without iCloud or the internet.
 - The files are in **iCloud Drive → TouchOTP**. Please leave them where they are. To remove them, use [Delete the iCloud Copy](#delete-the-icloud-copy).
-- **Turn Off** offers two choices. **Keep the iCloud Copy** stops sending and receiving on this device and leaves what is in iCloud for your other devices. **Delete the iCloud Copy** erases it, see [below](#delete-the-icloud-copy). Either way your accounts stay here.
+- **Turn Off iCloud** asks with three choices. **Keep the iCloud Copy** stops sending and receiving on this device and leaves what is in iCloud for your other devices. **Delete the iCloud Copy** erases it, see [below](#delete-the-icloud-copy). **Leave It On**, the strong button, changes nothing. Either way your accounts stay here.
+- [Devices](#devices) lists every device that uses your iCloud copy, and [Daily Backups](#bring-back-an-account) brings back an account from an earlier day.
 - You can [change the Recovery Key](#change-the-recovery-key) when you want a new one, and [start over in iCloud](#if-you-lost-your-recovery-key) when nobody has it anymore.
+
+### Devices
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/devices-dark.png"><img src="Design/screenshots/devices.png" width="560" alt="The Devices page on the Mac: this MacBook Pro with Rename, and an iPhone last used on Dec 18, 2026 with Remove"></picture>
+
+**Settings → Devices** lists every device that uses your iCloud copy, by name, with when it was last used. On the Mac it opens after Touch ID.
+
+- **This device** has **Rename**. The name is kept in this device's own file in iCloud, and your other devices show it once they are connected.
+- **Every other device** has **Remove**, for one you do not use anymore. It asks first and says when that device was last used; on the iPhone and iPad, Face ID or Touch ID comes before the question. The device's file and its daily copies go from iCloud. Its own accounts stay on it, and if TouchOTP opens there again with iCloud on, it joins again.
+- To stop syncing the device in your hand, use **Turn Off iCloud** instead.
 
 ### Change the Recovery Key
 
-Choose **Change Recovery Key…** below **iCloud Backup & Sync** in Settings on the Mac, or in **Settings** on the iPhone or iPad, for example when somebody may have seen the old one.
+Choose **Recovery Key** in the **iCloud** group of Settings, then **Change Recovery Key** at the bottom of that page, on the Mac, the iPhone or the iPad. Do it for example when somebody may have seen the old one.
 
 1. **A warning** says that a new key is made and that the old one stops working once your devices have the new one. Then Touch ID or Face ID. Without it nothing changes.
-2. **The new key is shown at once**, marked **Not saved yet**. Save it in your password manager before you close the window. It goes into iCloud Keychain beside the old one, which stays until no file in iCloud needs it.
+2. **The new key is shown at once** on the same page, marked **Not saved yet**, with **Later** and **Saved**. Save it in your password manager, then choose **Saved**. It goes into iCloud Keychain beside the old one, which stays until no file in iCloud needs it.
 3. **This device seals its files in iCloud again**: its own file and its daily copies, each written as a new file, checked, and only then put in place. A small note, locked with the old key, tells your other devices that a new key exists. It never holds the key itself.
 
-**What your other devices do.** At their next visit each one reads the note. When the new key has arrived through iCloud Keychain, it takes it by itself and seals its own files again. Otherwise it goes on with the old key, which the device that changed it can still read, and asks for the new one: on the Mac, **Enter New Recovery Key…** in Settings; on the iPhone and iPad, **Enter New Recovery Key** in Settings. The old key is refused there. If two devices change the key at about the same time, the change that reached iCloud first counts on every device, and the other one says in Settings that its key was replaced and shows the one in use. Exported backups have their own File Password and are not affected.
+**What your other devices do.** At their next visit each one reads the note. When the new key has arrived through iCloud Keychain, it takes it by itself and seals its own files again. Otherwise it goes on with the old key, which the device that changed it can still read, and asks for the new one in the **iCloud** group of Settings: on the Mac, **Type the New Recovery Key**; on the iPhone and iPad, **Enter New Recovery Key**. The old key is refused there. If two devices change the key at about the same time, the change that reached iCloud first counts on every device, and the other one says in Settings that its key was replaced and shows the one in use. Exported backups have their own File Password and are not affected.
 
 ### If you lost your Recovery Key
 
-When no device has the Recovery Key and a device cannot open your files in iCloud, the place that asks for it also offers **Start Over in iCloud**: on the Mac below **iCloud Backup & Sync** in Settings, on the iPhone and iPad below the field for the key. It is offered only while iCloud is off on that device and the files there do not open.
+When no device has the Recovery Key and a device cannot open your files in iCloud, the page that asks for it also offers **Start Over in iCloud**, below the field for the key, on the Mac, the iPhone and the iPad. It is offered only while iCloud is off on that device and the files there do not open.
 
 1. **A warning** says what happens. Then Touch ID or Face ID. Without it nothing changes.
 2. **Everything TouchOTP has in iCloud is set aside.** The device files, the daily copies and the notes are moved, unchanged, into a folder of their own, named like `Set Aside 2026-12-20 15.30.12`. Nothing is erased.
@@ -345,15 +358,15 @@ The folder that was set aside is never read as anybody's iCloud again, never cha
 
 TouchOTP can remove everything it keeps in your iCloud by itself.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/delete-icloud-copy-dark.png"><img src="Design/screenshots/delete-icloud-copy.png" width="560" alt="The Delete the iCloud Copy window, listing two devices that may still use iCloud, each with Remove, and Cancel and a Delete button that is not yet available"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/delete-icloud-copy-dark.png"><img src="Design/screenshots/delete-icloud-copy.png" width="560" alt="The Delete the iCloud Copy page in the Mac's Settings, listing two devices that may still use iCloud, each with Remove, and Cancel and a Delete button that is not yet available"></picture>
 
-1. On the device you keep, open **Settings**, choose **Turn Off**, then **Delete the iCloud Copy**.
-2. **The window** says what happens: everything TouchOTP keeps in iCloud is erased, the files of your devices, the daily copies and any **Set Aside** folders. On the Mac that is the whole TouchOTP folder in iCloud Drive. Your accounts and the Trash stay on this device. Your other devices keep their own accounts, but stop syncing.
-3. **Only when no other device uses iCloud.** A device counts until it turned iCloud off itself (**Turn Off**, **Keep the iCloud Copy**, which tells the others) or was removed. The window lists each device that still counts, with **Remove** beside it. Turn iCloud off there first, or remove it here. **Check Again** looks once more. Until then **Delete** stays unavailable.
-4. **Delete** asks once more. Touch ID or Face ID is asked too: on the Mac when the window opens, on the iPhone and iPad after that question. Without it nothing changes.
-5. This device turns iCloud off first, as **Turn Off** does. Then everything in iCloud is erased, the device files first, and only then the Recovery Key in iCloud Keychain. The window says how much was erased.
+1. On the device you keep, open **Settings**, choose **Turn Off iCloud**, then **Delete the iCloud Copy**.
+2. **The page** says what happens: everything TouchOTP keeps in iCloud is erased, the files of your devices, the daily copies and any **Set Aside** folders. On the Mac that is the whole TouchOTP folder in iCloud Drive. Your accounts and the Trash stay on this device. Your other devices keep their own accounts, but stop syncing.
+3. **Only when no other device uses iCloud.** A device counts until it turned iCloud off itself (**Turn Off iCloud**, **Keep the iCloud Copy**, which tells the others) or was removed. The page lists each device that still counts, with **Remove** beside it. Turn iCloud off there first, or remove it here. **Check Again** looks once more. Until then **Delete** stays unavailable.
+4. **Delete** asks once more. Touch ID or Face ID is asked too: on the Mac when the page opens, on the iPhone and iPad after that question. Without it nothing changes.
+5. This device turns iCloud off first, as **Turn Off iCloud** does. Then everything in iCloud is erased, the device files first, and only then the Recovery Key in iCloud Keychain. The page says how much was erased.
 
-If something cannot be erased, the window says so, nothing on this device changes, the Recovery Key stays in iCloud Keychain, and Settings offers **Delete the Rest**, also after TouchOTP was closed in between. Delete the Rest erases whatever is still in TouchOTP's iCloud folder. It does not check your devices again: if another device turned iCloud on in between, that new iCloud copy is erased too. Every device keeps its own accounts.
+If something cannot be erased, the page says so, nothing on this device changes, the Recovery Key stays in iCloud Keychain, and Settings offers **Delete the Rest**, also after TouchOTP was closed in between. Delete the Rest erases whatever is still in TouchOTP's iCloud folder. It does not check your devices again: if another device turned iCloud on in between, that new iCloud copy is erased too. Every device keeps its own accounts.
 
 **A device that comes back later** with iCloud on and finds nothing there keeps every account and its Trash, and erases and sends nothing. It turns iCloud off by itself (a Mac only when the folder is still empty ten minutes after it first looked, since right after signing in to iCloud again a folder can look empty for a while) and Settings says that **the iCloud copy was deleted**. **Turn On** then begins a new iCloud copy with a new Recovery Key, and other devices join it as usual. The same happens when TouchOTP's data was deleted in your iCloud settings.
 
@@ -362,6 +375,12 @@ If something cannot be erased, the window says so, nothing on this device change
 **Deleted in the last 30 days?** Open the vault, click **Trash**, then **Put Back**. That is all.
 
 **No longer in the Trash?** With iCloud on, TouchOTP also keeps one copy for each day with changes, up to the newest 30, in **iCloud Drive → TouchOTP → History**.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/daily-backups-dark.png"><img src="Design/screenshots/daily-backups.png" width="560" alt="The Daily Backups page on the Mac, listing three days, the newest first"></picture>
+
+The easy way is **Settings → Daily Backups**, on the Mac, the iPhone or the iPad. It lists the days, the newest first; on the Mac it opens after Touch ID. Open one: it shows by name each account that day had and your list does not. Choose one to bring it back, with its setup key, as an import would. Nothing else changes.
+
+To open a whole day as a file instead:
 
 1. Choose **Import encrypted backup** from the shield. It opens the History folder.
 2. Pick a file from a day when you still had the account. The Recovery Key is filled in for you on a connected Mac.
@@ -374,7 +393,7 @@ The full rules are in [Design/SYNC.md](Design/SYNC.md).
 An exported file is useful as an extra copy outside iCloud, or to move accounts without it.
 
 1. Choose **Export encrypted backup** from the shield and pick a place to save the file.
-2. Enter a File Password of at least 24 characters, twice, and choose **Export**. Let a password manager make one. This File Password is only for this file, and is not your Recovery Key.
+2. Choose a File Password and enter it twice, then choose **Export**. We recommend a strong one of 12 or more characters, because it protects the backup; TouchOTP does not enforce any rule. This File Password is only for this file, and is not your Recovery Key.
 3. Use Touch ID. TouchOTP reads the file back to make sure it works.
 
 Keep the file and its File Password in separate places. To use it, choose **Import encrypted backup** on any Mac with TouchOTP, pick the file and enter its File Password. Identical accounts are skipped, and nothing already there is replaced. An exported file is a snapshot and does not update itself.
@@ -400,16 +419,22 @@ TouchOTP for iPhone shows the same accounts as your Macs. **It is in private tes
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-face-changed-dark.png"><img src="Design/screenshots/iphone-face-changed.png" width="230" alt="The iPhone app asking for the Recovery Key because Face ID changed"></picture>
 </p>
 
+<p>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-settings-dark.png"><img src="Design/screenshots/iphone-settings.png" width="230" alt="Settings on the iPhone: Look with Match System, Light and Dark, Show website icons and Hide codes, Unlock with Access PIN and Lock Now, and one Done button at the bottom"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-devices-dark.png"><img src="Design/screenshots/iphone-devices.png" width="230" alt="The Devices page on the iPhone: this iPhone with Rename, and an iPad and a Mac, each with when it was last used and Remove"></picture>
+</p>
+
 - **Get a code.** Touch an account anywhere to copy its code. iOS clears it after 30 seconds. Touch the **i** to see the account, edit it, show its setup QR or delete it.
 - **Hide codes.** Turn this on in Settings if others can see your screen. The list then shows no codes and no **i**. Touch an account to open it and see its code. It is off at first, and each device has its own setting.
 - **Add an account.** Point the camera at a QR code, choose a photo, paste, or type the key.
 - **Locked when you are not using it.** Face ID or Touch ID opens it. It locks when you leave the app, and after three minutes without a touch.
 - **The same Trash.** A deleted account waits for 30 days. With iCloud on, you can delete it on the iPhone and put it back on a Mac, or the other way round.
 - **The same backups.** It exports and imports the same `.touchotp` files.
+- **Settings** covers the whole screen, with the same groups as on the Mac: Look (with **Show website icons** and **Hide codes**), Unlock (**Access PIN**, **Lock Now**), iCloud (**Recovery Key**, **Devices**, **Daily Backups**, **Turn Off iCloud**), Backup (**Export**, **Import**, **Trash**) and About (with the privacy policy and help). Each page opens full screen with its own buttons at the bottom, and **Done** closes Settings.
 
 **How it syncs.** It uses the same encrypted files in your own iCloud as [your Macs](#icloud-backup-and-several-macs), with the same Recovery Key. Each device writes only its own file and reads the others. The iPhone keeps its own vault, so codes work without the internet. iCloud is optional. Without it, the iPhone app works on its own.
 
-**When Face ID changes.** Someone who knows your iPhone passcode could add their own face and open your apps with it. So TouchOTP remembers which faces were set up. If that changes, it asks for your Recovery Key once before it opens. Your Mac shows it under **Settings → Show Recovery Key**. An iOS update can also cause the question. With iCloud off there is no Recovery Key, so TouchOTP waits one hour instead. The same goes for fingers on an iPhone with Touch ID.
+**When Face ID changes.** Someone who knows your iPhone passcode could add their own face and open your apps with it. So TouchOTP remembers which faces were set up. If that changes, it asks for your Recovery Key once before it opens. Your Mac shows it under **Settings → Recovery Key**. An iOS update can also cause the question. With iCloud off there is no Recovery Key, so TouchOTP waits one hour instead. The same goes for fingers on an iPhone with Touch ID.
 
 Keep the Recovery Key somewhere that has its own password. A password manager on the same iPhone that opens with the same face does not help.
 
@@ -417,7 +442,7 @@ Keep the Recovery Key somewhere that has its own password. A password manager on
 
 A code you copy on your iPhone or iPad can be pasted on your Mac, and the other way round. This is Apple's Universal Clipboard. The devices must be near each other and signed in to the same Apple Account, with Bluetooth and Wi-Fi on. If nothing arrives, see [what Apple says both devices need](https://support.apple.com/102430).
 
-The device you copied on clears the code after 30 seconds. TouchOTP cannot clear it on the other device, where it may stay longer. A Recovery Key copied on an iPhone or iPad travels the same way and clears after the same 30 seconds. Any other password you copy stays on the device.
+The device you copied on clears the code after 30 seconds. TouchOTP cannot clear it on the other device, where it may stay longer. A Recovery Key you copy travels the same way, from a Mac too, and clears after the same 30 seconds. TouchOTP copies no other password.
 
 ## Using TouchOTP in Terminal
 
@@ -515,7 +540,7 @@ Commands that need a form or a file open a normal window. `otp scan` asks for Sc
 | Nobody has the Recovery Key anymore | Choose **Start Over in iCloud** where TouchOTP asks for it. What is in iCloud is set aside, not erased, and this device starts a new iCloud copy with its own accounts |
 | "The iCloud copy was deleted" | Another device chose **Delete the iCloud Copy**, or TouchOTP's data was deleted in your iCloud settings. Your accounts here are kept. **Turn On** begins a new iCloud copy |
 | "Deleting the iCloud copy did not finish" | Part of it could not be erased. Nothing on this device changed. Choose **Delete the Rest** in Settings |
-| **Delete** is not available in Delete the iCloud Copy | Another device still uses iCloud. The window lists it. Turn iCloud off there, or **Remove** it, then **Check Again** |
+| **Delete** is not available in Delete the iCloud Copy | Another device still uses iCloud. The page lists it. Turn iCloud off there, or **Remove** it, then **Check Again** |
 
 Still stuck? [Open an issue](https://github.com/wilsonmattos/touchotp/issues/new/choose), and never include setup keys, QR codes, live codes or backup files.
 
@@ -523,7 +548,7 @@ Still stuck? [Open an issue](https://github.com/wilsonmattos/touchotp/issues/new
 
 1. Make sure you can sign in to every account another way.
 2. Turn off **Start at login** in Settings, quit TouchOTP, and move it from Applications to the Mac's Trash.
-3. To erase your accounts as well, including those in TouchOTP's own Trash, delete the folder `~/Library/Application Support/TouchOTP`. To remove your files from iCloud too, first choose **Settings → Turn Off → Delete the iCloud Copy** on the last device that uses it, see [Delete the iCloud copy](#delete-the-icloud-copy). This cannot be undone.
+3. To erase your accounts as well, including those in TouchOTP's own Trash, delete the folder `~/Library/Application Support/TouchOTP`. To remove your files from iCloud too, first choose **Settings → Turn Off iCloud → Delete the iCloud Copy** on the last device that uses it, see [Delete the iCloud copy](#delete-the-icloud-copy). This cannot be undone.
 
 ## Build it yourself
 
@@ -567,7 +592,7 @@ Such a build has its own iCloud folder. It does not share accounts with released
 * A fresh LAContext is created for each vault opening. The biometric rule is `.biometryAny` plus `.privateKeyUsage`, with no configured password or Watch alternative. Fingerprint changes do not intentionally invalidate access. Anyone enrolled for your Mac user can unlock it. Keep the Mac login secure.
 * The optional Access PIN is a second Secure Enclave P-256 key whose rule is `.privateKeyUsage` plus `.applicationPassword`, accessible only while the device has a passcode and only on this device. The PIN reaches the chip through `LAContext.setCredential(_:type:.applicationPassword)` with no prompt. The vault key is sealed to it by P-256 key agreement, HKDF-SHA256 and AES-256-GCM, authenticated with a hash of the vault's header, so a PIN of a vault that was set aside opens nothing. Wrong tries are counted in this device's Keychain, never synchronized, before the chip is asked. `bash iOS/check.sh pin` fails the build when any other key rule appears.
 * Backups use independent AES-256-GCM encryption with a random 32-byte salt, PBKDF2-HMAC-SHA256 with 1,200,000 iterations, NFC-normalized UTF-8 password bytes and a random nonce. The authenticated header fixes the format version and salt. This prevents silent tampering, but cannot stop someone with a copy trying weak passwords offline.
-* Copying a code marks the pasteboard transient and concealed. Universal Clipboard may offer the code to nearby devices of the same Apple Account, because a code is worthless soon after. On the Mac, a copied Recovery Key is marked local-only, so it stays on the device, and so is a copied File Password. On the iPhone and iPad a copied Recovery Key may travel like a code, and a copied File Password stays on the device. A short-lived helper attempts to clear the copied value after 30 seconds, provided the pasteboard is unchanged. The full 30 seconds leaves time to paste a code copied just before rollover, though a site may refuse an expired code. The cleanup is best effort and covers only the Mac you copied on, not a device that received the code. On the iPhone and iPad, iOS removes the copy after 30 seconds. Clipboard history tools can ignore markers and other local processes may read the code. Exclude the app from clipboard managers. Never put setup secrets or Recovery Keys in shell arguments.
+* Copying a code marks the pasteboard transient and concealed. Universal Clipboard may offer the code to nearby devices of the same Apple Account, because a code is worthless soon after. A copied Recovery Key may travel like a code, from the Mac as from the iPhone and iPad. A File Password is never copied: you type it. A short-lived helper attempts to clear the copied value after 30 seconds, provided the pasteboard is unchanged. The full 30 seconds leaves time to paste a code copied just before rollover, though a site may refuse an expired code. The cleanup is best effort and covers only the Mac you copied on, not a device that received the code. On the iPhone and iPad, iOS removes the copy after 30 seconds. Clipboard history tools can ignore markers and other local processes may read the code. Exclude the app from clipboard managers. Never put setup secrets or Recovery Keys in shell arguments.
 * Decrypted accounts exist in application memory during use. While the vault is open, its accounts stay decrypted so that opening or adding one needs no second touch. Adding from the shield or `otp` unlocks the vault before the form, and it stays unlocked while you fill the form in. The accounts are dropped when the vault closes, and the vault closes when the Mac goes to sleep, the screen locks or the screen saver starts, with every form, question and file dialog open in it. Showing a setup QR always asks for Touch ID again. Swift does not guarantee wiping all copies. The idle time limits apply to the vault and code windows, not to forms and file dialogs, so a form you leave open on an unlocked Mac stays open until you close it. Close dialogs before leaving your Mac. A compromised login, malware, clipboard monitoring, screen capture and a malicious replacement app are outside this design's protection. Use separate factors for sensitive administrator accounts.
 * Released downloads are signed with an Apple Developer ID, use the hardened runtime and are notarized by Apple. A build of your own is signed only for your Mac.
 * Released copies update themselves with [Sparkle](https://sparkle-project.org), the only third-party code in the app. Both the list of updates and the disk image must carry an Ed25519 signature made with the project's update key, whose public half is inside the app. The signature is checked before the disk image is opened. Sparkle can accept a disk image with another key if it has the same Apple Developer ID. TouchOTP turns that off, so neither GitHub nor a stolen Apple certificate is enough to send you an update. The price is that a lost key means one update by hand for everyone. An older version, a list made for another app and an installer package are refused. The updater runs only in the menu bar app, never in an `otp` command. Whoever controls the update key and the release page could still ship a bad update, as with any app that updates itself.

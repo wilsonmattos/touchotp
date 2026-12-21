@@ -12,7 +12,7 @@ struct TrashView: View {
     @State private var working: UUID?
     @State private var erasing: TrashQuestion?
     @State private var resting = false
-    var isSheet = false         // from the codes list. In Settings it is a page with a way back
+    let close: () -> Void       // from the codes list a sheet, from Settings a page over it; Done at the bottom either way
     var body: some View {
         ScrollView {
             // A locked app has nothing to show. That is not an empty trash.
@@ -24,11 +24,9 @@ struct TrashView: View {
         .navigationBarTitleDisplayMode(.inline)
         // Down here, because a button in the title bar takes touches on 44 points at most.
         .safeAreaInset(edge:.bottom,spacing:0) {
-            if isSheet {
-                BigButton("Done",kind:.plain) { model.sheet = nil }.key(.cancelAction,when:!asks)
-                    .padding(.horizontal,Metrics.gap).padding(.vertical,12)
-                    .background(Color(uiColor:.systemGroupedBackground))
-            }
+            BigButton("Done",kind:.plain,action:close).key(.cancelAction,when:!asks)
+                .padding(.horizontal,Metrics.gap).padding(.vertical,12)
+                .background(Color(uiColor:.systemGroupedBackground))
         }
         .alert(question?.title ?? "",isPresented:$asks,presenting:question) { shown in
             Button("Cancel",role:.cancel) {}.takesReturn()

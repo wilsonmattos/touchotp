@@ -26,13 +26,6 @@ extension View {
             }
         }
     }
-    // Escape on a page inside Settings goes back to Settings.
-    func escapeGoesBack() -> some View { modifier(BackKey()) }
-}
-
-private struct BackKey: ViewModifier {
-    @Environment(\.dismiss) private var dismiss
-    func body(content: Content) -> some View { content.unseenKey("Back",.cancelAction) { dismiss() } }
 }
 
 extension Button {

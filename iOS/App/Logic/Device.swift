@@ -5,7 +5,7 @@ import LocalAuthentication
 // most iPads have Touch ID. The app sets isPad once, before its first screen, and
 // everything else only reads it.
 enum Device {
-    nonisolated(unsafe) static var isPad = false
+    nonisolated(unsafe) static var isPad = false { didSet { DeviceName.standard = name } }     // also the name its iCloud file sends until it is renamed
     static var name: String { isPad ? "iPad" : "iPhone" }
     static var system: String { isPad ? "iPadOS" : "iOS" }
     // For "Do you already use TouchOTP on …?". Whoever forgets one of them says no,

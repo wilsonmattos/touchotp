@@ -59,11 +59,10 @@ enum CloudKeyEntriesTests { @MainActor static func run() async {
         let rest = Cloud.eraseAll(forget:CloudKey.forgetAll)
         try expect(rest.finished && !Cloud.erasing && entries.names().isEmpty,"\(rest), left \(entries.names())")
     }
-    await test("T-460 on the Mac a copied new Recovery Key stays on the Mac, like the Recovery Key itself") {
+    await test("T-460 on the Mac a copied Recovery Key, new or not, reaches nearby devices like a code") {
         let repo = ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? ""
-        let tools = try String(contentsOfFile:repo+"/Sources/CloudTools.swift",encoding:.utf8), windows = try String(contentsOfFile:repo+"/Sources/CloudWindows.swift",encoding:.utf8)
-        try expect(windows.contains("try Paste.put(state.password,.thisMac)"),"Show Recovery Key changed, so this proves nothing")
-        try expect(!tools.contains(".nearbyDevices"),"a new Recovery Key reaches nearby devices")
-        try expect(tools.contains("Paste.put(password,.thisMac)"),"the new Recovery Key is not copied for this Mac only")
+        let pages = try String(contentsOfFile:repo+"/Sources/SettingsPages.swift",encoding:.utf8)
+        try expect(pages.contains("try Paste.put(key,.nearbyDevices)"),"the Recovery Key page does not copy for nearby devices")
+        try expect(!pages.contains(".thisMac"),"a Recovery Key is still copied for this Mac only")
     }
 } }

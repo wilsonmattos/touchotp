@@ -22,6 +22,9 @@ enum DemoScreen: String, CaseIterable, Sendable {
     case erase, newKey                                              // Delete the iCloud Copy, and a new Recovery Key
     case changeKey, turnOff, startOver, eraseRest, restPage         // the questions of those, and an erase that did not finish
     case pin, pinSetup, pinOn                       // the Access PIN: on the lock screen, offered, and in Settings. With -pin YES it is set
+    case settingsEnd, keyShown                      // Settings scrolled to its end, and the Recovery Key shown after Face ID
+    case devices, dailyBackups                      // the pages of those, over Settings
+    case exportReady                                // Export after a made-up File Password, with the file ready to save
 }
 
 // Set with launch arguments: -demo full -screen detail
@@ -34,6 +37,8 @@ enum Demo {
     static var touch: Bool { UserDefaults.standard.bool(forKey:"touch") }
     // The Recovery Key of the made-up Macs.
     static let password = "DEMQ2-DEMR3-DEMS4-DEMT5-DEMU6-DEMV7"
+    // A File Password for the export pictures.
+    static let filePassword = "demo-file-password"
     static let salt = Data(SHA256.hash(data:Data("demo-salt".utf8)))
 
     // The same site always gets the same ID and key, so two demo devices agree.
@@ -363,8 +368,10 @@ actor DemoSession: VaultSession {
 }
 
 final class DemoCloud: CloudService, @unchecked Sendable {
-    private let lock = NSLock(), scenario: DemoScenario
+    fileprivate let lock = NSLock()
+    private let scenario: DemoScenario
     private var now: CloudStatus
+    fileprivate var demoDevices = Demo.otherDevices         // the Devices page can remove them
     init(_ scenario: DemoScenario = .full) {
         self.scenario = scenario
         now = CloudStatus()
@@ -431,5 +438,66 @@ extension DemoCloud {
 }
 extension DemoSession {
     func eraseCheck() async -> EraseCheck { await cloud.eraseCheck(SyncState(password:Demo.password,salt:Demo.salt)) }
+    // A new made-up key for the page that shows it. Nothing is sealed again.
+    func changeKey() async throws -> String {
+        guard body.sync != nil else { throw Problem(CloudWords.off) }
+        return Sync.newPassword()
+    }
+}
+
+// The Devices and Daily Backups pages: two made-up devices, and three days of this one's daily backups. The days hold
+// accounts the list has, and the deleted ones of the Trash demo, which it has not.
+extension Demo {
+    static let otherDevices = [
+        CloudDevice(file:"TouchOTP-1A2B3C4D.touchotp",changed:Date().addingTimeInterval(-2*86_400),name:"iPad"),
+        CloudDevice(file:"TouchOTP-9F8E7D6C.touchotp",changed:Date().addingTimeInterval(-90*86_400),name:"Mac")
+    ]
+    static func copies(_ state: SyncState) -> [DailyCopy] {
+        (0..<3).map { back in
+            let day = SyncFolder.day(Date(timeIntervalSince1970:TimeInterval(Demo.now-back*Trash.day+Trash.day/2)))      // noon, so every time zone has the same day
+            return DailyCopy(file:"TouchOTP-"+state.device.uuidString.prefix(8)+"-"+day+SyncFolder.suffix,day:day)
+        }
+    }
+    static let copied = Array(full.prefix(3))+deleted.map(\.0)
+}
+extension DemoCloud {
+    func devices(_ state: SyncState) async -> [CloudDevice] { lock.withLock { demoDevices } }
+    func remove(_ device: CloudDevice) async throws {
+        try? await Task.sleep(for:.seconds(0.3))
+        lock.withLock { demoDevices.removeAll { $0.file == device.file } }
+    }
+    func copies(_ state: SyncState) async -> [DailyCopy] { Demo.copies(state) }
+    func accounts(in copy: DailyCopy,_ state: SyncState) async throws -> [Account] {
+        guard Demo.copies(state).contains(copy) else { throw Problem(Cloud.copyUnread) }
+        return Demo.copied
+    }
+}
+extension DemoSession {
+    func devices() async -> [CloudDevice] {
+        guard let state = body.sync else { return [] }
+        let this = CloudDevice(file:SyncFolder.name(state.device),changed:nil,name:state.name ?? DeviceName.standard,isThis:true)
+        return [this]+(await cloud.devices(state))
+    }
+    func rename(_ typed: String) async throws -> [CloudDevice] {
+        guard let name = DeviceName.tidy(typed) else { throw Problem(DeviceName.problem) }
+        guard var next = body.sync else { throw Problem(CloudWords.off) }
+        next.name = name
+        var changed = body
+        changed.sync = next
+        store(changed)
+        return await devices()
+    }
+    func removeDevice(_ device: CloudDevice) async throws -> EraseCheck {
+        try await cloud.remove(device)
+        return EraseCheck()
+    }
+    func copies() async -> [DailyCopy] {
+        guard let state = body.sync else { return [] }
+        return await cloud.copies(state)
+    }
+    func accounts(in copy: DailyCopy) async throws -> [Account] {
+        guard let state = body.sync else { throw Problem(CloudWords.off) }
+        return try await cloud.accounts(in:copy,state)
+    }
 }
 #endif

@@ -66,6 +66,7 @@ struct BigPasteButton: View {
 
 // Beside every paste button for a password, because the copy may be on another device.
 struct PasswordField: View {
+    @Environment(\.pageLook) private var page        // on a page of Settings: white on the gray ground, with an edge
     let name: String                // "Recovery Key" or "File Password"
     @Binding var text: String
     let done: () -> Void            // Return, because the button may be behind the keyboard
@@ -86,7 +87,8 @@ struct PasswordField: View {
             .autocorrectionDisabled()
             .padding(Metrics.gap)
             .frame(minHeight:Metrics.button)
-            .background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous))
+            .background(page ? Theme.raised : Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous))
+            .overlay { if page { RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous).strokeBorder(Theme.hairline,lineWidth:1) } }
             .accessibilityLabel(name)
     }
 }
