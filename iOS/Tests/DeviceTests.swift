@@ -27,7 +27,7 @@ enum DeviceTests { @MainActor static func run() async {
         }
         try expect(pad.filter { $0.contains("iPad") }.count >= 12,"too few name the iPad, so this proves little: \(pad.filter { $0.contains("iPad") }.count)")
         // What a person reads on the iPhone is what it was before there was an iPad app.
-        try expect(LockProblem.newFace.words("Face ID")! == ("Face ID changed on this iPhone","Enter your TouchOTP Recovery Key once. Your Mac shows it in TouchOTP → Settings → Show Recovery Key. An iOS update can also cause this."),"the iPhone's words changed")
+        try expect(LockProblem.newFace.words("Face ID")! == ("Face ID changed on this iPhone","Enter your TouchOTP Recovery Key once. Your Mac shows it in TouchOTP → Settings → Recovery Key → Show Recovery Key. An iOS update can also cause this."),"the iPhone's words changed")
         try expect(LockProblem.turnedOff.words("Face ID")! == ("Face ID is off for TouchOTP","Turn it on in Settings → Apps → TouchOTP."),"the iPhone's words changed")
         try expect(Device.name == "iPhone","a test left the iPad on")
     }
