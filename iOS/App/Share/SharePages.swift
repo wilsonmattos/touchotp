@@ -50,16 +50,38 @@ private struct Ends: View {
     }
 }
 
-// A card that came as a file: the 6 words, read on a call, and the answer They Match or They Differ.
+// A card that came as a file: the 6 words, read on a call, and the answer They Match or They Differ. A card that may be
+// answered offers Send Your Card Back, and then the words come from both cards. A reply to one of the owner's own cards
+// shows the words of both too.
 struct CardCheckView: View {
     @Environment(AppModel.self) private var model
     @State private var name = ""
     private var desk: PeopleDesk { model.people }
+    private var note: String {
+        guard let card = desk.checking else { return PeopleWords.wordsNote }
+        if desk.isReply { return PeopleWords.replyNote(card.name) }
+        if desk.replyCard != nil { return PeopleWords.sentBackNote(card.name) }
+        return PeopleWords.wordsNote
+    }
     var body: some View {
         FullPage("Check the 6 Words") {
-            Text(PeopleWords.wordsNote).pageWords()
+            Text(note).pageWords()
             if let card = desk.checking {
                 Text("The card of \(card.name)").font(.title2.bold()).fixedSize(horizontal:false,vertical:true)
+                Text(PeopleWords.fingerprint(ShareFile.fingerprint(card.signerKeys.sign))).font(.body).foregroundStyle(Theme.soft).fixedSize(horizontal:false,vertical:true)
+            }
+            // Above the words, so it is seen without scrolling.
+            if desk.canReply {
+                if desk.book.me == nil {
+                    Text(PeopleWords.needName).font(.body).foregroundStyle(Theme.soft).fixedSize(horizontal:false,vertical:true)
+                } else {
+                    BigButton(PeopleWords.sendBack,symbol:"paperplane",kind:.plain,busy:desk.working) { Task { await model.sendCardBack() } }
+                        .disabled(desk.checkWords.isEmpty)      // after the card's own words are found, never before
+                    Text(PeopleWords.backNote).font(.body).foregroundStyle(Theme.soft).fixedSize(horizontal:false,vertical:true)
+                }
+            }
+            if desk.replyCard != nil {
+                BigButton("Send Again",symbol:"square.and.arrow.up",kind:.plain) { model.sendReplyAgain() }
             }
             WordsCard(words:desk.checkWords)
             // The owner's own label, prefilled from the card.
@@ -82,16 +104,18 @@ struct CardCheckView: View {
             BigButton("They Match",symbol:"checkmark",busy:desk.working) { Task { await model.cardWordsMatch(true,name:name) } }
                 .disabled(desk.checkWords.isEmpty || ShareRules.tidy(name) == nil)
         }
+        .background { FileSheet(file:desk.cardFile) { activity,completed in if completed || !activity { model.endCardFile() } } }
         .onChange(of:desk.checking?.name,initial:true) { _,given in if let given, name.isEmpty { name = given } }
     }
 }
 
-// A share that opened here: what it is and who sent it, with the code covered until it is added.
+// A share that opened here: what it is and who sent it, with the code covered until it is added. From someone new, the page
+// then offers "Add <name> to People".
 struct ReceivedView: View {
     @Environment(AppModel.self) private var model
     private var desk: PeopleDesk { model.people }
     var body: some View {
-        FullPage("Shared With You") {
+        FullPage(desk.added ? "Account Added" : "Shared With You") {
             if let got = desk.received {
                 HStack(spacing:14) {
                     AccountIcon(got.account,size:56)
@@ -101,23 +125,35 @@ struct ReceivedView: View {
                     }
                     .fixedSize(horizontal:false,vertical:true)
                     Spacer(minLength:0)
+                    if desk.added { Image(systemName:"checkmark.circle.fill").font(.title2).foregroundStyle(Theme.tint).accessibilityLabel("Added") }
                 }
                 .padding(16).slab()
                 .accessibilityElement(children:.combine)
-                VStack(alignment:.leading,spacing:0) {
-                    row("From",got.sender)
-                    Hairline().padding(.leading,16)
-                    row("Code","••• •••")
-                        .accessibilityLabel("Code hidden until you add it")
+                if desk.added, let card = got.card {
+                    Text(PeopleWords.addedSender(card.name)).pageWords()
+                    Text(PeopleWords.fingerprint(ShareFile.fingerprint(card.signerKeys.sign))).font(.body).foregroundStyle(Theme.soft).fixedSize(horizontal:false,vertical:true)
+                    QuietChoice("Not Now") { model.closeReceived() }
+                } else {
+                    VStack(alignment:.leading,spacing:0) {
+                        row("From",got.sender)
+                        Hairline().padding(.leading,16)
+                        row("Code","••• •••")
+                            .accessibilityLabel("Code hidden until you add it")
+                    }
+                    .slab()
+                    if !got.known { ProblemLabel(PeopleWords.unknownSender) }
+                    if case .update? = got.cardCheck { Text(PeopleWords.updatedBy(got.sender)).font(.body).foregroundStyle(Theme.soft).fixedSize(horizontal:false,vertical:true) }
+                    Text(PeopleWords.receivedNote).pageWords()
                 }
-                .slab()
-                if !got.known { ProblemLabel(PeopleWords.unknownSender) }
-                Text(PeopleWords.receivedNote).pageWords()
             }
             if let problem = desk.problem { ProblemLabel(problem) }
         } buttons: {
-            BigButton("Not Now",kind:.plain) { model.closeReceived() }.key(.cancelAction)
-            BigButton("Add Account",symbol:"plus",busy:desk.working) { Task { await model.addReceived() } }
+            if desk.added, let card = desk.received?.card {
+                BigButton(PeopleWords.addToPeople(card.name),symbol:"person.badge.plus",busy:desk.working) { Task { await model.addSenderToPeople() } }
+            } else {
+                BigButton("Not Now",kind:.plain) { model.closeReceived() }.key(.cancelAction)
+                BigButton("Add Account",symbol:"plus",busy:desk.working) { Task { await model.addReceived() } }
+            }
         }
     }
     private func row(_ name: String,_ value: String) -> some View {

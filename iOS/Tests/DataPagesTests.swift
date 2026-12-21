@@ -87,6 +87,8 @@ private final class OneVault: VaultService, @unchecked Sendable {
     let model = AppModel(Services(vault:service,cloud:phone.cloud))
     await model.start()
     await model.unlock()
+    // enter() starts the refresh in a task that has not run yet: let it start, then wait for it to finish.
+    for _ in 0..<400 where model.isOpen && !model.refreshing { await Task.yield(); try await Task.sleep(for:.milliseconds(1)) }
     for _ in 0..<400 where !model.isOpen || model.refreshing { try await Task.sleep(for:.milliseconds(5)) }
     try expect(model.isOpen,"the app did not open")
     return (model,service)
@@ -319,6 +321,7 @@ enum DataPagesTests { @MainActor static func run() async {
         vault.refuse = false
         await a.act { await model.takeBack(model.data.missing[0]) }
         try expect(vault.asked.last == "Bring back Juniper" && model.accounts.contains { $0.site == "Juniper" },"a yes did not bring Juniper back, asked \(vault.asked)")
+        await a.act { await a.vault.finishSending() }       // takeBack starts an iCloud send; it must land before the next test swaps the scratch folder
     }
     await test("T-496 a day locked with a Recovery Key this device does not have says so and changes nothing; one locked with a key it replaced opens") {
         try fresh()

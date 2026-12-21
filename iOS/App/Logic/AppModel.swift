@@ -62,7 +62,7 @@ struct Banner: Equatable, Sendable {
             }
             if sheet == nil, let link = waitingLink { waitingLink = nil; openSoon(link) }
             // A card or a share that waited for a form: its 5 minutes are running.
-            else if sheet == nil, incoming != nil { Task { try? await Task.sleep(for:.seconds(0.6)); await takeIncoming() } }
+            else if sheet == nil, !inbox.isEmpty { Task { try? await Task.sleep(for:.seconds(0.6)); await takeIncoming() } }
         }
     }
     var settingsPage: SettingsPage?                 // a page over Settings, see SettingsDesk.swift
@@ -82,7 +82,8 @@ struct Banner: Equatable, Sendable {
     let pin = PinDesk()                             // the Access PIN, see PinModel.swift
     let data = DataDesk()                           // the Devices and Daily Backups pages, see the end of this file
     let people = PeopleDesk()                       // People, Share and a share that came in, see the end of this file
-    @ObservationIgnored var incoming: Data?         // a card or share file another app handed over, until the vault is open
+    @ObservationIgnored var inbox: [Data] = []      // cards and share files another app handed over, in order, until the vault is open
+    @ObservationIgnored var handling = false        // one file is being taken: no other is, see takeIncoming
     @ObservationIgnored var shareTurn = 0           // which sealed file the 5-minute limit belongs to
     @ObservationIgnored var shareLife = Double(ShareRules.life)     // seconds; tests set a shorter one
     var hideCodes = false {                         // saved. The list shows no codes, the account pages do
@@ -317,7 +318,7 @@ struct Banner: Equatable, Sendable {
         advise()
         tell()
         Task { await refresh() }        // the accounts on this phone are already showing
-        if incoming != nil { Task { await takeIncoming() } }
+        if !inbox.isEmpty { Task { await takeIncoming() } }
     }
     // Without a vault, the first save, import or connection makes one. The form stays in
     // front meanwhile, so the phase does not change before the answer.
@@ -920,6 +921,14 @@ extension AppModel {
     }
     // The words of a card are slow on purpose, so they are found away from the screen.
     nonisolated static func words(_ card: Card) async throws -> [String] { try await Task.detached(priority:.userInitiated) { try card.words }.value }
+    // For a card from a distance: from both cards when it answers one of the owner's own, from the card alone otherwise.
+    nonisolated static func words(for card: Card,in book: SharingBook) async throws -> [String] {
+        try await Task.detached(priority:.userInitiated) { try book.words(for:card) }.value
+    }
+    // For the owner's reply to a card: from both cards.
+    nonisolated static func words(of reply: Card,answering original: Card) async throws -> [String] {
+        try await Task.detached(priority:.userInitiated) { try reply.words(answering:original) }.value
+    }
 
     // People, from Settings
     func openPeople() {
@@ -967,9 +976,9 @@ extension AppModel {
     func scanned(_ text: String) async {
         await peopleWork { turn in
             let card = try Card(text:text)
-            let (id,book,already) = try await shareStep { body,_,_,_ in
-                let known = body.sharing.check(card)
-                let (next,id) = try Sharing.add(card,proven:true,in:body)
+            let (id,book,already) = try await shareStep { body,now,_,_ in
+                let known = body.sharing.check(card,now:now)
+                let (next,id) = try Sharing.add(card,proven:true,in:body,now:now)
                 if case .same = known { return ((id,next.sharing,true),next) }
                 return ((id,next.sharing,false),next)
             }
@@ -1006,11 +1015,11 @@ extension AppModel {
     // card waits for the 6 words, read on a call.
     private func cardArrived(_ card: Card) async {
         do {
-            let (check,book) = try await shareStep { body,_,_,_ in ((body.sharing.check(card),body.sharing),body) }
+            let (check,book) = try await shareStep { body,now,_,_ in ((body.sharing.check(card,now:now),body.sharing),body) }
             switch check {
             case .same(let id): say("\(book.people[id]?.name ?? card.name) is already in People")
             case .update(let id):
-                let next = try await shareStep { body,_,_,_ in let next = try Sharing.add(card,proven:false,in:body).body; return (next.sharing,next) }
+                let next = try await shareStep { body,now,_,_ in let next = try Sharing.add(card,proven:false,in:body,now:now).body; return (next.sharing,next) }
                 people.book = next
                 say(PeopleWords.updated(next.people[id]?.name ?? card.name))
             case .words(nil):
@@ -1021,8 +1030,14 @@ extension AppModel {
                 people.clear()
                 people.book = book
                 people.checking = card
+                // A reply to one of the owner's cards shows words from both cards; any other card may be answered.
+                people.isReply = book.answered(card) != nil
+                people.canReply = book.canAnswer(card)
                 sheet = .card
-                people.checkWords = try await Self.words(card)
+                let mine = people.startWords()
+                let words = try await Self.words(for:card,in:book)
+                guard people.wordsTurn == mine, people.checking == card else { return }
+                people.checkWords = words
             }
         } catch { explain(error,"This card was not added") }
     }
@@ -1031,6 +1046,7 @@ extension AppModel {
     func cardWordsMatch(_ match: Bool,name: String? = nil) async {
         guard let card = people.checking else { return }
         guard match else {
+            endCardFile()
             sheet = nil
             people.clear()
             // After the page has gone: an alert over a page that is closing is never shown.
@@ -1041,12 +1057,35 @@ extension AppModel {
             return
         }
         await peopleWork { turn in
-            let (book,id) = try await shareStep { body,_,_,_ in let (next,id) = try Sharing.add(card,proven:true,name:name,in:body); return ((next.sharing,id),next) }
+            let (book,id) = try await shareStep { body,now,_,_ in let (next,id) = try Sharing.add(card,proven:true,name:name,in:body,now:now); return ((next.sharing,id),next) }
             guard turn == visit else { return }
+            endCardFile()
             sheet = nil
             people.clear()
             say("Added \(book.people[id]?.name ?? card.name)")
         }
+    }
+    // "Send Your Card Back": the owner's card that answers the one on the page, handed to the share sheet as a file. From then on
+    // the page shows the 6 words of both cards (reply.words(answering:)); confirming them adds the person.
+    func sendCardBack() async {
+        guard let original = people.checking, people.canReply, people.replyCard == nil else { return }
+        await peopleWork { turn in
+            let reply = try await shareStep { body,now,_,me in try Sharing.reply(to:original,in:body,me:me,now:now) }
+            let mine = people.startWords()
+            let words = try await Self.words(of:reply,answering:original)
+            guard turn == visit, people.checking == original, people.wordsTurn == mine else { return }
+            people.replyCard = reply
+            people.checkWords = words
+            people.canReply = false
+            people.cardFile = try Self.keep(reply.file,named:"\(reply.name).\(ShareRules.cardExtension)")
+        }
+    }
+    // The same reply card once more, for the share sheet (no new card, so the words stay).
+    func sendReplyAgain() {
+        guard let reply = people.replyCard, !people.working else { return }
+        endCardFile()
+        do { people.cardFile = try Self.keep(reply.file,named:"\(reply.name).\(ShareRules.cardExtension)") }
+        catch { people.problem = "Your card could not be made again. Nothing was changed." }
     }
 
     // Share, from an account's page.
@@ -1090,34 +1129,93 @@ extension AppModel {
     }
 
     // A file from another app: read at once, its copy in the app's inbox erased, and opened once the vault is open.
+    // A file tapped in Files (where iOS puts what arrives by AirDrop) is opened where it is, so it is read there through
+    // a file coordinator, off the main thread because one in iCloud Drive may still have to download, and left in place.
     func receive(_ url: URL) {
+        guard !Self.ours(url) else {
+            let read = try? Self.readShare(url)
+            Self.erase(url)
+            take(read)
+            return
+        }
+        Task {
+            let read = try? await Task.detached(priority:.userInitiated) { try AppModel.readInPlace(url) }.value
+            take(read)
+        }
+    }
+    nonisolated private static func readInPlace(_ url: URL) throws -> Data {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let read = try? readLimited(url)
-        if Self.ours(url) { Self.erase(url) }
+        // Too large is known from the size, so a big file in iCloud Drive is refused before it is downloaded.
+        _ = try shareSize(url)
+        var coordination: NSError?, result: Result<Data,Error> = .failure(Problem("This file could not be read."))
+        NSFileCoordinator(filePresenter:nil).coordinate(readingItemAt:url,options:.withoutChanges,error:&coordination) { at in
+            result = Result { try readShare(at) }
+        }
+        if let coordination { throw coordination }
+        return try result.get()
+    }
+    // A card or a share is a few kilobytes: ShareRules.fileLimit, not the 48 MiB of a backup.
+    nonisolated private static func shareSize(_ url: URL) throws -> Int {
+        let values = try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey])
+        guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= ShareRules.fileLimit else { throw Problem("This file is not a card or a share.") }
+        return size
+    }
+    nonisolated static func readShare(_ url: URL) throws -> Data {
+        _ = try shareSize(url)
+        let f = try FileHandle(forReadingFrom:url)
+        defer { try? f.close() }
+        let bytes = try f.read(upToCount:ShareRules.fileLimit+1) ?? Data()
+        guard !bytes.isEmpty, bytes.count <= ShareRules.fileLimit else { throw Problem("This file is not a card or a share.") }
+        return bytes
+    }
+    // A second file that arrives while one waits goes behind it, never over it (at most 4 wait).
+    private func take(_ read: Data?) {
         guard let read, read.count <= ShareRules.fileLimit else {
             notice = Notice(title:"This file could not be opened",text:"TouchOTP could not read it. Nothing was changed.")
             return
         }
-        incoming = read
+        guard inbox.count < 4 else {
+            notice = Notice(title:"Too many files at once",text:"Open the files that are waiting first, then send this one again.")
+            return
+        }
+        inbox.append(read)
         if isOpen { Task { await takeIncoming() } }
     }
+    // One file at a time: `handling` is held from taking a file until its page (or banner or notice) is up, and a page of an
+    // earlier file that is still in front keeps the next one waiting in the inbox. It is taken when that page closes
+    // (sheet.didSet) or the work ends (openNext), so no file is dropped and none replaces another.
     func takeIncoming() async {
-        guard isOpen, let file = incoming else { return }
-        incoming = nil
+        guard isOpen, !handling, !inbox.isEmpty else { return }
+        if sheet == .received || sheet == .card { return }
+        handling = true
+        defer { handling = false; openNext() }
+        let file = inbox.removeFirst()
         // A page that would lose what was typed stays; the file waits for it.
         if sheet != nil {
-            if holdsWork { incoming = file; notice = Notice(title:"Finish this page first",text:"TouchOTP opens the file after that."); return }
+            if holdsWork { inbox.insert(file,at:0); notice = Notice(title:"Finish this page first",text:"TouchOTP opens the file after that."); return }
             sheet = nil
             try? await Task.sleep(for:.seconds(0.6))
-            guard isOpen else { incoming = file; return }
+            guard isOpen else { inbox.insert(file,at:0); return }
         }
         if ShareFile.isCard(file) {
             do { await cardArrived(try Card(file:file)) } catch { explain(error,"This card was not added") }
-            return
+        } else {
+            await shareArrived(file)
         }
+    }
+    // A file that left no page behind does not hold the ones after it.
+    private func openNext() {
+        if sheet == nil, !inbox.isEmpty { Task { try? await Task.sleep(for:.seconds(0.6)); await takeIncoming() } }
+    }
+    // A share: opened with the vault, so a card signed by a key already trusted for that person updates them at once, with the
+    // owner's label kept (Sharing.open). Any other card only offers "Add <name> to People", through the 6 words.
+    private func shareArrived(_ file: Data) async {
         do {
-            let received = try await shareStep { body,now,_,me in (try ShareFile.open(file,me:me,book:body.sharing,now:now),body) }
+            let received = try await shareStep { body,now,_,me in
+                let (got,next) = try Sharing.open(file,in:body,me:me,now:now)
+                return (got,next)
+            }
             people.clear()
             people.received = received
             sheet = .received
@@ -1128,20 +1226,36 @@ extension AppModel {
         } catch { explain(error,"This share did not open") }
     }
     func addReceived() async {
-        guard let received = people.received else { return }
+        guard let received = people.received, !people.added else { return }
         await peopleWork { turn in
             let session = try openSession()
             try await change(session) { s in
                 try await s.sharing { body,now,first,_ in let next = try Sharing.take(received,into:body,now:now,from:first); return (next.accounts,next) }
             }
             guard turn == visit else { return }
-            sheet = nil
-            people.clear()
             say("Added \(received.account.site)")
             fetchIcon(received.account)
+            // From someone new, the page stays and offers their card (Add <name> to People).
+            if received.offersPerson { people.added = true; return }
+            sheet = nil
+            people.clear()
         }
     }
     func closeReceived() { sheet = nil; people.clear() }
+    // "Add <name> to People": the sender's card goes the same way as one that came as a file, through the 6 words, and may
+    // be answered with the owner's own card.
+    func addSenderToPeople() async {
+        guard people.added, let card = people.received?.card else { return }
+        let turn = visit
+        guard !handling else { return }
+        handling = true                 // no waiting file takes the page between the two
+        defer { handling = false; openNext() }
+        sheet = nil
+        people.clear()
+        try? await Task.sleep(for:.seconds(0.6))
+        guard turn == visit, isOpen else { return }
+        await cardArrived(card)
+    }
 
     // Files made here for the share sheet: in this app's own temporary folder, readable only while the device is unlocked.
     static var outbox: URL { URL.temporaryDirectory.appendingPathComponent("Sharing",isDirectory:true) }

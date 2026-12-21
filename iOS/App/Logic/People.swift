@@ -28,10 +28,20 @@ enum PeopleStep: Equatable, Sendable {
     var sharingFor: String?                 // to whom, for the words of the page
     var received: ReceivedShare?            // a share that opened here, shown before it is added
     var removing: Person?                   // the question "Remove …?" is on the page
+    var canReply = false                    // the card that waits for the 6 words may be answered with the owner's own card
+    var isReply = false                     // it answers one of the owner's own cards: its words come from both cards
+    var replyCard: Card?                    // the owner's card that was sent back; the words on the page are from both cards
+    var added = false                       // the account of the share that came in is added; the page offers its sender
     var working = false
     var problem: String?
+    // Only the newest derivation of the 6 words may set them: a slower earlier one (the card's own words, or those of a page
+    // that has closed) finds a later number and is dropped.
+    private(set) var wordsTurn = 0
+    func startWords() -> Int { wordsTurn += 1; return wordsTurn }
     func clear() {
         (book,step,then,renameFirst,card,cardWords,checkWords,cardFile,checking,sharingFor,received,removing,working,problem) = (SharingBook(),.list,nil,false,nil,[],[],nil,nil,nil,nil,nil,false,nil)
+        (canReply,isReply,replyCard,added) = (false,false,nil,false)
+        wordsTurn += 1
     }
 }
 
@@ -56,4 +66,31 @@ enum PeopleWords {
     static let receivedNote = "The code shows once you add it. The account is new in your list; nothing else changes."
     static let unknownSender = "This sender is not in your People. Add it only if you expected it."
     static let ownCard = "This is your own card. Show it to the person you want to share with."
+    // A share from someone new, and a card that came from a distance (2.7.1).
+    static func addToPeople(_ name: String) -> String { "Add \(name) to People" }
+    static func addedSender(_ name: String) -> String {
+        "\(name) sent this. Add \(name) to People to share accounts with them. You read 6 words together on a call, and it takes a minute."
+    }
+    static func fingerprint(_ key: String) -> String { "Their card is signed with key \(key). Anyone can pick a name, so check the 6 words with them." }
+    static func updatedBy(_ name: String) -> String { "\(name) sent a newer card, so TouchOTP updated it. The name you gave them stays." }
+    static let sendBack = "Send Your Card Back"
+    static let backNote = "Want them to add you too? Send your card back. Then the 6 words come from both cards, and one call checks you both."
+    static let needName = "To send your card back, first choose your name: Settings, People, Your Name."
+    static func sentBackNote(_ name: String) -> String {
+        "Your card is on its way to \(name). When they open it, they see the same 6 words. Call them and read these. Add them only if every word is the same."
+    }
+    static func replyNote(_ name: String) -> String {
+        "\(name) sent their card back to you. Call them and read these 6 words. Add them only if every word is the same. They add you when their words match too."
+    }
+}
+
+extension ReceivedShare {
+    // After the account is added, the page offers "Add <name> to People" for the sender's card: a new person, or a card older than
+    // the one kept for a trusted person (that one needs the 6 words, as a card that came as a file).
+    var offersPerson: Bool {
+        guard card != nil else { return false }
+        if offersAdd { return true }
+        if case .words(.some)? = cardCheck { return true }
+        return false
+    }
 }

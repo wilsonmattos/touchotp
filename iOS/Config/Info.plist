@@ -34,7 +34,7 @@
 <key>LSHandlerRank</key><string>Owner</string>
 <key>LSItemContentTypes</key><array><string>com.rapidcrush.touchotp.card</string></array>
 </dict></array>
-<key>LSSupportsOpeningDocumentsInPlace</key><false/>
+<key>LSSupportsOpeningDocumentsInPlace</key><true/>
 <key>UTExportedTypeDeclarations</key><array><dict>
 <key>UTTypeIdentifier</key><string>com.rapidcrush.touchotp.share</string>
 <key>UTTypeDescription</key><string>TouchOTP Shared Account</string>
