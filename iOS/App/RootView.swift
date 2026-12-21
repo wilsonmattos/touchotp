@@ -78,6 +78,11 @@ struct RootView: View {
         guard !shownDemo, let screen = Demo.screen, model.phase == .open || model.phase == .welcome else { return }
         shownDemo = true
         if let link = Demo.link { model.openLink(link); return }
+        if screen == .coveredShare {
+            // As on a phone with a Dynamic Island: the scene stays inactive for a while after the Face ID yes.
+            model.moved(to:.inactive)
+            Task { try? await Task.sleep(for:.seconds(3)); model.moved(to:.active) }
+        }
         if let file = DemoSharing.incoming ?? DemoSharing.file(for:screen) { model.receive(file); await DemoSharing.after(screen,model); return }
         let first = model.results.first
         switch screen {
@@ -102,7 +107,7 @@ struct RootView: View {
                 if let person = model.people.book.list.first { await model.share(first.id,with:person) }
             }
         case .openingFile: model.reading = 1; model.settleOpening()        // a file that never arrives: the plain screen stays
-        case .cardWords, .received, .shareEnded, .shareOther, .cardUpdated, .strangerShare, .shareAdded, .vouchedShare, .cardSent, .replyWords: break        // see DemoSharing.file
+        case .cardWords, .received, .shareEnded, .shareOther, .cardUpdated, .strangerShare, .shareAdded, .coveredShare, .vouchedShare, .cardSent, .replyWords: break        // see DemoSharing.file
         case .pinSetup: model.pin.offering = true; model.sheet = .pin
         }
     }

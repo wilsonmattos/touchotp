@@ -195,12 +195,12 @@ Words you type with spaces between them must all match, so `work laptop` finds a
 
 Choose an account to see its code and everything you can do with it:
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/account-dark.png"><img src="Design/screenshots/account.png" width="640" alt="An account page with its code, Edit, Show setup QR, Share and Delete"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/account-dark.png"><img src="Design/screenshots/account.png" width="640" alt="An account page with its code, Edit, Show setup QR, Share via TouchOTP and Delete"></picture>
 
 - **Copy code** copies it, like Return, and closes the vault.
 - **Edit…** changes its name, address, tags or notes.
 - **Show setup QR…** displays the QR code to add this account to your phone.
-- **Share…** sends this account to someone in your People, see [Share an account](#share-an-account-with-a-person).
+- **Share via TouchOTP** sends this account to someone in your People, see [Share an account](#share-an-account-with-a-person).
 - **Delete…** asks first, then moves it to TouchOTP's own [Trash](#the-trash). This does not turn off two-factor sign-in on the website, so do that first or you may be locked out.
 
 **To change an account's key,** for example after resetting it on the website, add the new QR code as a new account, sign in with it, and then delete the old one.
@@ -435,7 +435,7 @@ The name in People is your own name for that person. It starts as the name on th
 
 When the person gets a new phone, their old device signs a new card that includes it, and TouchOTP updates them without the 6 words. If they lost all their devices, add them again, with the 6 words or nearby. People are the same on all your devices through iCloud, encrypted like your accounts.
 
-**Share an account.** Open the account, choose **Share** and pick the person. TouchOTP seals the account for each of their devices and hands the file to the share sheet, named **TouchOTP Share** so the site shows in no preview. It carries the site, the username, the address, the setup key with its settings and the icon. Notes and tags stay with you.
+**Share an account.** Open the account, choose **Share via TouchOTP** and pick the person. TouchOTP seals the account for each of their devices and hands the file to the share sheet, named **TouchOTP Share** so the site shows in no preview. It carries the site, the username, the address, the setup key with its settings and the icon. Notes and tags stay with you.
 
 **Every share carries your card.** If the person already trusts you, opening the share updates your entry quietly and the name they gave you stays. If they do not, the share still opens, but it never adds you to their People. You could not read them the 6 words from a share, so a card inside a file proves nothing about who sent it. New people are added only from their card or their QR code. After you reinstall TouchOTP or choose Start Again, your contacts see that device's card as new and check the 6 words once.
 

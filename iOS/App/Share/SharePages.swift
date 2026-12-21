@@ -8,7 +8,7 @@ struct ShareView: View {
     private var desk: PeopleDesk { model.people }
     var body: some View {
         let site = model.account(id)?.site ?? "Account"
-        FullPage(desk.outgoing == nil ? "Share \(site)" : "Send \(site)") {
+        FullPage(desk.outgoing == nil ? "Share via TouchOTP" : "Send \(site)") {
             if let to = desk.sharingFor, desk.outgoing != nil {
                 Text(PeopleWords.shareNote(to)).pageWords()
                 Ends(seconds:Int(model.shareLife))

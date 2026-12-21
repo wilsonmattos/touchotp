@@ -61,7 +61,7 @@ enum DemoSharing {
         case .shareEnded: return file("ended")
         case .shareOther: return file("other")
         case .cardUpdated: return file("update")
-        case .strangerShare, .shareAdded: return file("stranger")
+        case .strangerShare, .shareAdded, .coveredShare: return file("stranger")
         case .vouchedShare: return file("vouched")
         case .cardSent: return file("card")
         case .replyWords: return file("reply")

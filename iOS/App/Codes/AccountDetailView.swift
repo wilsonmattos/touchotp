@@ -59,7 +59,7 @@ struct AccountDetailView: View {
             facts(account)
             BigButton("Edit",symbol:"pencil",kind:.plain) { model.sheet = .edit(id) }
             BigButton("Show setup QR",symbol:"qrcode",kind:.plain) { askedToShow = true }
-            if model.canShare { BigButton("Share",symbol:"person.2",kind:.plain) { model.startShare(account) } }
+            if model.canShare { BigButton("Share via TouchOTP",symbol:"person.line.dotted.person",kind:.plain) { model.startShare(account) } }
             // Far from everything used often.
             BigButton("Delete account",symbol:"trash",kind:.plain,busy:removing) { askedToRemove = true }
                 .padding(.top,56)

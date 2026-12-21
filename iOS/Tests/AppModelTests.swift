@@ -192,6 +192,14 @@ enum AppModelTests { @MainActor static func run() async {
         try await settle()
         try expect(m.phase == .locked(nil) && s.opened == 1,"unlocked by itself")
     }
+    await test("T-552 the account action is named Share via TouchOTP, with the two-people symbol, and no other label calls it Share") {
+        let repo = ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? FileManager.default.currentDirectoryPath
+        func source(_ path: String) throws -> String { try String(contentsOf:URL(fileURLWithPath:repo+"/iOS/App/"+path),encoding:.utf8) }
+        let detail = try source("Codes/AccountDetailView.swift"), pages = try source("Share/SharePages.swift")
+        try expect(detail.contains("BigButton(\"Share via TouchOTP\",symbol:\"person.line.dotted.person\""),"the account page lacks the new button")
+        try expect(!detail.contains("BigButton(\"Share\"") && !detail.contains("person.2"),"the account page still has the old label or symbol")
+        try expect(!pages.contains("\"Share \\(site)\"") && pages.contains("Share via TouchOTP"),"the share page's heading repeats the old name")
+    }
     await test("T-550 Settings has no Lock Now: leaving the app locks it") {
         let repo = ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? FileManager.default.currentDirectoryPath
         let settings = try String(contentsOf:URL(fileURLWithPath:repo+"/iOS/App/Setup/SettingsView.swift"),encoding:.utf8)

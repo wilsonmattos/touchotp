@@ -143,6 +143,14 @@ struct Banner: Equatable, Sendable {
         let step = policy.moved(to:scene,isOpen:isOpen,now:now())
         covered = policy.covered
         follow(step)
+        if !covered { takeWaitingFile() }
+    }
+    // The cover has cleared (the scene is active again after Face ID): a card or share that waited is taken now, so its page
+    // or the reading screen is the first thing in front. Safe to call at any time: it does nothing when no file waits, when
+    // one is being taken, or when a page is up (that page's closing takes the next file).
+    func takeWaitingFile() {
+        guard isOpen, !covered, !handling, sheet == nil, !inbox.isEmpty else { return }
+        Task { await takeIncoming() }
     }
     func touched() { policy.touched(now()) }
     func tick() {                                           // every few seconds while in front

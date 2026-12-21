@@ -356,6 +356,37 @@ enum VaultTests { @MainActor static func run() async {
         await late.takeIncoming()
         try expect(late.sheet == .received && !late.opensFile,"the page did not follow the plain screen")
         _ = sawReading
+        // The scene is still inactive after the yes (a Dynamic Island iPhone for a while): the cover hides everything, the page is
+        // made behind it at once and is the first thing there when the cover clears, never the codes.
+        let cov = AppModel(Services(vault:phone.real(phone.cloud,share:DemoSharing.this),cloud:phone.cloud))
+        cov.inbox = [file]
+        await cov.start()
+        cov.moved(to:.active); cov.moved(to:.inactive)
+        for _ in 0..<1000 where !cov.isOpen { try await Task.sleep(for:.milliseconds(2)) }
+        try expect(cov.isOpen && cov.covered,"not unlocked under the cover")
+        for _ in 0..<2500 where cov.sheet != .received {
+            if cov.sheet == nil && !cov.opensFile { throw Failed(message:"the codes were in front under the cover") }
+            try await Task.sleep(for:.milliseconds(1))
+        }
+        try expect(cov.sheet == .received && cov.covered,"the page waited for the cover: \(String(describing:cov.sheet))")
+        cov.moved(to:.active)
+        try await Task.sleep(for:.milliseconds(100))
+        try expect(!cov.covered && cov.sheet == .received && !cov.opensFile,"the cover clearing changed the page")
+        cov.takeWaitingFile()           // nothing waits and a page is up: no effect
+        try await Task.sleep(for:.milliseconds(50))
+        try expect(cov.sheet == .received && cov.notice == nil,"takeWaitingFile disturbed a page")
+        // A file that waited under the cover (taken by nobody yet) is taken when the cover clears.
+        let held = AppModel(Services(vault:phone.real(phone.cloud,share:DemoSharing.this),cloud:phone.cloud))
+        await held.start()
+        held.moved(to:.active)
+        for _ in 0..<1000 where !held.isOpen { try await Task.sleep(for:.milliseconds(2)) }
+        held.moved(to:.inactive)
+        held.inbox = [file]
+        held.settleOpening()
+        try expect(held.opensFile && held.sheet == nil,"no reading screen for the file that waits under the cover")
+        held.moved(to:.active)
+        for _ in 0..<1000 where held.sheet != .received { try await Task.sleep(for:.milliseconds(2)) }
+        try expect(held.sheet == .received && !held.opensFile,"the waiting file was not taken when the cover cleared")
     }
     // The phone locks while iCloud is answering, and is back a second later.
     await test("T-43 an earlier visit cannot spoil the next one") {
