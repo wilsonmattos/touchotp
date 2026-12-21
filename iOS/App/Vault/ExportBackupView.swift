@@ -12,6 +12,7 @@ struct ExportBackupView: View {
     private enum Stage: Equatable { case asking, working, ready(Int), saved(Int) }
     private enum Spot { case one, two }
     @Environment(AppModel.self) private var model
+    @Environment(\.isSceneCaptured) private var recorded
     let close: () -> Void
     @FocusState private var spot: Spot?
     @State private var stage = Stage.asking
@@ -22,14 +23,24 @@ struct ExportBackupView: View {
     @State private var file: BackupFile?
     @State private var problem: String?
     private var typed: Bool { !one.isEmpty || !two.isEmpty }
+    // The screen is recorded or mirrored: the File Password stays covered and Show does nothing.
+    #if DEBUG
+    private var captured: Bool { recorded || Demo.captured }
+    #else
+    private var captured: Bool { recorded }
+    #endif
+    private var revealed: Bool { shown && !captured }
 
     var body: some View {
         FullPage(title) { content } buttons: { buttons }
-            .onChange(of:stage,initial:true) { _,now in model.holdsWork = now != .asking }
-            .onChange(of:typed) { _,typed in if stage == .asking { model.holdsWork = typed } }
+            // Work is held while a File Password is typed, in any stage, and while the file is made or waits to be saved.
+            .onChange(of:stage != .asking || typed,initial:true) { _,holds in model.holdsWork = holds }
             .onDisappear { model.holdsWork = false }
             // The app switcher must not show a File Password in the clear.
             .onChange(of:model.showsCover) { _,covered in if covered { shown = false } }
+            // Covered at once when a recording or mirroring starts, at a lock, and when the app leaves.
+            .secretScreen { shown = false }
+            .onChange(of:captured,initial:true) { _,now in if now { shown = false } }
             .fileExporter(isPresented:$exporting,document:file,contentTypes:[.touchOTPBackup],
                           defaultFilename:"TouchOTP-\(Int(Date().timeIntervalSince1970)).touchotp",onCompletion:finish,
                           onCancellation:{ exporting = false })
@@ -80,19 +91,26 @@ struct ExportBackupView: View {
             Hairline().padding(.leading,16)
             field("The same File Password again",$two,.two,last:true)
             Hairline().padding(.leading,16)
-            Button { shown.toggle() } label: {
-                Label(shown ? "Cover" : "Show",systemImage:shown ? "eye.slash" : "eye").font(.title3.weight(.semibold)).foregroundStyle(Theme.tint)
+            Button { if !captured { shown.toggle() } } label: {
+                Label(revealed ? "Cover" : "Show",systemImage:revealed ? "eye.slash" : "eye").font(.title3.weight(.semibold)).foregroundStyle(Theme.tint)
                     .frame(maxWidth:.infinity,minHeight:Metrics.button,alignment:.leading).padding(.horizontal,16).contentShape(Rectangle())
             }
             .buttonStyle(SlabRowStyle())
-            .accessibilityLabel(shown ? "Cover the File Password" : "Show the File Password")
+            .disabled(captured)
+            .opacity(captured ? 0.45 : 1)
+            .accessibilityLabel(revealed ? "Cover the File Password" : "Show the File Password")
+            if captured {
+                Text("Your screen is being recorded or shared, so the File Password stays covered.")
+                    .font(.body).foregroundStyle(Theme.soft).fixedSize(horizontal:false,vertical:true)
+                    .frame(maxWidth:.infinity,alignment:.leading).padding([.horizontal,.bottom],16)
+            }
         }
         .slab()
     }
     private func field(_ name: String,_ text: Binding<String>,_ here: Spot,last: Bool) -> some View {
         VStack(alignment:.leading,spacing:4) {
             Text(name).font(.subheadline).foregroundStyle(spot == here ? Theme.tint : Theme.soft).accessibilityHidden(true)
-            Group { if shown { TextField(name,text:text,prompt:Text("")) } else { SecureField(name,text:text,prompt:Text("")) } }
+            Group { if revealed { TextField(name,text:text,prompt:Text("")) } else { SecureField(name,text:text,prompt:Text("")) } }
                 .textFieldStyle(.plain).font(.system(.title3,design:.monospaced)).foregroundStyle(Theme.ink)
                 .keyboardType(.asciiCapable).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .focused($spot,equals:here)

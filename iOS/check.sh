@@ -204,20 +204,36 @@ SWIFT
         # With this an iPad would show the app only on the whole screen.
         if grep -q UIRequiresFullScreen "$plist"; then fail "devices: the iPad app must work beside other apps"; fi ;;
     pin)
-        # Exactly two Secure Enclave keys in the Mac and the iPhone app, both made in Sources/DeviceVault.swift:
-        # the device key with access() and the Access PIN key with pinAccess(). Comments do not count.
+        # Exactly four Secure Enclave keys in the Mac and the iPhone app, all made in Sources/DeviceVault.swift: the device
+        # key with access(), the Access PIN key with pinAccess(), and the two sharing keys with shareAccess(). Comments do not count.
         local vault=Sources/DeviceVault.swift code=() f
         while IFS= read -r f; do code+=("$f"); done < <(find Sources iOS/App -name '*.swift' | sort)
         for f in "${code[@]}"; do sed 's|//.*||' "$f" > "$work/$(echo "$f" | tr / _)"; done
         sed 's|//.*||' "$vault" > "$work/vault"
-        [ "$(cat "$work"/Sources_*.swift "$work"/iOS_App_*.swift | grep -c 'accessControl:' || true)" = 2 ] &&
-            [ "$(grep -c 'accessControl:' "$work/vault" || true)" = 2 ] &&
+        [ "$(cat "$work"/Sources_*.swift "$work"/iOS_App_*.swift | grep -c 'accessControl:' || true)" = 4 ] &&
+            [ "$(grep -c 'accessControl:' "$work/vault" || true)" = 4 ] &&
+            [ "$(grep -cF 'try SecureEnclave.P256.KeyAgreement.PrivateKey(compactRepresentable:false,accessControl:shareAccess())' "$work/vault" || true)" = 1 ] &&
+            [ "$(grep -cF 'try SecureEnclave.P256.Signing.PrivateKey(compactRepresentable:false,accessControl:shareAccess())' "$work/vault" || true)" = 1 ] &&
             [ "$(grep -cF 'SecureEnclave.P256.KeyAgreement.PrivateKey(compactRepresentable:false,accessControl:access(),authenticationContext:ctx)' "$work/vault" || true)" = 1 ] &&
             [ "$(grep -cF 'SecureEnclave.P256.KeyAgreement.PrivateKey(compactRepresentable:false,accessControl:pinAccess(),authenticationContext:ctx)' "$work/vault" || true)" = 1 ] ||
-            fail "pin: there must be exactly two Secure Enclave keys, both in $vault: one made with access() and one made with pinAccess()"
+            fail "pin: there must be exactly four Secure Enclave keys, all in $vault: one made with access(), one with pinAccess() and two with shareAccess()"
         [ "$(grep -l 'SecAccessControlCreateWithFlags' "$work"/Sources_*.swift "$work"/iOS_App_*.swift || true)" = "$work/Sources_DeviceVault.swift" ] &&
-            [ "$(grep -c 'SecAccessControlCreateWithFlags' "$work/vault" || true)" = 2 ] ||
-            fail "pin: a key's access rule is made outside $vault, or there are more than two"
+            [ "$(grep -c 'SecAccessControlCreateWithFlags' "$work/vault" || true)" = 3 ] ||
+            fail "pin: a key's access rule is made outside $vault, or there are more than three"
+        # The sharing keys: this device only, while it is unlocked, and nothing else. No face, no finger, no passcode.
+        awk '/static func shareAccess\(\)/ { on = 1 } on { print } on && /return rule/ { exit }' "$work/vault" |
+            sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep . > "$work/shareaccess" || true
+        [ "$(grep -c '^#' "$work/shareaccess" || true)" = 0 ] &&
+            [ "$(grep -c 'SecAccessControlCreateWithFlags' "$work/shareaccess" || true)" = 1 ] &&
+            grep -qxF 'guard let rule = SecAccessControlCreateWithFlags(nil,kSecAttrAccessibleWhenUnlockedThisDeviceOnly,[.privateKeyUsage],&error) else {' "$work/shareaccess" ||
+            fail "pin: the sharing keys' rule must be exactly [.privateKeyUsage] with kSecAttrAccessibleWhenUnlockedThisDeviceOnly"
+        # Their handles stay in this device's own Keychain, never synchronized.
+        local share="$work/Sources_ShareKeys.swift"
+        grep -qF 'kSecAttrService:"com.rapidcrush.touchotp.share",kSecAttrAccount:"keys",' "$share" &&
+            grep -qF 'kSecAttrSynchronizable:false,kSecUseDataProtectionKeychain:true' "$share" &&
+            grep -qF 'kSecAttrAccessible:kSecAttrAccessibleWhenUnlockedThisDeviceOnly' "$share" &&
+            [ "$(grep -c 'kSecAttrSynchronizable' "$share" || true)" = 1 ] ||
+            fail "pin: the sharing keys' Keychain item must stay on this device, never synchronized"
         # The Access PIN key: only the PIN, only while this device has a passcode, and no condition (#if) at all.
         awk '/static func pinAccess\(\)/ { on = 1 } on { print } /return rule/ { exit }' "$work/vault" |
             sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep . > "$work/pinaccess" || true

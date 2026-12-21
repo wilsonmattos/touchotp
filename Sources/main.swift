@@ -45,6 +45,18 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
     var updateItem: NSMenuItem?
     var busy = false
     // Clicking the Dock icon opens the vault.
+    // A .touchotp-card or .touchotp-share file, opened in Finder, Mail or Messages. Read at once; the file itself is left
+    // where it is. It opens in Settings after one Touch ID check (SettingsModel.receive).
+    func application(_ application: NSApplication,open urls: [URL]) {
+        guard let url = urls.first else { return }
+        let read = try? readLimited(url)
+        SettingsWindow.show()
+        guard let file = read, file.count <= ShareRules.fileLimit else {
+            SettingsWindow.model?.question = .message(title:"This file could not be opened",text:MacPeopleWords.unreadableFile)
+            return
+        }
+        SettingsWindow.model?.receive(file)
+    }
     func applicationShouldHandleReopen(_ sender: NSApplication,hasVisibleWindows: Bool) -> Bool {
         if DockIcon.shown { DispatchQueue.main.async { self.performAction(.vault,detect:false) } }
         return false
@@ -120,6 +132,7 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
             }
             busy = false
             done()
+            SettingsWindow.model?.takeWaiting()
         }
     }
     // The vault, showing the accounts for the website in front.
@@ -146,6 +159,8 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
         Task { @MainActor in
             defer {
                 self.busy = false
+                // A card or share file that came while this window was in front opens now.
+                DispatchQueue.main.async { SettingsWindow.model?.takeWaiting() }
                 if !SettingsWindow.showIfWanted() && context != nil && NSApp.isActive { previous?.activate(options:[]) }
             }
             do {

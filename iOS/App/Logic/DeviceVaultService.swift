@@ -79,6 +79,7 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
     }
     private var file: URL { folder.appendingPathComponent("vault.v1") }
     var exists: Bool { FileManager.default.fileExists(atPath:file.path) }
+    var canShare: Bool { ShareDevice.live != nil }
 
     func open(_ reason: String) async throws -> any VaultSession {
         let opener: DeviceCheck.Opener
@@ -218,7 +219,7 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
         while files.fileExists(atPath:old().path) { time += 1 }
         try files.moveItem(at:file,to:old())
         // The copy from before the last update and the deleted accounts belong to it, and the new vault has another key.
-        for (name,end) in [("vault.previous","-previous"),("trash.v1","-trash")] {
+        for (name,end) in [("vault.previous","-previous"),("trash.v1","-trash"),("people.v1","-people")] {
             let each = folder.appendingPathComponent(name)
             if files.fileExists(atPath:each.path) { try? files.moveItem(at:each,to:old(end)) }
         }

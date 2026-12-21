@@ -12,6 +12,9 @@ import UIKit
     @ObservationIgnored private var reading = ScanReading()
     @ObservationIgnored private var wanted = false
     @ObservationIgnored private var asking = false
+    @ObservationIgnored private let cards: Bool
+    // cards: looks for a person's code (People), not a setup code.
+    init(cards: Bool = false) { self.cards = cards; hint = cards ? .pointCard : .point }
 
     // On while the person can see it, and never behind the lock screen.
     func run(_ on: Bool) {
@@ -19,10 +22,16 @@ import UIKit
         wanted = on
         guard on else { device.stop(); return }
         guard restart else { return }
-        reading = ScanReading()
-        show(.point)
+        reading = ScanReading(cards:cards)
+        show(reading.rest)
         #if DEBUG
         if Demo.screen == .cameraOff { state = .refused; return }
+        // The simulator has no camera: with -scan, it "sees" a made-up person's code after a moment.
+        if cards, let seen = DemoSharing.scanned {
+            state = .missing
+            Task { try? await Task.sleep(for:.seconds(1.5)); if wanted { run(false); found(seen) } }
+            return
+        }
         #endif
         guard CameraDevice.best != nil else { state = .missing; return }
         switch AVCaptureDevice.authorizationStatus(for:.video) {

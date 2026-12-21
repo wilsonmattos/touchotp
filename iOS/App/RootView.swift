@@ -55,7 +55,7 @@ struct RootView: View {
         case .setupQR(let id): SetupQRView(id:id)
         case .restore: ImportBackupView { model.sheet = nil }
         case .trash: TrashView { model.sheet = nil }
-        case .settings, .connect, .pin, .newKey: EmptyView()        // see full
+        case .settings, .connect, .pin, .newKey, .share, .card, .received: EmptyView()        // see full
         }
     }
     @ViewBuilder private func full(_ sheet: Sheet) -> some View {
@@ -64,6 +64,9 @@ struct RootView: View {
         case .connect: ConnectView { model.sheet = nil }
         case .pin: AccessPinView(offered:true) { model.closePinOffer() }
         case .newKey: RecoveryKeyView { model.sheet = nil }.onDisappear { model.newKey = nil }
+        case .share(let id): ShareView(id:id)
+        case .card: CardCheckView()
+        case .received: ReceivedView()
         default: EmptyView()        // see page
         }
     }
@@ -74,6 +77,7 @@ struct RootView: View {
         guard !shownDemo, let screen = Demo.screen, model.phase == .open || model.phase == .welcome else { return }
         shownDemo = true
         if let link = Demo.link { model.openLink(link); return }
+        if let file = DemoSharing.incoming ?? DemoSharing.file(for:screen) { model.receive(file); return }
         let first = model.results.first
         switch screen {
         case .list, .search: break
@@ -87,6 +91,16 @@ struct RootView: View {
         case .restore where model.phase == .welcome: model.sheet = .restore
         case .settings, .settingsEnd, .devices, .dailyBackups, .password, .keyShown, .export, .exportReady, .restore, .pinOn, .erase, .newKey, .changeKey, .turnOff, .eraseRest, .restPage: model.sheet = .settings
         case .pin: break                                // the lock screen, see LockView
+        case .people, .person, .addPerson, .myCode, .scanCode, .sendCard, .yourName: model.sheet = .settings
+        case .shareAccount, .shareReady:
+            guard let first = first else { break }
+            model.path = [first.id]
+            model.startShare(first)
+            if screen == .shareReady {
+                try? await Task.sleep(for:.seconds(1.2))
+                if let person = model.people.book.list.first { await model.share(first.id,with:person) }
+            }
+        case .cardWords, .received, .shareEnded, .shareOther, .cardUpdated: break        // see DemoSharing.file
         case .pinSetup: model.pin.offering = true; model.sheet = .pin
         }
     }

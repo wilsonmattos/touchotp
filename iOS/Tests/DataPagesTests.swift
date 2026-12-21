@@ -297,6 +297,29 @@ enum DataPagesTests { @MainActor static func run() async {
         try expect(model.data.page == nil && model.data.missing.isEmpty && model.data.copies.isEmpty,"the page survived a lock")
     }
 
+    await test("T-438 bringing an account back from a daily backup asks Face ID first, and a no adds nothing") {
+        try fresh()
+        let a = try Phone("A")
+        try await a.ready(["Harbor","Juniper"])
+        let me = try a.device(), early = try a.saved().shared!
+        try Cloud.folder.keepDaily(try Backup.sealShared(early,key:SymmetricKey(data:key),salt:salt),me,day:"2026-12-01")
+        let juniper = early.accounts.first { $0.site == "Juniper" }!
+        let (model,vault) = try await app(a)
+        try await a.act { try await model.remove(juniper) }
+        await a.act { model.openDailyBackups() }
+        try await settle(model)
+        await a.act { await model.openDay(model.data.copies.first { $0.day == "2026-12-01" }!) }
+        try expect(model.data.missing.map(\.site) == ["Juniper"],"the day shows \(model.data.missing.map(\.site))")
+        vault.refuse = true
+        let asked = vault.asked.count
+        await a.act { await model.takeBack(model.data.missing[0]) }
+        try expect(vault.asked.count == asked+1,"Face ID was not asked before bringing it back")
+        try expect(!model.accounts.contains { $0.site == "Juniper" } && model.data.missing.map(\.site) == ["Juniper"],"a no brought Juniper back")
+        try expect(model.data.problem == nil,"a no shows a problem: \(String(describing:model.data.problem))")
+        vault.refuse = false
+        await a.act { await model.takeBack(model.data.missing[0]) }
+        try expect(vault.asked.last == "Bring back Juniper" && model.accounts.contains { $0.site == "Juniper" },"a yes did not bring Juniper back, asked \(vault.asked)")
+    }
     await test("T-496 a day locked with a Recovery Key this device does not have says so and changes nothing; one locked with a key it replaced opens") {
         try fresh()
         let a = try Phone("A")

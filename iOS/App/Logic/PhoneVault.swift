@@ -22,7 +22,8 @@ actor PhoneVault: VaultSession {
     #endif
     private let file: URL, envelope: DeviceFile, key: SymmetricKey, cloud: any CloudService
     private let iCloudHas: @Sendable (VaultBody) -> Bool
-    private let clock: @Sendable () -> Int      // seconds since 1970. It decides only about the trash
+    private let clock: @Sendable () -> Int      // seconds since 1970. It decides about the trash and the deadline of a share
+    private let share: ShareDevice?             // this device's sharing keys. nil: no sharing here
     private var body: VaultBody
     private var moved: [TrashItem] = []         // see taken()
     private var disk: Data?
@@ -31,11 +32,20 @@ actor PhoneVault: VaultSession {
     private var retired = false
     // Tests pass a random key and any envelope. The app passes what DeviceVault.open returned.
     init(file: URL,envelope: DeviceFile,key: SymmetricKey,disk: Data?,cloud: any CloudService,after earlier: Task<Void,Never>? = nil,
-         clock: @escaping @Sendable () -> Int = { Trash.now },iCloudHas: @escaping @Sendable (VaultBody) -> Bool = { Cloud.holds($0) }) throws {
+         clock: @escaping @Sendable () -> Int = { Trash.now },iCloudHas: @escaping @Sendable (VaultBody) -> Bool = { Cloud.holds($0) },share: ShareDevice? = ShareDevice.live) throws {
         try offMain()
         body = disk == nil ? VaultBody(accounts:[],sync:nil) : try DeviceVault.read(file,envelope:envelope,key:key)
         self.file = file; self.envelope = envelope; self.key = key; self.disk = disk; self.cloud = cloud
-        self.earlier = earlier; self.clock = clock; self.iCloudHas = iCloudHas
+        self.earlier = earlier; self.clock = clock; self.iCloudHas = iCloudHas; self.share = share
+    }
+
+    // Sharing. The clock is the device's own: a share's deadline is judged by it, with the slack in ShareRules.
+    func sharing<T: Sendable>(_ work: @escaping @Sendable (VaultBody,Int,Int,ShareDevice) throws -> (T,VaultBody)) async throws -> T {
+        guard let share else { throw Problem(PeopleWords.unavailable) }
+        try offMain()
+        let (answer,next) = try work(body,clock(),2,share)
+        _ = try put(next)
+        return answer
     }
 
     func accounts() -> [Account] { body.accounts }
@@ -104,6 +114,8 @@ actor PhoneVault: VaultSession {
             return body.accounts
         }
         if !status.on { await cloud.connected(before) }     // or halfway through connecting
+        // This device's sharing keys go into its own iCloud file once they exist, under the name it has now.
+        if let share, !retired, let adopted = try? Sharing.adopt(body,me:share,create:false), adopted != body { try? store(adopted) }
         // The iCloud copy was deleted elsewhere. Every account and the Trash stay, nothing is written there,
         // and iCloud is turned off here, so that the person decides whether a new iCloud copy begins.
         if await cloud.copyGone(before) {

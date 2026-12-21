@@ -54,6 +54,7 @@ enum SettingsPageKind: Equatable {
     case importFile
     case devices                                // DataWindows.swift
     case dailyBackups
+    case people                                 // PeopleWindows.swift, with its own steps
 }
 
 // The questions over a page, with the dimmed page below them.
@@ -61,6 +62,7 @@ enum SettingsQuestion: Equatable {
     case turnOffCloud, turnOffPin, changeKey, startOver, deleteRest, eraseNow
     case removeDevice(CloudDevice)
     case removeDevicePage(CloudDevice)          // Remove on the Devices page
+    case removePerson(UUID,String)              // Remove on a person's page, with their name
     case message(title: String,text: String)
 }
 
@@ -80,6 +82,9 @@ enum SettingsQuestion: Equatable {
     @Published var problem: String?
     @Published var note: String?                // a quiet line on the page in front, such as "Copied."
     @Published private(set) var working = false
+    // Counts the moments that end what Settings shows: the screen going away (screenGone) and the window closing (closed).
+    // A step that asked Touch ID publishes its result only if no such moment came in between (act).
+    private(set) var visit = 0
     // macOS owns this setting, so always read it back instead of storing a copy.
     @Published private(set) var login = false
     @Published private(set) var loginNote = ""
@@ -140,6 +145,8 @@ enum SettingsQuestion: Equatable {
     @Published private(set) var erase: EraseModel?
     @Published var devicesPage: DevicesModel?
     @Published var backupsPage: BackupsModel?
+    @Published var peoplePage: PeopleModel?
+    var waiting: Data?                          // a card or share file that came while another window was in front
     // A day of Daily Backups shows account names, so the page goes as the Trash window does: after two minutes,
     // when another app comes to the front, or when the screen goes away.
     static let backupsLifetime: TimeInterval = 120
@@ -166,9 +173,17 @@ enum SettingsQuestion: Equatable {
         menu?.busy = true
         problem = nil
         note = nil
+        let mine = visit
         Task { @MainActor in
-            do { try await onRunLoop(body) }
-            catch { if !isCancellation(error) { problem = error.localizedDescription } }
+            do {
+                try await onRunLoop {
+                    try body()
+                    // The screen went away or Settings closed while this step waited for Touch ID or a file: whatever
+                    // it would show (a key, a page holding an open vault, a share) goes before it is ever drawn.
+                    if self.visit != mine { self.dropAfterEnd() }
+                }
+            }
+            catch { if !isCancellation(error) && visit == mine { problem = error.localizedDescription } }
             working = false
             menu?.busy = false
             refreshCloud(); refreshPin()
@@ -189,6 +204,7 @@ enum SettingsQuestion: Equatable {
         case .setPin(let changing)?: page = changing ? .pin : nil
         case .devices? where devicesPage?.renaming == true: devicesPage?.cancelRename()
         case .dailyBackups? where backupsPage?.day != nil: backupsPage?.back()
+        case .people? where peoplePage?.back() == true: break
         case .some: page = nil
         case nil: SettingsWindow.window?.close()
         }
@@ -206,6 +222,7 @@ enum SettingsQuestion: Equatable {
         if page != .erase { erase = nil }
         if page != .devices { devicesPage = nil }
         if page != .dailyBackups { backupsPage = nil }
+        if page != .people { peoplePage?.leave(); peoplePage = nil }
         backupsTimer?.invalidate(); backupsTimer = nil
         if page == .dailyBackups {
             let timer = Timer(timeInterval:Self.backupsLifetime,repeats:false) { [weak self] _ in
@@ -218,17 +235,64 @@ enum SettingsQuestion: Equatable {
         if page == .connect { lookInCloud() }
     }
     func closed() {
+        visit += 1
         stopRecording()
         question = nil
         page = nil
     }
     // Sleep, the screen lock or the screen saver: the key is covered again and nothing typed stays.
     private func screenGone() {
+        visit += 1
         shownKey = nil
         if case .recoveryKey(new:true)? = page { page = .recoveryKey(new:false) }
         pinOne = ""; pinTwo = ""; typedKey = ""; fileOne = ""; fileTwo = ""
         leaveBackups()
+        // A page that holds an open vault closes, so its next step asks Touch ID again: People (also a card file being sent or
+        // a share not yet added), an import waiting for its confirmation, Delete the iCloud Copy and Devices.
+        if [.people,.importFile,.erase,.devices].contains(page) { question = nil; page = nil }
+        importStep = .choose; importData = nil; importSession = nil; importMerged = nil
     }
+    // A .touchotp-card or .touchotp-share file opened in Finder, Mail or Messages. One Touch ID check, then the 4 words
+    // of a card, or what a share holds before it is added. Another window in front: it waits for that one to close.
+    func receive(_ file: Data) {
+        guard (NSApp.delegate as? MenuController)?.busy != true, !working else { waiting = file; return }
+        waiting = nil
+        let card = ShareFile.isCard(file)
+        act {
+            let read: Card?
+            do { read = card ? try Card(file:file) : nil } catch {
+                self.question = .message(title:"This card was not added",text:error.localizedDescription)
+                return
+            }
+            guard card || ShareFile.isShare(file) else {
+                let words = ShareRefusal.notShare.words()
+                self.question = .message(title:words.title,text:words.text)
+                return
+            }
+            let model = PeopleModel(try Session(reason:card ? "add a person" : "open a share"),settings:self)
+            self.page = .people
+            self.peoplePage = model
+            if let read = read {
+                model.arrived(read)
+                if let problem = model.problem { self.page = nil; self.question = .message(title:"This card was not added",text:problem) }
+            } else if !model.open(file) { self.page = nil }
+        }
+    }
+    // What a step finished after the screen went away or the window closed: covered, closed and forgotten, as screenGone()
+    // and closed() leave things. A closed window opens no page again.
+    private func dropAfterEnd() {
+        shownKey = nil
+        pinOne = ""; pinTwo = ""; typedKey = ""; fileOne = ""; fileTwo = ""
+        importStep = .choose; importData = nil; importSession = nil; importMerged = nil
+        question = nil
+        if SettingsWindow.window?.isVisible != true { page = nil; return }
+        switch page {
+        case .recoveryKey(new:true)?: page = .recoveryKey(new:false)
+        case .people?, .importFile?, .erase?, .devices?, .dailyBackups?: page = nil
+        default: break
+        }
+    }
+    func takeWaiting() { if let file = waiting { receive(file) } }
     // Another app came to the front: the account names of Daily Backups go, as the Trash window's do.
     func leaveBackups() {
         if page == .dailyBackups { question = nil; page = nil }
@@ -317,10 +381,13 @@ enum SettingsQuestion: Equatable {
             ScrollView {
                 VStack(alignment:.leading,spacing:0) {
                     Text("Settings").font(.system(size:28,weight:.bold)).foregroundColor(Paper.ink).accessibilityAddTraits(.isHeader).padding(.top,8)
+                    // What went wrong on the way to a page, such as Touch ID or a vault that is still empty.
+                    if let problem = model.problem { ProblemLabel(problem).padding(.top,12) }
                     lookGroup
                     if PinSettings.available { unlockGroup }
                     cloudGroup
                     backupGroup
+                    if ShareDevice.live != nil { sharingGroup }
                     macGroup
                     if let updater = Updates.updater { updatesGroup(updater) }
                     aboutGroup
@@ -346,6 +413,7 @@ enum SettingsQuestion: Equatable {
                         }.padding(.horizontal,16).padding(.vertical,10).frame(minHeight:Paper.button)
                     }
                     .buttonStyle(RowStyle())
+                    .target(look.rawValue)
                     .accessibilityLabel(look.rawValue)
                     .accessibilityAddTraits(model.look == look ? .isSelected : [])
                 }
@@ -407,6 +475,14 @@ enum SettingsQuestion: Equatable {
     }
 
     // Backup
+    // Sharing, as on the iPhone
+    private var sharingGroup: some View {
+        Group {
+            SectionTitle("Sharing")
+            PageRow(symbol:"person.2",title:"People",detail:"Share an account with someone") { showPeople() }.slab()
+        }
+    }
+
     private var backupGroup: some View {
         Group {
             SectionTitle("Backup")
@@ -442,11 +518,11 @@ enum SettingsQuestion: Equatable {
                         Text(model.recording ? "Press the new shortcut. Esc cancels." : "Finds a code for the website in front").font(.system(size:15)).foregroundColor(Paper.soft)
                     }.frame(maxWidth:.infinity,alignment:.leading)
                     if model.shortcut != .standard && !model.recording {
-                        Button("Reset") { model.use(.standard) }.controlSize(.large)
+                        Button("Reset") { model.use(.standard) }.font(.system(size:15,weight:.semibold)).buttonStyle(BigStyle(kind:.plain,fill:false)).target("Reset")
                     }
                     Button { model.record() } label: {
-                        Text(model.recording ? "Press keys…" : model.shortcut.text).font(.system(size:15,weight:.medium)).frame(minWidth:96)
-                    }.controlSize(.large)
+                        Text(model.recording ? "Press keys…" : model.shortcut.text).font(.system(size:17,weight:.semibold)).frame(minWidth:96)
+                    }.buttonStyle(BigStyle(kind:.plain,fill:false)).target("Keyboard shortcut")
                 }
                 .padding(.horizontal,16).padding(.vertical,10).frame(minHeight:Paper.button+6)
                 if !model.shortcutNote.isEmpty { ProblemLabel(model.shortcutNote).padding([.horizontal,.bottom],16) }
@@ -483,7 +559,7 @@ enum SettingsQuestion: Equatable {
                         Text("Check Now").font(.system(size:17)).frame(maxWidth:.infinity,alignment:.leading)
                     }
                     .foregroundColor(Paper.green).padding(.horizontal,16).padding(.vertical,10).frame(minHeight:Paper.button)
-                }.buttonStyle(RowStyle()).accessibilityLabel("Check Now")
+                }.buttonStyle(RowStyle()).target("Check Now").accessibilityLabel("Check Now")
             }.slab()
         }
     }

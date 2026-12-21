@@ -25,6 +25,9 @@ enum DemoScreen: String, CaseIterable, Sendable {
     case settingsEnd, keyShown                      // Settings scrolled to its end, and the Recovery Key shown after Face ID
     case devices, dailyBackups                      // the pages of those, over Settings
     case exportReady                                // Export after a made-up File Password, with the file ready to save
+    case people, person, addPerson, myCode, scanCode, sendCard, yourName        // Settings, People and its steps
+    case shareAccount, shareReady                   // Share on an account's page: choosing a person, and the share sheet
+    case cardWords, received, shareEnded, shareOther, cardUpdated   // a card or a share that came as a file, see DemoSharing
 }
 
 // Set with launch arguments: -demo full -screen detail
@@ -35,6 +38,8 @@ enum Demo {
     static var link: URL? { UserDefaults.standard.string(forKey:"link").flatMap { URL(string:$0) } }
     // -touch YES: a device with Touch ID, as most iPads are. No simulator says so by itself.
     static var touch: Bool { UserDefaults.standard.bool(forKey:"touch") }
+    // -captured YES: as if the screen were recorded or mirrored, which no simulator can say by itself.
+    static var captured: Bool { UserDefaults.standard.bool(forKey:"captured") }
     // The Recovery Key of the made-up Macs.
     static let password = "DEMQ2-DEMR3-DEMS4-DEMT5-DEMU6-DEMV7"
     // A File Password for the export pictures.
@@ -189,7 +194,7 @@ final class DemoVault: VaultService, @unchecked Sendable {
         let all = accounts+deleted.map(\.0)
         var sync: SyncState?
         if scenario.syncs { sync = Sync.record(all,over:[],in:SyncState(password:Demo.password,salt:Demo.salt)) }
-        var body = VaultBody(accounts:all,sync:sync)
+        var body = VaultBody(accounts:all,sync:sync,sharing:DemoSharing.book)
         // Deleted one after the other, the oldest first, each on its own day.
         for (account,left) in deleted {
             body = Sync.change(body,to:body.accounts.filter { $0.id != account.id },now:Demo.now-(Trash.days-left)*Trash.day)
@@ -226,6 +231,7 @@ final class DemoVault: VaultService, @unchecked Sendable {
     func clearLockout() async throws { lock.withLock { if problem == .lockedOut { problem = nil } } }
     func setAside() async throws { lock.withLock { problem = nil; saved = nil }; try? pins.turnOff() }
     var hasPin: Bool { true }
+    var canShare: Bool { true }
     func pinState() async -> PinState { pins.state(exists ? Self.header : nil) }
     // A right PIN trusts the new face, as the Recovery Key does. The hour without iCloud never offers it.
     func open(pin: String) async throws -> any VaultSession {
@@ -338,6 +344,13 @@ actor DemoSession: VaultSession {
         await cloud.disconnected()
     }
     func backupPassword() -> String? { body.sync?.password }
+    // Sharing with the made-up keys of this device, at the demos' fixed moment.
+    func sharing<T: Sendable>(_ work: @escaping @Sendable (VaultBody,Int,Int,ShareDevice) throws -> (T,VaultBody)) async throws -> T {
+        try? await Task.sleep(for:.seconds(0.2))
+        let (answer,next) = try work(body,Demo.now,2,DemoSharing.this)
+        if next != body { store(next) }
+        return answer
+    }
 
     private func place(_ account: Account) throws -> Int {
         guard let i = body.accounts.firstIndex(of:account) else {

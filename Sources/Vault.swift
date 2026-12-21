@@ -5,7 +5,7 @@ import SwiftUI
 // check starts a visit: the unlocked vault stays in memory, in showVault, until the last window
 // of the visit closes. The list window itself gets names only. Only the account page gets the
 // one account with its key. Show setup QR still asks for a fresh check of its own.
-enum EntryChoice { case back, copied, edit, showQR, remove }
+enum EntryChoice { case back, copied, edit, showQR, share, remove }
 
 func withoutKeys(_ accounts: [Account]) -> [Account] {
     accounts.map { var copy = $0; copy.token = Token(key:Data()); return copy }
@@ -457,6 +457,8 @@ private struct RowWidth: PreferenceKey {
             HStack {
                 Button("Edit…") { model.finish(.edit) }.help("Edit this account (⌘E)")
                 Button("Show setup QR…") { model.finish(.showQR) }
+                // Only for TouchOTP as downloaded: a build from source has no sharing keys (ShareKeys.swift).
+                if ShareDevice.live != nil { Button("Share…") { model.finish(.share) }.help("Share this account with someone in People") }
                 Spacer()
                 Button("Delete…") { model.finish(.remove) }
             }.controlSize(.large)
@@ -511,6 +513,8 @@ private struct RowWidth: PreferenceKey {
         do { if let fresh = try revealSetup(entries[index]) { current = fresh } }
         catch { if !isCancellation(error) { notice("TouchOTP",error.localizedDescription) } }
     }
+    // Share, over the vault, on this visit's unlock. The page says when it was sent.
+    if choice == .share { current = shareAccount(entries[index],in:current).session }
     return current
 }
 

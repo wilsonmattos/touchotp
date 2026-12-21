@@ -120,7 +120,7 @@ struct Session {
             } else if Cloud.problem != nil || !Cloud.holds(body) { Cloud.push(body) }
             // The keys before this one go once no file in iCloud is locked with them.
             if let now = body.sync, now.earlier != nil, Cloud.settled(now),
-               let saved = try? DeviceVault.write(VaultBody(accounts:body.accounts,sync:now.settled,trash:body.trash),over:body,to:file,envelope:env,key:derived,expecting:current) {
+               let saved = try? DeviceVault.write(VaultBody(accounts:body.accounts,sync:now.settled,trash:body.trash,sharing:body.sharing),over:body,to:file,envelope:env,key:derived,expecting:current) {
                 (current,body) = saved
             }
         } else if bytes != nil {
@@ -152,6 +152,14 @@ struct Session {
         if shares { Cloud.push(saved.body) }
         return Session(self,saved.body,saved.bytes)
     }
+    // Sharing (Sharing.swift): People, this Mac's name on its card and its sharing keys, read and changed on this
+    // visit's own unlock. `now` is the real clock, which decides about a share's deadline. Saved only when it changed.
+    var sharing: SharingBook { body.sharing }
+    func shared<T>(_ work: (_ body: VaultBody,_ now: Int,_ me: ShareDevice) throws -> (T,VaultBody)) throws -> (T,Session) {
+        guard shares, let me = ShareDevice.live else { throw Problem(MacPeopleWords.unavailable) }
+        let (answer,next) = try work(body,Int(Date().timeIntervalSince1970),me)
+        return (answer,next == body ? self : try saved(next))
+    }
     // The Devices page: this Mac's name, kept in the vault and sent in its own file in iCloud.
     func renamed(_ typed: String) throws -> Session {
         guard let name = DeviceName.tidy(typed) else { throw Problem(DeviceName.problem) }
@@ -163,7 +171,7 @@ struct Session {
     }
     func startSync(_ state: SyncState) throws {
         let mine = Sync.record(accounts,over:[],in:state), now = time.now
-        let next = try Sync.merge(VaultBody(accounts:accounts,sync:mine,trash:body.trash),with:Cloud.others(mine),now:now,joining:true)
+        let next = try Sync.merge(VaultBody(accounts:accounts,sync:mine,trash:body.trash,sharing:body.sharing),with:Cloud.others(mine),now:now,joining:true)
         let saved = try DeviceVault.write(next,over:body,to:url,envelope:envelope,key:key,expecting:original,keepPrevious:true).body
         Self.moved += Sync.moved(body,saved,now:now)
         Cloud.note(enabled:true)
@@ -218,7 +226,7 @@ struct Session {
     }
     private func settle(_ saved: (bytes: Data,body: VaultBody)) throws -> (bytes: Data,body: VaultBody) {
         guard let state = saved.body.sync, state.earlier != nil, Cloud.settled(state) else { return saved }
-        return try DeviceVault.write(VaultBody(accounts:saved.body.accounts,sync:state.settled,trash:saved.body.trash),over:saved.body,to:url,envelope:envelope,key:key,expecting:saved.bytes)
+        return try DeviceVault.write(VaultBody(accounts:saved.body.accounts,sync:state.settled,trash:saved.body.trash,sharing:saved.body.sharing),over:saved.body,to:url,envelope:envelope,key:key,expecting:saved.bytes)
     }
 
     // Delete the iCloud Copy, see "Deleting the iCloud copy" in Design/SYNC.md. This visit read iCloud just now.

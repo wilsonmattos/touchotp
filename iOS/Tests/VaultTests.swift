@@ -259,11 +259,21 @@ enum VaultTests { @MainActor static func run() async {
     await test("T-40 the key asks for Face ID and takes no passcode instead") {
         let code = try String(contentsOfFile:(ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? "")+"/Sources/DeviceVault.swift",encoding:.utf8)
         let parts = code.components(separatedBy:"SecAccessControlCreateWithFlags(")
-        // Two keys since 2.5: the vault key, and the Access PIN key, which takes only the PIN (iOS/check.sh pin checks it too).
-        try expect(parts.count == 3,"made in \(parts.count-1) places")
-        let calls = parts.dropFirst().map { String($0.prefix(while:{ $0 != "{" }).filter { !$0.isWhitespace }) }
-        try expect(calls[0].hasPrefix("nil,kSecAttrAccessibleWhenUnlockedThisDeviceOnly,[.privateKeyUsage,.biometryAny],&error)"),"the key is made with \(calls[0])")
-        try expect(calls[1].hasPrefix("nil,kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,[.privateKeyUsage,.applicationPassword],&error)"),"the PIN key is made with \(calls[1])")
+        // Three rules since 2.7, as iOS/check.sh pin checks them: the vault key (a face or a finger), the Access PIN key (only
+        // the PIN, only while a passcode is set) and the two sharing keys (this device, while unlocked, nothing else).
+        try expect(parts.count == 4,"made in \(parts.count-1) places")
+        let calls = Set(parts.dropFirst().map { String($0.prefix(while:{ $0 != "{" }).filter { !$0.isWhitespace }) })
+        let wanted: Set<String> = ["nil,kSecAttrAccessibleWhenUnlockedThisDeviceOnly,[.privateKeyUsage,.biometryAny],&error)else",
+                                   "nil,kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,[.privateKeyUsage,.applicationPassword],&error)else",
+                                   "nil,kSecAttrAccessibleWhenUnlockedThisDeviceOnly,[.privateKeyUsage],&error)else"]
+        try expect(calls == wanted,"the rules are \(calls.sorted())")
+        let plain = code.split(separator:"\n").map { $0.components(separatedBy:"//")[0] }.joined(separator:"\n")      // comments do not count
+        try expect(!plain.contains(".devicePasscode") && !plain.contains(".userPresence"),"a rule the device passcode could satisfy")
+    }
+    await test("T-499 Export covers the File Password while the screen is recorded or mirrored, at a lock and when the app leaves") {
+        let view = try String(contentsOfFile:(ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? "")+"/iOS/App/Vault/ExportBackupView.swift",encoding:.utf8)
+        try expect(view.contains(".secretScreen") && view.contains("isSceneCaptured"),"Export does not hide the File Password on capture, lock or leaving")
+        try expect(view.contains("if revealed {") && !view.contains("if shown {"),"a File Password field shows in the clear without checking for capture")
     }
     await test("T-41 the vault folder is left out of backups") {
         // A fresh URL each time: an old one remembers its first answer.

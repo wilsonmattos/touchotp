@@ -58,7 +58,9 @@ enum QRCodec {
     }
 
     #if canImport(Vision)
-    static func detect(_ image: CIImage) throws -> String {
+    static func detect(_ image: CIImage) throws -> String { try validatedLink(payloads(image)) }
+    // What every QR code in the picture says, such as a person's card (Sharing.swift, Card.found).
+    static func payloads(_ image: CIImage) throws -> [String?] {
         guard !image.extent.isEmpty, image.extent.width <= 10000, image.extent.height <= 10000,
               image.extent.width * image.extent.height <= 40_000_000 else {
             throw Problem("Choose a smaller area around the QR code.")
@@ -67,12 +69,13 @@ enum QRCodec {
         request.symbologies = [.qr]
         do { try VNImageRequestHandler(ciImage:image,options:[:]).perform([request]) }
         catch { throw Problem("Could not read the image. Try the manual setup key.") }
-        return try validatedLink((request.results ?? []).map { $0.payloadStringValue })
+        return (request.results ?? []).map { $0.payloadStringValue }
     }
 
-    static func render(_ record: Account) throws -> CGImage {
-        let text = try provisioningURI(record)
-        let failure = Problem("Could not generate a setup QR.")
+    static func render(_ record: Account) throws -> CGImage { try image(provisioningURI(record),failure:"Could not generate a setup QR.") }
+    // Any text, such as a person's card (Sharing.swift). Black on white with a quiet border, so every camera reads it.
+    static func image(_ text: String,failure words: String = "Could not draw the QR code.") throws -> CGImage {
+        let failure = Problem(words)
         guard let generator = CIFilter(name:"CIQRCodeGenerator") else { throw failure }
         generator.setValue(Data(text.utf8),forKey:"inputMessage")
         generator.setValue("M",forKey:"inputCorrectionLevel")

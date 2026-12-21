@@ -4,7 +4,7 @@ import Foundation
 // and Export and Import take the place of its contents. The screens are in iOS/App/Setup. Devices and Daily Backups
 // are pages too, kept with their lists in DataDesk (DataPages.swift).
 enum SettingsPage: String, Identifiable, Sendable {
-    case connect, recoveryKey, pin, erase, eraseRest, trash
+    case connect, recoveryKey, pin, erase, eraseRest, trash, people
     var id: String { rawValue }
 }
 

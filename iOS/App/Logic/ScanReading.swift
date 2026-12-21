@@ -9,7 +9,12 @@ struct ScanReading: Equatable {
         case point = "Point at one setup QR code"
         case several = "Several QR codes are in view. Point at one setup QR code"
         case other = "That is not a setup QR code. Point at one setup QR code"
+        case pointCard = "Point at the code on their screen"
+        case otherCard = "That is not a TouchOTP person code. Point at the code on their screen"
     }
+    // People (Sharing.swift): the camera looks for a person's card instead of a setup code.
+    var cards = false
+    var rest: Hint { cards ? .pointCard : .point }
     // Beside another app iPadOS gives nobody the camera.
     static var crowded: (title: String,text: String) { ("The camera needs the whole screen",
         "\(Device.system) turns it off beside another app. Make TouchOTP fill the screen, or use one of the buttons below.") }
@@ -18,6 +23,7 @@ struct ScanReading: Equatable {
     static let memory: TimeInterval = 2
     private(set) var hint = Hint.point
     private var link: String?
+    init(cards: Bool = false) { self.cards = cards; hint = cards ? .pointCard : .point }
     private var first = Date.distantPast, last = Date.distantPast
 
     // All codes in one camera picture. Gives the link once the same code has been
@@ -26,12 +32,12 @@ struct ScanReading: Equatable {
         guard !codes.isEmpty else { quiet(now); return nil }
         let forgotten = now.timeIntervalSince(last) > Self.memory
         last = now
-        guard let found = try? QRCodec.validatedLink(codes) else {
+        guard let found = cards ? Card.found(codes)?.text : try? QRCodec.validatedLink(codes) else {
             link = nil
-            hint = codes.count > 1 ? .several : .other
+            hint = codes.count > 1 ? .several : cards ? .otherCard : .other
             return nil
         }
-        hint = .point
+        hint = rest
         guard found == link, !forgotten else {
             link = found
             first = now
@@ -41,7 +47,7 @@ struct ScanReading: Equatable {
     }
     // Nothing in view: the hint goes back by itself.
     mutating func quiet(_ now: Date) {
-        if hint != .point, now.timeIntervalSince(last) > Self.memory { hint = .point }
+        if hint != rest, now.timeIntervalSince(last) > Self.memory { hint = rest }
     }
 
     // Finds the one setup code in a photo. Takes a moment, so never on the main thread.
