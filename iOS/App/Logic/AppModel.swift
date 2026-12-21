@@ -63,6 +63,7 @@ struct Banner: Equatable, Sendable {
             if sheet == nil, let link = waitingLink { waitingLink = nil; openSoon(link) }
             // A card or a share that waited for a form: its 5 minutes are running.
             else if sheet == nil, !inbox.isEmpty { Task { try? await Task.sleep(for:.seconds(0.6)); await takeIncoming() } }
+            settleOpening()
         }
     }
     var settingsPage: SettingsPage?                 // a page over Settings, see SettingsDesk.swift
@@ -84,6 +85,8 @@ struct Banner: Equatable, Sendable {
     let people = PeopleDesk()                       // People, Share and a share that came in, see the end of this file
     @ObservationIgnored var inbox: [Data] = []      // cards and share files another app handed over, in order, until the vault is open
     @ObservationIgnored var handling = false        // one file is being taken: no other is, see takeIncoming
+    @ObservationIgnored var reading = 0             // files still being read from where another app left them
+    private(set) var opensFile = false              // a file is being read or opened: a plain screen is in front of the codes, see settleOpening
     @ObservationIgnored var shareTurn = 0           // which sealed file the 5-minute limit belongs to
     @ObservationIgnored var shareLife = Double(ShareRules.life)     // seconds; tests set a shorter one
     var hideCodes = false {                         // saved. The list shows no codes, the account pages do
@@ -208,6 +211,7 @@ struct Banner: Equatable, Sendable {
     }
     func lock() {
         visit += 1
+        opensFile = false
         gate = nil
         asking = false
         refreshing = false
@@ -314,6 +318,7 @@ struct Banner: Equatable, Sendable {
         show(list,deleted)
         pin.opened()
         phase = .open
+        settleOpening()         // in the same update as the unlock: the codes never show before the page of a file that is coming
         policy.touched(now())
         advise()
         tell()
@@ -1138,16 +1143,29 @@ extension AppModel {
             take(read)
             return
         }
+        // Read at once, while Face ID runs, and the bytes are kept for the unlock.
+        reading += 1
+        settleOpening()
         Task {
             let read = try? await Task.detached(priority:.userInitiated) { try AppModel.readInPlace(url) }.value
+            reading -= 1
             take(read)
         }
+    }
+    // A plain screen ("Opening the file securely") stands in front of the codes from the unlock until the page of a file
+    // that is being read or opened is up, so the list never sits there waiting. Nothing about the file shows before the unlock.
+    func settleOpening() {
+        let now = isOpen && sheet == nil && (reading > 0 || handling || !inbox.isEmpty)
+        if now != opensFile { opensFile = now }
     }
     nonisolated private static func readInPlace(_ url: URL) throws -> Data {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         // Too large is known from the size, so a big file in iCloud Drive is refused before it is downloaded.
         _ = try shareSize(url)
+        // A file on this phone (where AirDrop puts it) is read as it is. Only one in iCloud Drive, which may have to download
+        // first, goes through a file coordinator, which can wait for the file provider.
+        if (try? url.resourceValues(forKeys:[.isUbiquitousItemKey]).isUbiquitousItem) != true, let bytes = try? readShare(url) { return bytes }
         var coordination: NSError?, result: Result<Data,Error> = .failure(Problem("This file could not be read."))
         NSFileCoordinator(filePresenter:nil).coordinate(readingItemAt:url,options:.withoutChanges,error:&coordination) { at in
             result = Result { try readShare(at) }
@@ -1171,6 +1189,7 @@ extension AppModel {
     }
     // A second file that arrives while one waits goes behind it, never over it (at most 4 wait).
     private func take(_ read: Data?) {
+        defer { settleOpening() }
         guard let read, read.count <= ShareRules.fileLimit else {
             notice = Notice(title:"This file could not be opened",text:"TouchOTP could not read it. Nothing was changed.")
             return
@@ -1189,7 +1208,8 @@ extension AppModel {
         guard isOpen, !handling, !inbox.isEmpty else { return }
         if sheet == .received || sheet == .card { return }
         handling = true
-        defer { handling = false; openNext() }
+        settleOpening()
+        defer { handling = false; settleOpening(); openNext() }
         let file = inbox.removeFirst()
         // A page that would lose what was typed stays; the file waits for it.
         if sheet != nil {
