@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 
 // The pages reached from Settings and the questions over them. Each opens inside the Settings window in place
-// of the list, as TouchSafe's do inside its card, and Escape goes one step back. The steps themselves, and the
-// Touch ID checks before them, are in CloudWindows.swift, CloudTools.swift, PinWindows.swift and Forms.swift.
+// of the list, as TouchSafe's do inside its card, and Escape goes one step back. The steps themselves are in
+// CloudWindows.swift, CloudTools.swift, PinWindows.swift and Forms.swift. Each takes the vault from vault(for:), which
+// asks for Touch ID only when Settings does not hold the vault open or the step asks again (SettingsUnlock.swift).
 
 extension SettingsPageKind {
     var id: String { String(describing:self) }
@@ -47,7 +48,7 @@ extension SettingsModel {
             case .needsKey: state = try Cloud.typedState(typed)
             case .looking, .driveOff, .slow: return
             }
-            try Session(create:true,reason:"turn on iCloud").startSync(state)
+            try self.vault(for:.turnOnCloud).startSync(state)
             // A key made here is offered at once, covered, until the person says it is saved.
             let made = found == .fresh || found == .choose
             KeySaved.note(!made)
@@ -60,16 +61,21 @@ extension SettingsModel {
     // Recovery Key
     func showKey() {
         act {
-            guard let state = try Session(reason:"show your Recovery Key").sync else { Cloud.note(enabled:false); self.page = nil; return }
+            guard let state = try self.vault(for:.showRecoveryKey).sync else { Cloud.note(enabled:false); self.page = nil; return }
             if Cloud.asks == "both" { Cloud.note(asks:nil) }       // the key that replaced this Mac's own, seen now
             self.shownKey = state.password
         }
     }
     // Like a code, it may reach your other devices nearby through Universal Clipboard, and this Mac forgets it after 30 seconds.
+    // Copying asks for Touch ID once more, and copies the key still shown after it.
     func copyKey() {
-        guard let key = shownKey else { return }
-        do { try Paste.put(key,.nearbyDevices); note = "Copied. It clears from the clipboard after \(Paste.clearAfter) seconds." }
-        catch { problem = error.localizedDescription }
+        guard shownKey != nil else { return }
+        act {
+            _ = try self.vault(for:.copyRecoveryKey)
+            guard let key = self.shownKey else { return }
+            try Paste.put(key,.nearbyDevices)
+            self.note = "Copied. It clears from the clipboard after \(Paste.clearAfter) seconds."
+        }
     }
     func keyIsSaved() {
         KeySaved.note(true)
@@ -78,26 +84,27 @@ extension SettingsModel {
     }
     func changeKey() {
         question = nil
-        act { let password = try changeRecoveryKey(); self.page = .recoveryKey(new:true); self.shownKey = password }
+        act { let password = try changeRecoveryKey(in:self.vault(for:.changeRecoveryKey)); self.page = .recoveryKey(new:true); self.shownKey = password }
     }
     func startOver() {
         question = nil
-        act { let password = try startOverInCloud(); self.page = .recoveryKey(new:true); self.shownKey = password }
+        act { let password = try startOverInCloud { try self.vault(for:.startOver) }; self.page = .recoveryKey(new:true); self.shownKey = password }
     }
     func typeNewKey() {
         let typed = typedKey
-        act { try enterNewRecoveryKey(typed); self.page = nil }
+        act { try enterNewRecoveryKey(typed,in:self.vault(for:.newRecoveryKey)); self.page = nil }
     }
 
     // Turn Off iCloud and Delete the iCloud Copy
     func keepCloudCopy() {
         question = nil
-        act { try Session(reason:"turn off iCloud").stopSync() }
+        act { try self.vault(for:.turnOffCloud).stopSync() }
     }
     func openErase() {
         question = nil
         act {
-            let model = EraseModel(try Session(reason:"delete the iCloud copy"))
+            // The page only reads, on the vault Settings holds. Delete itself asks (eraseNow).
+            let model = EraseModel(try self.vault(for:.eraseCheck))
             model.recheck()
             self.page = .erase
             self.setErase(model)
@@ -105,30 +112,31 @@ extension SettingsModel {
     }
     func removeDevice(_ device: CloudDevice) {
         question = nil
-        act { self.erase?.remove(device) }
+        act { _ = try self.vault(for:.removeDevice); self.erase?.remove(device) }
     }
+    // Delete asks for Touch ID at the moment it erases, whatever the page asked when it opened.
     func eraseNow() {
         question = nil
-        act { self.erase?.erase() }
+        act { _ = try self.vault(for:.deleteCloud); self.erase?.erase() }
     }
     func deleteRest() {
         question = nil
-        act { let said = try deleteRestOfCloud(); self.question = .message(title:said.title,text:said.text) }
+        act { let said = try deleteRestOfCloud { try self.vault(for:.deleteRest) }; self.question = .message(title:said.title,text:said.text) }
     }
 
     // Access PIN
     func savePin() {
-        let (one,two) = (pinOne,pinTwo)
+        let (one,two) = (pinOne,pinTwo), changing = page == .setPin(changing:true)
         (pinOne,pinTwo) = ("","")
         act {
-            try PinSettings.keep(one,two)
+            try PinSettings.keep(one,two) { try self.vault(for:changing ? .changePin : .setPin) }
             self.page = .pin
             self.note = "Your Access PIN is set. It opens TouchOTP on this Mac when Touch ID cannot."
         }
     }
     func turnOffPin() {
         question = nil
-        act { try PinSettings.turnOff(); self.page = nil }
+        act { try PinSettings.turnOff { try self.vault(for:.turnOffPin) }; self.page = nil }
     }
 
     // Export: the File Password, Touch ID, then where the file goes.
@@ -138,16 +146,18 @@ extension SettingsModel {
         do { try Backup.checkFilePassword(one) } catch { problem = error.localizedDescription; return }
         (fileOne,fileTwo) = ("","")
         act {
-            let sealed = try sealBackup(one)
+            let sealed = try sealBackup(one,in:self.vault(for:.export))
             self.sealed = sealed.data
             self.exportStep = .ready(count:sealed.count)
         }
     }
     func exportSave() {
         guard let data = sealed, case .ready(let count) = exportStep else { return }
+        let mine = visit
         act {
             let panel = backupSavePanel()
-            guard panel.runModal() == .OK, let target = panel.url else { return }
+            // The screen went away or Settings closed while the panel was open: nothing is written.
+            guard panel.runModal() == .OK, let target = panel.url, self.visit == mine else { return }
             try writeBackup(data,to:target)
             self.sealed = nil
             self.exportStep = .saved(count:count)
@@ -163,7 +173,7 @@ extension SettingsModel {
             self.importData = data
             // Copies from iCloud open with the password already in the vault.
             if Cloud.enabled {
-                let early = try Session(create:true,reason:"import accounts")
+                let early = try self.vault(for:.importFile)
                 self.importSession = early
                 if let known = early.sync?.password, let list = try? Backup.open(data,password:known) { try self.count(list,in:early); return }
             }
@@ -176,7 +186,7 @@ extension SettingsModel {
         act {
             let incoming = try Backup.open(data,password:password)
             self.fileOne = ""
-            let session = try self.importSession ?? Session(create:true,reason:"import accounts")
+            let session = try self.importSession ?? self.vault(for:.importFile)
             try self.count(incoming,in:session)
             if case .confirm = self.importStep { try self.importConfirmed() }
         }

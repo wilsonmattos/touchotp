@@ -566,6 +566,8 @@ private struct RowWidth: PreferenceKey {
         }
     }
     if VisitLock.locked { return }
+    // The gear ends the visit and opens Settings, which takes this visit's unlock and asks for nothing.
+    defer { SettingsWindow.handOver(visit) }
     var filter = VaultFilter(scoped:context?.host != nil)
     while true {
         if let id = opening {

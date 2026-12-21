@@ -50,20 +50,20 @@ enum PinSettings {
     static var state: PinState { PinGuard.live?.state(Session.header) ?? .off }
     static let explained = "A PIN of at least \(PinGuard.least) digits that opens TouchOTP on this Mac when Touch ID does not recognize you or cannot be used right now. Touch ID stays the first way in. Do not use your Mac's login password. After \(PinGuard.firstWait) wrong tries TouchOTP makes you wait, and after \(PinGuard.limit) the PIN is turned off until Touch ID opens TouchOTP again."
     static let turnOffAsk = (title:"Turn off the Access PIN?",detail:"Then only Touch ID opens TouchOTP on this Mac. You can set a new PIN at any time.",yes:"Turn Off")
-    // The new PIN, typed twice, then Touch ID, which opens the vault the PIN will open too.
-    // A PIN that may not be used throws before Touch ID is asked.
-    @MainActor static func keep(_ one: String,_ two: String) throws {
+    // The new PIN, typed twice, then Touch ID, which opens the vault the PIN will open too, every time, for a first PIN
+    // and a changed one (SettingsStep). A PIN that may not be used throws before Touch ID is asked.
+    @MainActor static func keep(_ one: String,_ two: String,vault: () throws -> Session) throws {
         guard let pins = PinGuard.live else { throw Problem("The Access PIN needs TouchOTP as downloaded from GitHub. A copy you built yourself cannot keep it.") }
         guard Session.exists else { throw Problem("Add an account first. Then you can set an Access PIN.") }
         if let wrong = PinGuard.problem(one) { throw Problem(wrong) }
         guard one == two else { throw Problem("The two PINs are not the same. Try again.") }
-        try Session(reason:"set your Access PIN").keepPin(one,in:pins)
+        try vault().keepPin(one,in:pins)
     }
     // Touch ID first, as on the iPhone: somebody at an open Settings window cannot take the PIN away alone.
     // A no or a cancel throws, and the PIN stays as it was.
-    @MainActor static func turnOff() throws {
+    @MainActor static func turnOff(vault: () throws -> Session) throws {
         guard let pins = PinGuard.live else { return }
-        _ = try Session(reason:"turn off the Access PIN")
+        _ = try vault()
         try pins.turnOff()
     }
 }

@@ -100,8 +100,14 @@ struct PeopleView: View {
         FullPage("My Code") {
             Text(PeopleWords.showNote).pageWords()
             if let card = desk.card {
-                CardCode(card:card)
+                CardCode(card:card,fitsScreen:true)
                 Text(card.name).font(.title2.bold()).frame(maxWidth:.infinity)
+                // A code on a screen may be a picture, so a Mac that scans it asks for these words. Nothing until they are found.
+                // Two short columns, so all 6 show on the smallest iPhone without scrolling.
+                if !desk.cardWords.isEmpty {
+                    Text(PeopleWords.codeWords).font(.body).foregroundStyle(Theme.soft).fixedSize(horizontal:false,vertical:true)
+                    WordsGrid(words:desk.cardWords)
+                }
             } else if desk.problem == nil { WorkingLabel("Making your card…").font(.title3).foregroundStyle(Theme.soft) }
             if let problem = desk.problem { ProblemLabel(problem) }
         } buttons: {

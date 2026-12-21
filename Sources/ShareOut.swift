@@ -14,6 +14,21 @@ enum Outbox {
         try data.write(to:url,options:.withoutOverwriting)       // a new folder: never over another file
         return url
     }
+    // A card the share menu is still sending when its page went because another app came to the front: Mail or
+    // Messages, given the card, come to the front themselves. It is erased when the share menu says the sending is over,
+    // or when Settings closes or the screen goes away (dropKeptUntilSent), whichever comes first.
+    @MainActor private(set) static var keptUntilSent: Set<URL> = []
+    @MainActor static func keepUntilSent(_ url: URL) { keptUntilSent.insert(url) }
+    // The sending of this file is over. true: it was handed off, and is erased now.
+    @MainActor static func sendingOver(_ url: URL) -> Bool {
+        guard keptUntilSent.remove(url) != nil else { return false }
+        erase(url)
+        return true
+    }
+    @MainActor static func dropKeptUntilSent() {
+        for url in keptUntilSent { erase(url) }
+        keptUntilSent = []
+    }
     // The file and its own folder. Never anything outside the outbox.
     static func erase(_ url: URL) {
         let inner = url.deletingLastPathComponent()

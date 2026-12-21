@@ -114,7 +114,7 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
     @objc func openSettings() {
         // A code or vault window is modal, so finish with that first.
         if busy { NSApp.modalWindow?.makeKeyAndOrderFront(nil); return }
-        SettingsWindow.show()
+        SettingsWindow.open()
     }
     @objc func clicked(_ sender: NSMenuItem) {
         let choice = Action.allCases[sender.tag]

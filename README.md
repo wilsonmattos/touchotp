@@ -263,6 +263,8 @@ Choose **Settings…** from the shield, or click the gear in any TouchOTP window
 
 Settings is one page of groups, with one **Done** at the bottom. A row with an arrow opens a page of its own inside the same window, with its own buttons at the bottom; Esc goes back one step. Questions, such as whether to turn iCloud off, come up over the page, and the safe answer is the strong button.
 
+**Touch ID in Settings.** On the Mac, opening Settings from the shield asks for Touch ID once. Opening it from the gear of an unlocked vault asks for nothing. No page asks again while Settings stays open. Ten actions still ask once each, every time: Show, Copy and Change Recovery Key, Change Access PIN (setting a first PIN counts), Turn Off Access PIN, Export, Remove a device, Start Over in iCloud, Delete the iCloud Copy (including Delete the Rest) and Turn Off iCloud. Sleep, a locked screen, the screen saver and 180 seconds without use close Settings and forget anything typed or shown, as the vault does. Clicking away to another app closes the open page and forgets what was typed or shown there, and forgets the unlock: the Settings list stays, and the next page asks once. If Touch ID does not work, the Access PIN opens everything in Settings except those ten.
+
 | Group | What is in it |
 | --- | --- |
 | **Look** | Match System, Light or Dark |
@@ -287,14 +289,14 @@ An Access PIN is a second way into TouchOTP, for when Touch ID or Face ID does n
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-access-pin-entry-dark.png"><img src="Design/screenshots/iphone-access-pin-entry.png" width="230" alt="The iPhone asking for the Access PIN, with Open and Use Face ID below the field"></picture>
 </p>
 
-- **Set it up.** Open **Settings** and choose **Access PIN** under **Unlock**. On the iPhone and iPad, TouchOTP also offers it once when your first account is saved. Enter the PIN twice, then use Touch ID or Face ID once more. Rows such as 123456, 987654 or 000000 are refused.
+- **Set it up.** Open **Settings** and choose **Access PIN** under **Unlock**. On the iPhone and iPad, TouchOTP also offers it once when your first account is saved. Enter the PIN twice; on the iPhone and iPad, then use Face ID or Touch ID once more. Rows such as 123456, 987654 or 000000 are refused.
 - **Use it.** When Touch ID or Face ID did not open TouchOTP, choose **Use Access PIN** on the iPhone or iPad. On the Mac the PIN window opens by itself.
 - **Not your passcode.** Do not use your iPhone passcode or your Mac's login password. Somebody who has watched you type it could then open your codes too. Your device passcode never opens TouchOTP in place of the PIN.
 - **The try limit.** After 5 wrong tries TouchOTP makes you wait 1 minute, then 5, 15 and 60 minutes after each further wrong try. After 10 wrong tries the PIN is turned off until Touch ID or Face ID opens TouchOTP again. Any opening starts the count again from nothing. A restart of the device does not shorten a wait.
 - **The app counts the tries, not the chip.** The PIN works through a second key in your device's security chip, so a copied vault or Keychain cannot be tried on another device. Apple documents no try limit of its own for such a key, so TouchOTP keeps the count in this device's Keychain and counts every try before the chip sees it. A count that cannot be read counts as all tries used. Someone who could run code as TouchOTP on your unlocked device could get past that count, which is why the PIN has at least 6 digits.
 - **Only on this device.** Each device has its own PIN, or none. Nothing about it, not even its length, goes to iCloud, a backup file or the clipboard. It also works only while the device has a passcode.
 - **When Face ID changes on the iPhone or iPad.** With iCloud on, the right PIN opens TouchOTP and trusts the new face, as the Recovery Key does. With iCloud off, the one-hour wait still applies. After 10 wrong PINs or a Face ID lockout the Recovery Key does not open TouchOTP; only Touch ID or Face ID does.
-- **Change it or turn it off** on the same page: **Change Access PIN**, or **Turn Off Access PIN**, which asks first and then wants Touch ID or Face ID. Its key is erased. A PIN also stops working when its vault is set aside with **Start Again**.
+- **Change it or turn it off** on the same page: **Change Access PIN**, or **Turn Off Access PIN**. Setting a first PIN, changing it and turning it off each want Touch ID or Face ID once more, even on the Mac while Settings is open, and turning it off asks first. Its key is erased. A PIN also stops working when its vault is set aside with **Start Again**.
 
 ## iCloud backup and several Macs
 
@@ -303,14 +305,14 @@ Turn this on once and every change is backed up by itself. It is also how severa
 **On your first Mac**
 
 1. Open **Settings** and choose **Turn On** in the **iCloud** group.
-2. Use Touch ID. The group then says **iCloud is on**, how many Macs are connected and when it last updated.
+2. The group then says **iCloud is on**, how many Macs are connected and when it last updated.
 3. Choose **Recovery Key**, then **Show Recovery Key**, and save a copy in your password manager. It is what opens your backup if you ever lose access to your Apple account. Nobody can reset it. Then choose **Saved**. Until you do, the page offers **Later** and **Saved**, and the **Recovery Key** row says **Not saved yet**.
 
 **On each other Mac**
 
 1. Sign in to the same Apple account, with iCloud Drive and **Passwords & Keychain** turned on in your iCloud settings.
 2. Install TouchOTP, open **Settings**, and choose **Connect** in the **iCloud** group. Opening an empty vault offers the same thing.
-3. Use that Mac's Touch ID. Accounts from both Macs are combined.
+3. Accounts from both Macs are combined.
 
 If the new Mac asks for the Recovery Key, enter the one that **Settings → Recovery Key** shows on the first Mac.
 
@@ -330,17 +332,17 @@ If the new Mac asks for the Recovery Key, enter the one that **Settings → Reco
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/devices-dark.png"><img src="Design/screenshots/devices.png" width="560" alt="The Devices page on the Mac: this MacBook Pro with Rename, and an iPhone last used on Dec 18, 2026 with Remove"></picture>
 
-**Settings → Devices** lists every device that uses your iCloud copy, by name, with when it was last used. On the Mac it opens after Touch ID.
+**Settings → Devices** lists every device that uses your iCloud copy, by name, with when it was last used.
 
 - **This device** has **Rename**. The name is kept in this device's own file in iCloud, and your other devices show it once they are connected.
-- **Every other device** has **Remove**, for one you do not use anymore. It asks first and says when that device was last used; on the iPhone and iPad, Face ID or Touch ID comes before the question. The device's file and its daily copies go from iCloud. Its own accounts stay on it, and if TouchOTP opens there again with iCloud on, it joins again.
+- **Every other device** has **Remove**, for one you do not use anymore. It asks first and says when that device was last used, and Face ID or Touch ID comes before the question, on the Mac too. The device's file and its daily copies go from iCloud. Its own accounts stay on it, and if TouchOTP opens there again with iCloud on, it joins again.
 - To stop syncing the device in your hand, use **Turn Off iCloud** instead.
 
 ### Change the Recovery Key
 
 Choose **Recovery Key** in the **iCloud** group of Settings, then **Change Recovery Key** at the bottom of that page, on the Mac, the iPhone or the iPad. Do it for example when somebody may have seen the old one.
 
-1. **A warning** says that a new key is made and that the old one stops working once your devices have the new one. Then Touch ID or Face ID. Without it nothing changes.
+1. **A warning** says that a new key is made and that the old one stops working once your devices have the new one. Then Touch ID or Face ID, asked again even if Settings is already open. Without it nothing changes.
 2. **The new key is shown at once** on the same page, marked **Not saved yet**, with **Later** and **Saved**. Save it in your password manager, then choose **Saved**. It goes into iCloud Keychain beside the old one, which stays until no file in iCloud needs it.
 3. **This device seals its files in iCloud again**: its own file and its daily copies, each written as a new file, checked, and only then put in place. A small note, locked with the old key, tells your other devices that a new key exists. It never holds the key itself.
 
@@ -350,7 +352,7 @@ Choose **Recovery Key** in the **iCloud** group of Settings, then **Change Recov
 
 When no device has the Recovery Key and a device cannot open your files in iCloud, the page that asks for it also offers **Start Over in iCloud**, below the field for the key, on the Mac, the iPhone and the iPad. It is offered only while iCloud is off on that device and the files there do not open.
 
-1. **A warning** says what happens. Then Touch ID or Face ID. Without it nothing changes.
+1. **A warning** says what happens. Then Touch ID or Face ID, asked again even if Settings is already open. Without it nothing changes.
 2. **Everything TouchOTP has in iCloud is set aside.** The device files, the daily copies and the notes are moved, unchanged, into a folder of their own, named like `Set Aside 2026-12-20 15.30.12`. Nothing is erased.
 3. **This device begins a new iCloud copy** with a new Recovery Key, shown at once, and its accounts go into it.
 
@@ -367,7 +369,7 @@ TouchOTP can remove everything it keeps in your iCloud by itself.
 1. On the device you keep, open **Settings**, choose **Turn Off iCloud**, then **Delete the iCloud Copy**.
 2. **The page** says what happens: everything TouchOTP keeps in iCloud is erased, the files of your devices, the daily copies and any **Set Aside** folders. On the Mac that is the whole TouchOTP folder in iCloud Drive. Your accounts and the Trash stay on this device. Your other devices keep their own accounts, but stop syncing.
 3. **Only when no other device uses iCloud.** A device counts until it turned iCloud off itself (**Turn Off iCloud**, **Keep the iCloud Copy**, which tells the others) or was removed. The page lists each device that still counts, with **Remove** beside it. Turn iCloud off there first, or remove it here. **Check Again** looks once more. Until then **Delete** stays unavailable.
-4. **Delete** asks once more. Touch ID or Face ID is asked too: on the Mac when the page opens, on the iPhone and iPad after that question. Without it nothing changes.
+4. **Delete** asks once more. Touch ID or Face ID is asked too, at the moment you delete and again even on the Mac where Settings is already open. Without it nothing changes.
 5. This device turns iCloud off first, as **Turn Off iCloud** does. Then everything in iCloud is erased, the device files first, and only then the Recovery Key in iCloud Keychain. The page says how much was erased.
 
 If something cannot be erased, the page says so, nothing on this device changes, the Recovery Key stays in iCloud Keychain, and Settings offers **Delete the Rest**, also after TouchOTP was closed in between. Delete the Rest erases whatever is still in TouchOTP's iCloud folder. It does not check your devices again: if another device turned iCloud on in between, that new iCloud copy is erased too. Every device keeps its own accounts.
@@ -382,7 +384,7 @@ If something cannot be erased, the page says so, nothing on this device changes,
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/daily-backups-dark.png"><img src="Design/screenshots/daily-backups.png" width="560" alt="The Daily Backups page on the Mac, listing three days, the newest first"></picture>
 
-The easy way is **Settings → Daily Backups**, on the Mac, the iPhone or the iPad. It lists the days, the newest first; on the Mac it opens after Touch ID. Open one: it shows by name each account that day had and your list does not. Choose one to bring it back, with its setup key, as an import would. Nothing else changes.
+The easy way is **Settings → Daily Backups**, on the Mac, the iPhone or the iPad. It lists the days, the newest first; it asks for no Touch ID once Settings is open. Open one: it shows by name each account that day had and your list does not. Choose one to bring it back, with its setup key, as an import would. Nothing else changes.
 
 To open a whole day as a file instead:
 
@@ -419,7 +421,7 @@ Give one account to someone else who uses TouchOTP, near you or far away, throug
 
 **Add the person first.** Each of you has a card: your name and the public keys of your devices, signed by one of them. A card names no devices and says nothing about what devices you have.
 
-- **Together:** one of you chooses **Show My Code**, the other **Scan Their Code**. Being there is the proof, so the person is added at once. On the Mac, Scan Their Code selects the code on your screen, as Scan QR from screen does.
+- **Together:** one of you chooses **Show My Code**, the other **Scan Their Code**. On an iPhone or iPad the camera scans the code, and being there is the proof, so the person is added at once. On a Mac, Scan Their Code selects the code on your screen, as Scan QR from screen does. A code on a screen may be a picture someone sent, so the Mac shows 6 words to check. **My Code** shows the same 6 words under the code on every device, and the person showing it reads them out. Add them only if every word is the same.
 - **Apart:** choose **Send My Card** and send the file. When they open it, both screens show the same 6 words. Call each other and read them. They add you only if every word is the same. If the words differ, the card may not be yours, so do not add it.
 - **Both ways, with one call:** after you open someone's card, TouchOTP offers **Send Your Card Back**. The 6 words come from both cards, so reading them once checks both directions. When you both confirm them, each of you has added the other.
 

@@ -124,7 +124,7 @@ Turn Off offers **Keep the iCloud Copy** (turning off as before) and **Delete th
 
 **The order**, so that nothing on any device is lost:
 
-1. A plain warning, then Touch ID or Face ID (on the Mac when the page opens) and one more question.
+1. A plain warning, then Touch ID or Face ID (asked again even on the Mac where Settings is already open) and one more question.
 2. The same check once more. A refusal changes nothing.
 3. In one save the vault leaves iCloud as Turn Off does, and the device notes `cloudErasing`. From here on its vault and Trash are never touched.
 4. Everything in the app's folder in iCloud is erased: the device files first, then `History` and `Keys`, then the folders set aside, then anything this version does not know.

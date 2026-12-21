@@ -3,14 +3,14 @@ import SwiftUI
 
 // The Mac's Devices and Daily Backups pages, opened from Settings with showDevices() and showDailyBackups(). They open
 // inside the Settings window in place of its list, as its other pages do, in the same look (SettingsLook.swift).
-// One Touch ID check opens the vault for the visit; the names in the other devices' files and the daily copies can
+// The vault Settings holds open covers the visit (SettingsModel.vault); the names in the other devices' files and the daily copies can
 // only be read with its Recovery Key. The file work is in Cloud.swift, the same as on the iPhone. Design/SYNC.md,
 // "Devices and daily backups".
 
 @MainActor func showDevices() {
     guard let settings = SettingsWindow.model else { return }
     settings.act {
-        let model = DevicesModel(try Session(reason:"show your devices"))
+        let model = DevicesModel(try settings.vault(for:.devices))
         settings.page = .devices
         settings.devicesPage = model
     }
@@ -19,7 +19,7 @@ import SwiftUI
 @MainActor func showDailyBackups() {
     guard let settings = SettingsWindow.model else { return }
     settings.act {
-        let model = BackupsModel(try Session(reason:"show your daily backups"))
+        let model = BackupsModel(try settings.vault(for:.dailyBackups))
         settings.page = .dailyBackups
         settings.backupsPage = model
     }
@@ -29,7 +29,7 @@ extension SettingsModel {
     // Remove, after its question on the Devices page.
     func forgetDevice(_ device: CloudDevice) {
         question = nil
-        act { self.devicesPage?.remove(device) }
+        act { _ = try self.vault(for:.removeDevice); self.devicesPage?.remove(device) }
     }
 }
 

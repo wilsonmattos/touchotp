@@ -82,7 +82,7 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
     }
     private var file: URL { folder.appendingPathComponent("vault.v1") }
     var exists: Bool { FileManager.default.fileExists(atPath:file.path) }
-    var canShare: Bool { ShareDevice.live != nil }
+    var canShare: Bool { share != nil }
 
     func open(_ reason: String) async throws -> any VaultSession {
         let opener: DeviceCheck.Opener

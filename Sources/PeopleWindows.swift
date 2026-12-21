@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 // Settings → People on the Mac, and a card or a share that came as a file (Sharing.swift). The pages open inside the
-// Settings window in place of its list, in its look, as on the iPhone (iOS/App/Share/PeopleView.swift). One Touch ID
-// check opens the vault for the visit; every change after that is saved on it (Session.shared).
+// Settings window in place of its list, in its look, as on the iPhone (iOS/App/Share/PeopleView.swift). The vault
+// Settings holds open covers the visit (SettingsModel.vault); every change after that is saved on it (Session.shared).
 
 enum PeopleStep: Equatable {
     case list
@@ -19,7 +19,7 @@ enum PeopleStep: Equatable {
 @MainActor func showPeople() {
     guard let settings = SettingsWindow.model else { return }
     settings.act {
-        let model = PeopleModel(try Session(reason:"open People"),settings:settings)
+        let model = PeopleModel(try settings.vault(for:.people),settings:settings)
         settings.page = .people
         settings.peoplePage = model
     }
@@ -34,6 +34,7 @@ enum PeopleStep: Equatable {
     @Published private(set) var code: CGImage?          // its QR code
     @Published private(set) var cardWords: [String] = []
     @Published private(set) var cardFile: URL?          // the owner's card as a file, while the share menu has it
+    private var sending: URL?                           // the card the share menu has now, until it says it is done
     @Published private(set) var checking: Card?         // a card that waits for the 6 words
     @Published private(set) var checkWords: [String] = []
     @Published private(set) var received: ReceivedShare?
@@ -99,9 +100,13 @@ enum PeopleStep: Equatable {
         }
         return true
     }
-    // The page goes: the card file with it, and what a share showed.
-    func leave() {
-        endCardFile()
+    // The page goes: the card file with it, and what a share showed. keepingSend: another app came to the front; a card
+    // the share menu is still sending stays for it (Outbox.keepUntilSent) and goes when the sending is over.
+    func leave(keepingSend: Bool = false) {
+        if keepingSend, let file = cardFile, file == sending {
+            Outbox.keepUntilSent(file)
+            cardFile = nil
+        } else { endCardFile() }
         turn += 1
         (received,checking,checkWords,reply) = (nil,nil,[],nil)
     }
@@ -145,7 +150,16 @@ enum PeopleStep: Equatable {
         // Once on the screen, so the menu has a place to open from.
         DispatchQueue.main.async { [weak self] in
             guard let self = self, mine == self.turn else { return }
-            SendOut.show(file,self.anchor.view) { [weak self] _ in if self?.cardFile == file { self?.endCardFile() } }
+            self.present(file)
+        }
+    }
+    // The share menu for a card file. When it is done, the file goes, also after its page went (Outbox.keepUntilSent).
+    private func present(_ file: URL) {
+        sending = file
+        SendOut.show(file,anchor.view) { [weak self] _ in
+            if self?.sending == file { self?.sending = nil }
+            if Outbox.sendingOver(file) { return }
+            if self?.cardFile == file { self?.endCardFile() }
         }
     }
     func endCardFile() {
@@ -228,7 +242,7 @@ enum PeopleStep: Equatable {
                 let file = cardFile!
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self, mine == self.turn else { return }
-                    SendOut.show(file,self.anchor.view) { [weak self] _ in if self?.cardFile == file { self?.endCardFile() } }
+                    self.present(file)
                 }
             case .failure(let error): (checkWords,wordsFailed,problem) = ([],true,error.localizedDescription)
             }
@@ -374,12 +388,17 @@ enum PeopleStep: Equatable {
         SettingsPage(title:"My Code",text:MacPeopleWords.showNote) {
             if let code = people.code, let card = people.card {
                 Image(decorative:code,scale:1).interpolation(.none).resizable().scaledToFit()
-                    .frame(width:300,height:300).padding(12)
+                    .frame(width:186,height:186).padding(12)
                     .background(Color.white,in:RoundedRectangle(cornerRadius:Paper.corner,style:.continuous))
                     .frame(maxWidth:.infinity)
                     .accessibilityElement(children:.ignore).accessibilityAddTraits(.isImage)
                     .accessibilityLabel("Your code. They scan it with TouchOTP.")
                 Text(card.name).font(.system(size:22,weight:.bold)).foregroundColor(Paper.ink).frame(maxWidth:.infinity)
+                // The words of exactly this card, the ones a Mac that scans it asks to check. Nothing until they are found.
+                if !people.cardWords.isEmpty {
+                    Text(MacPeopleWords.showWords).font(.system(size:15)).foregroundColor(Paper.soft).fixedSize(horizontal:false,vertical:true)
+                    Words(words:people.cardWords)
+                }
             }
             said
         } buttons: {

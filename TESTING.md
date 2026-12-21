@@ -97,12 +97,23 @@ The simulator has no security chip, no camera and no real iCloud. So these need 
 
 **Mac**
 
-1. Open **Settings**, choose **Access PIN** under **Unlock**, enter a PIN twice, choose **Save** and use Touch ID.
+1. Open **Settings**, choose **Access PIN** under **Unlock**, enter a PIN twice, choose **Save**. Settings is already unlocked, so Touch ID is not asked again.
 2. Open the vault and cancel Touch ID. The **Access PIN** window opens. Enter the PIN: the vault opens.
 3. Open the vault again, cancel Touch ID, and choose **Cancel** in the PIN window. Nothing opens and no message appears.
 4. In **Settings → Access PIN** choose **Turn Off Access PIN**, then **Turn Off**, and use Touch ID. Open the vault and cancel Touch ID: no PIN window opens.
 
 A copy built from the source cannot keep the PIN, because it is not signed for the Mac's own Keychain. The row is not shown there.
+
+## Mac Settings and Touch ID in 2.7.4
+
+Use demo accounts only.
+
+1. Open **Settings** from the shield. Touch ID is asked once. Visit Devices, Daily Backups, People, Access PIN and the iCloud group: no page asks again.
+2. Open the vault, unlock it, and click the gear. Settings opens with no prompt.
+3. In Settings, do each of these and check that each asks for Touch ID once, every time: Show Recovery Key, Copy Recovery Key, Change Recovery Key, Change Access PIN, Turn Off Access PIN, Export, Remove (a device), Start Over in iCloud, Delete the iCloud Copy (also Delete the Rest) and Turn Off iCloud. Setting a first Access PIN asks too. Delete the iCloud Copy asks at the moment you delete. Cancel the prompt: nothing changes.
+4. With Settings open, put the Mac to sleep, then wake it. Repeat with Lock Screen and the screen saver. Settings must be gone, and anything typed or shown (a Recovery Key, a PIN, a File Password) must be gone with it.
+5. Open a Settings page and type something in it, click another app, then come back. The page is closed and what you typed or showed is gone, the Settings list is still there, and the next page asks for Touch ID once. Its pages then stay quiet. Leave Settings alone for 180 seconds: it closes.
+6. Cancel Touch ID when Settings opens and use the Access PIN. Everything in Settings works except the ten actions in step 3, which still need Touch ID.
 
 ## Login matching in 1.3
 
@@ -148,7 +159,8 @@ These need real devices, because AirDrop and iCloud cannot be tested in a simula
 
 1. AirDrop a share to an iPhone or iPad within 5 minutes of making it. It lands in Files > Downloads. Tap it once: TouchOTP opens (after Face ID or Touch ID) on Shared With You, without the Share step. Choose Add Account, and check that the file is still in Downloads.
 2. Person A chooses Send My Card and sends it. Person B opens it and chooses Send Your Card Back. A opens the reply. Both screens show the same 6 words; read them once on a call, both choose They Match, and check that each now has the other in People.
-3. Open a share more than 7 minutes after it was made (5 minutes plus 2 for clocks). It must say "This share expired at <time>. Ask <name> to share it again."
+3. Add a person by code. On an iPhone or iPad choose **Show My Code** on one device and **Scan Their Code** on the other: the person is added at once. On a Mac choose **Scan Their Code** with the other device's code on screen: it shows 6 words, and the same 6 words are under **My Code** on the other device, on the Mac and the iPhone. Check that the words match, and that the Mac adds the person only after you confirm them.
+4. Open a share more than 7 minutes after it was made (5 minutes plus 2 for clocks). It must say "This share expired at <time>. Ask <name> to share it again."
 
 ## iCloud key tools in 2.5
 

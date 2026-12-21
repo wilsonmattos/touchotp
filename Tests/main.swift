@@ -1327,10 +1327,99 @@ func runTests() throws {
     try runSyncTests(merged,k,header)
     try runTrashTests()
     try runSiteTests()
+    try runSettingsTests()
     print("PASS \(checks) checks")
 }
 
 // The site that the shortcut and the screen scan find, and how a typed address matches it.
+// Mac Settings: one Touch ID check per visit, and exactly ten steps that ask again (SettingsUnlock.swift).
+func runSettingsTests() throws {
+    // A pretend vault: its number tells which Touch ID check opened it. Reading it again keeps the number.
+    struct Opened: Equatable { let check: Int; var reads = 0 }
+    final class Mac { var checks: [String] = []; var replaced = false; var cancel = false }
+    func step(_ s: SettingsStep,_ u: inout SettingsUnlock<Opened>,_ mac: Mac) throws -> Opened {
+        try u.vault(for:s,reopen:{ v in
+            if mac.replaced { throw NSError(domain:"replaced",code:1) }
+            var again = v; again.reads += 1; return again
+        },open:{
+            mac.checks.append(s.reason)
+            if mac.cancel { throw NSError(domain:"cancel",code:-2) }
+            return Opened(check:mac.checks.count)
+        })
+    }
+    let pages: [SettingsStep] = [.devices,.dailyBackups,.people,.addPerson,.openShare,.turnOnCloud,.newRecoveryKey,.importFile,.eraseCheck]
+    // The ten actions. Change Access PIN covers a first PIN (setPin), Delete the iCloud Copy covers Delete the Rest.
+    let ten: [SettingsStep] = [.showRecoveryKey,.copyRecoveryKey,.changeRecoveryKey,.setPin,.changePin,.turnOffPin,.export,.removeDevice,.startOver,.deleteCloud,.deleteRest,.turnOffCloud]
+    try group("T-553 Settings asks for Touch ID once when it opens, never from an unlocked vault, and its pages never ask again") {
+        // From the shield: one check, then every page on the same unlock, read again from its file each time.
+        var u = SettingsUnlock<Opened>(), mac = Mac()
+        let first = try step(.open,&u,mac)
+        expect(mac.checks == ["open Settings"] && u.holds,"opening Settings asks once")
+        for p in pages { let v = try step(p,&u,mac); expect(v.check == first.check && v.reads > 0,"\(p) uses the unlock of the visit") }
+        expect(mac.checks.count == 1,"no page asks again (\(mac.checks))")
+        // From the vault's gear: its unlock is handed over, so nothing asks at all.
+        var g = SettingsUnlock<Opened>(), gm = Mac()
+        g.handed(Opened(check:99))
+        for p in pages { expect(try step(p,&g,gm).check == 99,"\(p) uses the vault's unlock") }
+        expect(gm.checks.isEmpty,"Settings from an open vault asks nothing")
+        // Closed (or the screen gone, or another app in front) and opened again: one check again.
+        u.end()
+        expect(!u.holds,"closing drops the unlock")
+        _ = try step(.open,&u,mac); _ = try step(.devices,&u,mac)
+        expect(mac.checks.count == 2,"reopened Settings asks once more, then not for a page")
+        // A vault made again since: the page asks once and holds the new one.
+        mac.replaced = true
+        let after = try step(.people,&u,mac)
+        mac.replaced = false
+        expect(mac.checks.count == 3 && after.check == 3 && u.held?.check == 3,"a replaced vault is asked for once")
+        _ = try step(.dailyBackups,&u,mac)
+        expect(mac.checks.count == 3,"and then held again")
+        // Touch ID canceled when Settings opens: Settings still opens, and the first page asks.
+        var c = SettingsUnlock<Opened>(), cm = Mac()
+        cm.cancel = true
+        rejects { _ = try step(.open,&c,cm) }
+        cm.cancel = false
+        expect(!c.holds,"a canceled check holds nothing")
+        _ = try step(.devices,&c,cm); _ = try step(.people,&c,cm)
+        expect(cm.checks == ["open Settings","show your devices"],"the first page asks once, the next none")
+        // The gear's hand-over is taken only at once.
+        expect(SettingsUnlock<Opened>.handOverFresh(givenAt:500,now:500.2),"a hand-over taken at once")
+        expect(!SettingsUnlock<Opened>.handOverFresh(givenAt:500,now:500+SettingsUnlock<Opened>.handOverLimit),"a stale hand-over is not taken")
+        expect(!SettingsUnlock<Opened>.handOverFresh(givenAt:500,now:499),"a hand-over from the future is not taken")
+    }
+    try group("T-556 Mac Settings closes after 180 seconds without use, like the vault, never while a step is at work") {
+        expect(SettingsIdle.limit == 180,"three minutes")
+        expect(!SettingsIdle.closes(lastUse:100,now:279.9,working:false),"used less than three minutes ago")
+        expect(SettingsIdle.closes(lastUse:100,now:280,working:false),"three minutes without use")
+        expect(!SettingsIdle.closes(lastUse:100,now:900,working:true),"a Touch ID check or a file panel is never idle")
+        expect(SettingsIdle.closes(lastUse:0,now:2,working:false,limit:2),"a shorter limit for the windows test")
+    }
+    try group("T-554 exactly the ten actions in Mac Settings ask for Touch ID again, once each time, naming the step") {
+        expect(Set(SettingsStep.allCases.filter(\.asksAgain)) == Set(ten),"the ten: \(SettingsStep.allCases.filter(\.asksAgain))")
+        var u = SettingsUnlock<Opened>(), mac = Mac()
+        _ = try step(.open,&u,mac)
+        for s in ten {
+            let before = mac.checks.count
+            _ = try step(s,&u,mac)
+            expect(mac.checks.count == before+1 && mac.checks.last == s.reason,"\(s) asks once")
+            _ = try step(s,&u,mac)
+            expect(mac.checks.count == before+2,"\(s) asks again the next time")
+            _ = try step(.devices,&u,mac)
+            expect(mac.checks.count == before+2,"a page after \(s) asks nothing")
+        }
+        // A canceled check of one of the ten keeps the unlock of the visit.
+        let held = u.held
+        mac.cancel = true
+        rejects { _ = try step(.export,&u,mac) }
+        mac.cancel = false
+        expect(u.held == held,"canceling Export keeps Settings open as it was")
+        let reasons = SettingsStep.allCases.map(\.reason)
+        expect(Set(reasons).count == reasons.count && !reasons.contains { $0.isEmpty },"every step has its own words")
+        expect(ten.allSatisfy { !$0.reason.contains("\u{2014}") },"no em dash")
+        expect(SettingsStep.allCases.filter(\.creates) == [.turnOnCloud,.startOver,.importFile],"only these may make a vault")
+    }
+}
+
 func runSiteTests() throws {
     func typed(_ url: String,login: String? = nil) throws -> Account {
         var a = Account(site:"Example",username:"dan",url:url,tags:"",notes:"",token:Token(key:Data(repeating:9,count:20)))
@@ -1541,5 +1630,6 @@ func runSiteTests() throws {
 if let wanted = wanted {
     try runTrashTests()
     try runSiteTests()
+    try runSettingsTests()
     if checks == 0 { print("FAILED no check is called \(wanted)"); exit(1) }
 } else { try runTests() }
