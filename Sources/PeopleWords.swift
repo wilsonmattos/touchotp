@@ -33,9 +33,5 @@ enum MacPeopleWords {
     static let answersNote = "This card answers yours. The 6 words come from both cards, so one call checks both of you."
     static let sentBackNote = "Your card is on its way. When they open it, these 6 words are on their screen too. Add them only if every word is the same."
     static func updatedByShare(_ name: String) -> String { "\(name) sent a new card with this share. It updated them in People." }
-    static func offerNote(_ site: String,_ name: String) -> String {
-        "\(site) is in your list now. \(name) also sent their card, but anyone can type any name. Add them to People only if you know the key below is theirs. You check 6 words with them on a call first."
-    }
-    static func addToPeople(_ name: String) -> String { "Add \(name) to People" }
     static let unreadableFile = "TouchOTP could not read this file. Nothing was changed."
 }

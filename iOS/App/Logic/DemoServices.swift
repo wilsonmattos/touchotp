@@ -28,7 +28,7 @@ enum DemoScreen: String, CaseIterable, Sendable {
     case people, person, addPerson, myCode, scanCode, sendCard, yourName        // Settings, People and its steps
     case shareAccount, shareReady                   // Share on an account's page: choosing a person, and the share sheet
     case cardWords, received, shareEnded, shareOther, cardUpdated   // a card or a share that came as a file, see DemoSharing
-    case strangerShare, strangerAdded, vouchedShare                 // 2.7.1: a share from someone new (before, and after its account is added), and one that updates Jamie
+    case strangerShare, shareAdded, vouchedShare                   // a share from someone new (before, and after its account is added: no offer), and one that updates Jamie
     case cardSent, replyWords                                       // 2.7.1: a card answered with the owner's own card, and a reply to the owner's card
 }
 

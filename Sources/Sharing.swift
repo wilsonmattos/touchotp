@@ -57,7 +57,7 @@ import Security
 //   Sharing.reply(to:card,in:,me:,now:)   the owner's card that answers `card`, signed here and remembered; send its .file.
 //                                         Then show reply.words(answering:card), and on a match Sharing.add(card,proven:true)
 //   Sharing.add(card,proven:,name:,in:,now:)  saves or updates the person. proven: scanned nearby, or the owner confirmed the
-//                                         words (either kind). The same call for a card, a reply, or the card in a share
+//                                         words (either kind). The same call for a card and for a reply
 //   Sharing.rename / remove / name        the owner's label of a person, removing one, the owner's own name on the card
 //   Sharing.seal(account,for:,in:,me:,now:)   the .touchotp-share file for every device of that person, with the owner's
 //                                         card inside (remembered like myCard's)
@@ -65,9 +65,9 @@ import Security
 //                                         for that person (.update) is applied at once, the owner's label kept. Throws a
 //                                         ShareRefusal that says why not (refusal.words(...)). ShareFile.open is the same
 //                                         without changing the body
-//   received.card, .cardCheck, .offersAdd the sender's card (nil from 2.7.0) and its check when opened; offersAdd: show
-//                                         "Add <name> to People", which goes through the 6 words of received.card (or a
-//                                         reply to it), never added by opening or taking the share
+//   received.card, .cardCheck             the sender's card (nil from 2.7.0) and its check when opened. Only an .update
+//                                         changes People (Sharing.open); a share never offers to add its sender, because
+//                                         the sender has no screen with the 6 words. Nothing is added by taking the share
 //   Sharing.take(received,into:,now:)     adds the account and remembers the share ID, so no device of the owner takes it twice
 //   ShareRules                            the 5 minutes, the slack, the file names and type identifiers
 //
@@ -494,9 +494,8 @@ struct ReceivedShare: Equatable, Sendable {
     let made: Int, until: Int
     let card: Card?             // the sender's card, signed by the device that signed the share. nil: a share from 2.7.0
     let cardCheck: SharingBook.CardCheck?   // that card against People when the share opened. Sharing.open has already
-                                            // applied an .update; .new is a person to offer "Add <name> to People" for
-    // "Add <name> to People", through the 6 words (SharingBook.words(for:)) or by sending the owner's card back.
-    var offersAdd: Bool { cardCheck == .new }
+                                            // applied an .update. Nobody is ever added from a share: its sender has no
+                                            // screen with the 6 words, so they could not be checked
 }
 
 // Why a share does not open. Nothing was changed.

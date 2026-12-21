@@ -109,13 +109,12 @@ struct CardCheckView: View {
     }
 }
 
-// A share that opened here: what it is and who sent it, with the code covered until it is added. From someone new, the page
-// then offers "Add <name> to People".
+// A share that opened here: what it is and who sent it, with the code covered until it is added. It never adds a person.
 struct ReceivedView: View {
     @Environment(AppModel.self) private var model
     private var desk: PeopleDesk { model.people }
     var body: some View {
-        FullPage(desk.added ? "Account Added" : "Shared With You") {
+        FullPage("Shared With You") {
             if let got = desk.received {
                 HStack(spacing:14) {
                     AccountIcon(got.account,size:56)
@@ -125,35 +124,24 @@ struct ReceivedView: View {
                     }
                     .fixedSize(horizontal:false,vertical:true)
                     Spacer(minLength:0)
-                    if desk.added { Image(systemName:"checkmark.circle.fill").font(.title2).foregroundStyle(Theme.tint).accessibilityLabel("Added") }
                 }
                 .padding(16).slab()
                 .accessibilityElement(children:.combine)
-                if desk.added, let card = got.card {
-                    Text(PeopleWords.addedSender(card.name)).pageWords()
-                    Text(PeopleWords.fingerprint(ShareFile.fingerprint(card.signerKeys.sign))).font(.body).foregroundStyle(Theme.soft).fixedSize(horizontal:false,vertical:true)
-                    QuietChoice("Not Now") { model.closeReceived() }
-                } else {
-                    VStack(alignment:.leading,spacing:0) {
-                        row("From",got.sender)
-                        Hairline().padding(.leading,16)
-                        row("Code","••• •••")
-                            .accessibilityLabel("Code hidden until you add it")
-                    }
-                    .slab()
-                    if !got.known { ProblemLabel(PeopleWords.unknownSender) }
-                    if case .update? = got.cardCheck { Text(PeopleWords.updatedBy(got.sender)).font(.body).foregroundStyle(Theme.soft).fixedSize(horizontal:false,vertical:true) }
-                    Text(PeopleWords.receivedNote).pageWords()
+                VStack(alignment:.leading,spacing:0) {
+                    row("From",got.sender)
+                    Hairline().padding(.leading,16)
+                    row("Code","••• •••")
+                        .accessibilityLabel("Code hidden until you add it")
                 }
+                .slab()
+                if !got.known { ProblemLabel(PeopleWords.unknownSender) }
+                if case .update? = got.cardCheck { Text(PeopleWords.updatedBy(got.sender)).font(.body).foregroundStyle(Theme.soft).fixedSize(horizontal:false,vertical:true) }
+                Text(PeopleWords.receivedNote).pageWords()
             }
             if let problem = desk.problem { ProblemLabel(problem) }
         } buttons: {
-            if desk.added, let card = desk.received?.card {
-                BigButton(PeopleWords.addToPeople(card.name),symbol:"person.badge.plus",busy:desk.working) { Task { await model.addSenderToPeople() } }
-            } else {
-                BigButton("Not Now",kind:.plain) { model.closeReceived() }.key(.cancelAction)
-                BigButton("Add Account",symbol:"plus",busy:desk.working) { Task { await model.addReceived() } }
-            }
+            BigButton("Not Now",kind:.plain) { model.closeReceived() }.key(.cancelAction)
+            BigButton("Add Account",symbol:"plus",busy:desk.working) { Task { await model.addReceived() } }
         }
     }
     private func row(_ name: String,_ value: String) -> some View {

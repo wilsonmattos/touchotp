@@ -100,7 +100,7 @@ struct RootView: View {
                 try? await Task.sleep(for:.seconds(1.2))
                 if let person = model.people.book.list.first { await model.share(first.id,with:person) }
             }
-        case .cardWords, .received, .shareEnded, .shareOther, .cardUpdated, .strangerShare, .strangerAdded, .vouchedShare, .cardSent, .replyWords: break        // see DemoSharing.file
+        case .cardWords, .received, .shareEnded, .shareOther, .cardUpdated, .strangerShare, .shareAdded, .vouchedShare, .cardSent, .replyWords: break        // see DemoSharing.file
         case .pinSetup: model.pin.offering = true; model.sheet = .pin
         }
     }

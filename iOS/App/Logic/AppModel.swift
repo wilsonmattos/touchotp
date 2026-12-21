@@ -1226,7 +1226,7 @@ extension AppModel {
         } catch { explain(error,"This share did not open") }
     }
     func addReceived() async {
-        guard let received = people.received, !people.added else { return }
+        guard let received = people.received else { return }
         await peopleWork { turn in
             let session = try openSession()
             try await change(session) { s in
@@ -1235,28 +1235,11 @@ extension AppModel {
             guard turn == visit else { return }
             say("Added \(received.account.site)")
             fetchIcon(received.account)
-            // From someone new, the page stays and offers their card (Add <name> to People).
-            if received.offersPerson { people.added = true; return }
             sheet = nil
             people.clear()
         }
     }
     func closeReceived() { sheet = nil; people.clear() }
-    // "Add <name> to People": the sender's card goes the same way as one that came as a file, through the 6 words, and may
-    // be answered with the owner's own card.
-    func addSenderToPeople() async {
-        guard people.added, let card = people.received?.card else { return }
-        let turn = visit
-        guard !handling else { return }
-        handling = true                 // no waiting file takes the page between the two
-        defer { handling = false; openNext() }
-        sheet = nil
-        people.clear()
-        try? await Task.sleep(for:.seconds(0.6))
-        guard turn == visit, isOpen else { return }
-        await cardArrived(card)
-    }
-
     // Files made here for the share sheet: in this app's own temporary folder, readable only while the device is unlocked.
     static var outbox: URL { URL.temporaryDirectory.appendingPathComponent("Sharing",isDirectory:true) }
     static func keep(_ data: Data,named name: String) throws -> URL {
