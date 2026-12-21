@@ -59,8 +59,12 @@ struct FileSheet: UIViewControllerRepresentable {
 // A person's code: their card as a QR code, black on white in dark mode too, or cameras cannot read it.
 struct CardCode: View {
     let card: Card
-    var limit: CGFloat = 340            // the widest the code is drawn; a small screen asks for less
+    var fitsScreen = false              // leaves room for the words under it: as wide as the screen allows, never under about 220 points
     @State private var image: CGImage?
+    private var limit: CGFloat {
+        guard fitsScreen, !Device.isPad else { return 340 }
+        return min(340,max(220,UIScreen.main.bounds.height-600))
+    }
     var body: some View {
         Group {
             if let image {
