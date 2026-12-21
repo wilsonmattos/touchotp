@@ -35,9 +35,11 @@ TouchOTP   1 / 1
 - **Adds accounts quickly.** Drag a box around a QR code on your screen, pick an image, or paste a key.
 - **Forgives a wrong click.** A deleted account waits in TouchOTP's own Trash for 30 days, and one click puts it back.
 - **Works with your other Macs.** Optional encrypted backup and sync through your own iCloud, with 30 days of copies.
+- **Shares with people you trust.** Send one account to someone else who uses TouchOTP; only their devices can open it.
+- **A PIN when Touch ID can't.** An optional Access PIN of your own.
 - **Works offline.** Codes never need the internet.
 
-There is also an [iPhone app](#the-iphone-app). It is in private testing and cannot be downloaded yet.
+There is also an [iPhone and iPad app](#the-iphone-app). It is in private testing and cannot be downloaded yet.
 
 **Contents:** [Install](#install) · [Updates](#updates) · [First account](#add-your-first-account) · [Get a code](#get-a-code) · [The vault](#the-vault) · [The Trash](#the-trash) · [Icons](#account-icons) · [Settings](#settings) · [Access PIN](#access-pin) · [iCloud and other Macs](#icloud-backup-and-several-macs) · [Backups](#backups-you-keep-yourself) · [Phone](#put-an-account-on-your-phone) · [Share](#share-an-account-with-a-person) · [iPhone app](#the-iphone-app) · [Terminal](#using-touchotp-in-terminal) · [Troubleshooting](#troubleshooting) · [Security](#security-decisions) · [Build it yourself](#build-it-yourself)
 
@@ -51,7 +53,7 @@ You need an Apple silicon Mac with Touch ID and macOS 13 or newer. Scanning a QR
 
 The app is signed by Rapid Crush, Inc. and checked by Apple.
 
-From version 2.0, TouchOTP [updates itself](#updates). **To update an older version,** quit it from the shield, then install the new version the same way and choose **Replace**. You do this once. Your accounts and settings stay. The version you have, with its build number, such as 2.5.0 (2026122001), is at the bottom of the shield menu. If several Macs share your accounts, update all of them at the same time. Versions before 1.6 have no [Trash](#the-trash), so an account you delete there can only be put back from a Mac that has 1.6 and still had the account.
+From version 2.0, TouchOTP [updates itself](#updates). **To update an older version,** quit it from the shield, then install the new version the same way and choose **Replace**. You do this once. Your accounts and settings stay. The version you have, with its build number, such as 2.7.2 (2026122103), is at the bottom of the shield menu. If several Macs share your accounts, update all of them at the same time. Versions before 1.6 have no [Trash](#the-trash), so an account you delete there can only be put back from a Mac that has 1.6 and still had the account.
 
 > [!IMPORTANT]
 > Keep your current authenticator until a TouchOTP code has signed you in, and save each site's recovery codes. Then turn on [iCloud](#icloud-backup-and-several-macs) in Settings or [export a backup](#backups-you-keep-yourself). If Touch ID or your Mac is lost, nothing else opens your accounts.
@@ -81,7 +83,7 @@ A copy that you [built yourself](#build-it-yourself) has no updater, and neither
 | **Add from QR image** | Pick a saved picture of a QR code |
 | **Export encrypted backup** | Save all accounts to a file with a File Password |
 | **Import encrypted backup** | Add accounts from a backup file |
-| **Settings…** | Look, Access PIN, iCloud, Devices, Daily Backups, export and import, the shortcut and updates |
+| **Settings…** | Look, Access PIN, iCloud, Devices, Daily Backups, export and import, People, the shortcut and updates |
 | **Check for Updates…** | Look for a new version now. When one was found, this line says **Update to** and its number |
 
 ## Add your first account
@@ -193,11 +195,12 @@ Words you type with spaces between them must all match, so `work laptop` finds a
 
 Choose an account to see its code and everything you can do with it:
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/account-dark.png"><img src="Design/screenshots/account.png" width="640" alt="An account page with its code, Edit, Show setup QR and Delete"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/account-dark.png"><img src="Design/screenshots/account.png" width="640" alt="An account page with its code, Edit, Show setup QR, Share and Delete"></picture>
 
 - **Copy code** copies it, like Return, and closes the vault.
 - **Edit…** changes its name, address, tags or notes.
 - **Show setup QR…** displays the QR code to add this account to your phone.
+- **Share…** sends this account to someone in your People, see [Share an account](#share-an-account-with-a-person).
 - **Delete…** asks first, then moves it to TouchOTP's own [Trash](#the-trash). This does not turn off two-factor sign-in on the website, so do that first or you may be locked out.
 
 **To change an account's key,** for example after resetting it on the website, add the new QR code as a new account, sign in with it, and then delete the old one.
@@ -266,6 +269,7 @@ Settings is one page of groups, with one **Done** at the bottom. A row with an a
 | **Unlock** | **Access PIN**, a PIN of your own for when Touch ID cannot open TouchOTP. See [Access PIN](#access-pin) |
 | **iCloud** | Off: what iCloud does, and **Turn On** (or **Connect** when another device is already there). On: whether it is working, then **Recovery Key**, **Devices**, **Daily Backups** and **Turn Off iCloud**. See [iCloud backup and several Macs](#icloud-backup-and-several-macs) |
 | **Backup** | **Export** and **Import**, see [Backups you keep yourself](#backups-you-keep-yourself) |
+| **Sharing** | **People**, see [Share an account with a person](#share-an-account-with-a-person) |
 | **Mac** | **Keyboard shortcut**: click it and press the new keys. A function key such as F6 works alone. Esc cancels, and **Reset** brings back Control–Option–O. **Show icon in Dock**: clicking the Dock icon opens the vault; the shield is always in the menu bar. **Show website icons**: asks each account's website for its icon; with this off, TouchOTP uses the internet only for iCloud, for [updates](#updates), and when you click **Get from website**. **Start at login**: opens TouchOTP quietly so the shortcut is ready; your vault stays locked |
 | **Updates** | **Check for updates automatically** looks on GitHub about once a day; with it off, TouchOTP looks only when you ask. **Install updates automatically** is off at first and installs a new version while you are away from your Mac. **Check Now** looks right away |
 | **About** | The version, with its build number |
@@ -411,13 +415,21 @@ Some apps ignore unusual settings. If the codes differ, check the number of digi
 
 ## Share an account with a person
 
-Give one account to someone else who uses TouchOTP, near you or far away, through any way of sending a file: Messages, Mail, AirDrop or Files. Only that person's devices can open it. A share or card you receive in Messages, Mail or Files opens straight in TouchOTP. AirDrop always puts the file in Downloads (in Files on an iPhone or iPad, a rule from Apple that no app can change): tap it there once, or double-click it on a Mac, and TouchOTP opens. The file stays in Downloads afterward, because TouchOTP never deletes your files. It opens only once and only for 5 minutes, so you can delete it. On the iPhone and iPad it is in **Settings → People**, and **Share** on an account's page. There is no server: the file travels the way you send it.
+Give one account to someone else who uses TouchOTP, near you or far away, through any way of sending a file: Messages, Mail, AirDrop or Files. Only that person's devices can open it. A share or card you receive in Messages, Mail or Files opens straight in TouchOTP. AirDrop always puts the file in Downloads (in Files on an iPhone or iPad, a rule from Apple that no app can change): tap it there once, or double-click it on a Mac, and TouchOTP opens. The file stays in Downloads afterward, because TouchOTP never deletes your files. It opens only once and only for 5 minutes, so you can delete it. It is in **Settings → Sharing → People**, and **Share** on an account's page, on the Mac (**Share…**), the iPhone and the iPad. There is no server: the file travels the way you send it.
 
 **Add the person first.** Each of you has a card: your name and the public keys of your devices, signed by one of them. A card names no devices and says nothing about what devices you have.
 
-- **Together:** one of you chooses **Show My Code**, the other **Scan Their Code**. Being there is the proof, so the person is added at once.
+- **Together:** one of you chooses **Show My Code**, the other **Scan Their Code**. Being there is the proof, so the person is added at once. On the Mac, Scan Their Code selects the code on your screen, as Scan QR from screen does.
 - **Apart:** choose **Send My Card** and send the file. When they open it, both screens show the same 6 words. Call each other and read them. They add you only if every word is the same. If the words differ, the card may not be yours, so do not add it.
 - **Both ways, with one call:** after you open someone's card, TouchOTP offers **Send Your Card Back**. The 6 words come from both cards, so reading them once checks both directions. When you both confirm them, each of you has added the other.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/people-dark.png"><img src="Design/screenshots/people.png" width="560" alt="People in Settings on the Mac, with the people you share with"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/words-dark.png"><img src="Design/screenshots/words.png" width="560" alt="Check the 6 Words on the Mac, with Send Your Card Back"></picture>
+
+<p>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-people-dark.png"><img src="Design/screenshots/iphone-people.png" width="230" alt="People on the iPhone, with the people you share with"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-words-dark.png"><img src="Design/screenshots/iphone-words.png" width="230" alt="Check the 6 Words on the iPhone, with Send Your Card Back"></picture>
+</p>
 
 The name in People is your own name for that person. It starts as the name on their card, you can change it at any time, and a new card from them never changes it. If their card says something else, their page shows **Calls themselves: …**.
 
@@ -452,7 +464,7 @@ TouchOTP for iPhone shows the same accounts as your Macs. **It is in private tes
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-devices-dark.png"><img src="Design/screenshots/iphone-devices.png" width="230" alt="The Devices page on the iPhone: this iPhone with Rename, and an iPad and a Mac, each with when it was last used and Remove"></picture>
 </p>
 
-- **Get a code.** Touch an account anywhere to copy its code. iOS clears it after 30 seconds. Touch the **i** to see the account, edit it, show its setup QR or delete it.
+- **Get a code.** Touch an account anywhere to copy its code. iOS clears it after 30 seconds. Touch the **i** to see the account, edit it, show its setup QR, share it or delete it.
 - **Hide codes.** Turn this on in Settings if others can see your screen. The list then shows no codes and no **i**. Touch an account to open it and see its code. It is off at first, and each device has its own setting.
 - **Add an account.** Point the camera at a QR code, choose a photo, paste, or type the key.
 - **Locked when you are not using it.** Face ID or Touch ID opens it. It locks when you leave the app, and after three minutes without a touch.
@@ -562,6 +574,8 @@ Commands that need a form or a file open a normal window. `otp scan` asks for Sc
 | A new Mac doesn't offer to connect | Check that both Macs use the same Apple account with iCloud Drive on, then wait a few minutes |
 | The shield menu has no **Check for Updates…** | Your version is older than 2.0, or you built it yourself. Install the [latest release](https://github.com/wilsonmattos/touchotp/releases/latest) by hand, or build again |
 | An update cannot be installed | Move TouchOTP to **Applications** and open it from there, not from the disk image. Otherwise install the [latest release](https://github.com/wilsonmattos/touchotp/releases/latest) by hand |
+| "This share has expired" | Ask the sender to share it again; a share opens for 5 minutes |
+| "Sharing is not available on this Mac" | Your copy was built from source. Install the [latest release](https://github.com/wilsonmattos/touchotp/releases/latest) |
 | Settings says the iCloud update failed | Your accounts are safe on this Mac. TouchOTP tries again the next time you open the vault or make a change. If it says that a file is still downloading, or that iCloud has newer changes, wait a minute and open the vault again |
 | "The Recovery Key was changed on another device" | Your accounts here are kept. Choose **Enter New Recovery Key** and type the new key, which that device shows in Settings, see [Change the Recovery Key](#change-the-recovery-key) |
 | "TouchOTP was started over on another device" | Another device chose **Start Over in iCloud**. Your accounts here are kept. Enter the new key to connect, see [If you lost your Recovery Key](#if-you-lost-your-recovery-key) |
@@ -589,7 +603,7 @@ otp doctor
 
 The installer builds for your Mac, runs the tests, signs the app, and puts it in Applications, which needs an administrator account but no sudo. It also installs the `otp` command. `bash install.sh --test` builds and tests without installing, and `--dmg` makes a disk image in `dist/`.
 
-Your build is signed only for your Mac. macOS may ask for browser and screen access again after each rebuild, and a new Mac asks for the Recovery Key instead of connecting through iCloud Keychain. It also keeps its iCloud files in a separate folder from released versions. Set `TOUCHOTP_SIGN_IDENTITY` to use your own signing identity.
+Your build is signed only for your Mac. macOS may ask for browser and screen access again after each rebuild, and a new Mac asks for the Recovery Key instead of connecting through iCloud Keychain. It has no Access PIN and no sharing either, because both need the Keychain that only the released app is signed for; Settings does not show them. It also keeps its iCloud files in a separate folder from released versions. Set `TOUCHOTP_SIGN_IDENTITY` to use your own signing identity.
 
 **Updates are only in released copies,** because an update is signed for the released app. To update your own copy, pull the new code and run `bash install.sh` again. `bash install.sh --updater` builds the app the way it is released, to check that part, and installs nothing. It downloads the [Sparkle](https://sparkle-project.org) framework once, in one fixed version with a fixed checksum, into `.build/`.
 
@@ -619,6 +633,7 @@ Such a build has its own iCloud folder. It does not share accounts with released
 * All metadata and secrets are encrypted together. Apple CryptoKit performs AES-256-GCM using a key derived by HKDF-SHA256 from Secure Enclave P-256 key agreement. The local envelope includes the hardware-wrapped private key representation and a public peer key. The plaintext private key is never requested. Apple controls biometric authorization of the private operation. The app never handles fingerprint data.
 * A fresh LAContext is created for each vault opening. The biometric rule is `.biometryAny` plus `.privateKeyUsage`, with no configured password or Watch alternative. Fingerprint changes do not intentionally invalidate access. Anyone enrolled for your Mac user can unlock it. Keep the Mac login secure.
 * The optional Access PIN is a second Secure Enclave P-256 key whose rule is `.privateKeyUsage` plus `.applicationPassword`, accessible only while the device has a passcode and only on this device. The PIN reaches the chip through `LAContext.setCredential(_:type:.applicationPassword)` with no prompt. The vault key is sealed to it by P-256 key agreement, HKDF-SHA256 and AES-256-GCM, authenticated with a hash of the vault's header, so a PIN of a vault that was set aside opens nothing. Wrong tries are counted in this device's Keychain, never synchronized, before the chip is asked. `bash iOS/check.sh pin` fails the build when any other key rule appears.
+* Sharing uses two more Secure Enclave P-256 keys per device (key agreement and signing), with the rule `.privateKeyUsage`, this device only, while unlocked. A share is sealed per receiving device with an ephemeral P-256 key, ECDH, HKDF-SHA256 and AES-256-GCM; the header binds the version, share ID, sender name, time made and deadline, and the sending device signs the whole file. A card is signed by one of the owner's devices and names no devices. The 6 words are PBKDF2-HMAC-SHA256 (100,000 rounds) over the card keys, or over both cards for a reply: 54 bits. The 5-minute limit and the one-time open are enforced by the receiving app, not by the file.
 * Backups use independent AES-256-GCM encryption with a random 32-byte salt, PBKDF2-HMAC-SHA256 with 1,200,000 iterations, NFC-normalized UTF-8 password bytes and a random nonce. The authenticated header fixes the format version and salt. This prevents silent tampering, but cannot stop someone with a copy trying weak passwords offline.
 * Copying a code marks the pasteboard transient and concealed. Universal Clipboard may offer the code to nearby devices of the same Apple Account, because a code is worthless soon after. A copied Recovery Key may travel like a code, from the Mac as from the iPhone and iPad. A File Password is never copied: you type it. A short-lived helper attempts to clear the copied value after 30 seconds, provided the pasteboard is unchanged. The full 30 seconds leaves time to paste a code copied just before rollover, though a site may refuse an expired code. The cleanup is best effort and covers only the Mac you copied on, not a device that received the code. On the iPhone and iPad, iOS removes the copy after 30 seconds. Clipboard history tools can ignore markers and other local processes may read the code. Exclude the app from clipboard managers. Never put setup secrets or Recovery Keys in shell arguments.
 * Decrypted accounts exist in application memory during use. While the vault is open, its accounts stay decrypted so that opening or adding one needs no second touch. Adding from the shield or `otp` unlocks the vault before the form, and it stays unlocked while you fill the form in. The accounts are dropped when the vault closes, and the vault closes when the Mac goes to sleep, the screen locks or the screen saver starts, with every form, question and file dialog open in it. Showing a setup QR always asks for Touch ID again. Swift does not guarantee wiping all copies. The idle time limits apply to the vault and code windows, not to forms and file dialogs, so a form you leave open on an unlocked Mac stays open until you close it. Close dialogs before leaving your Mac. A compromised login, malware, clipboard monitoring, screen capture and a malicious replacement app are outside this design's protection. Use separate factors for sensitive administrator accounts.
