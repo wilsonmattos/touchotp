@@ -40,8 +40,8 @@ enum SafetyTests { @MainActor static func run() async {
         let written = try files.filter { try String(contentsOf:$0,encoding:.utf8).contains("github.io") }.map(\.lastPathComponent)
         try expect(written == ["HelpLinks.swift"],"the addresses are written in \(written)")
         let settings = try String(contentsOf:app.appendingPathComponent("Setup/SettingsView.swift"),encoding:.utf8)
-        try expect(settings.contains("url:HelpLinks.privacy") && settings.contains("url:HelpLinks.support"),"Settings does not use both addresses")
-        try expect(settings.contains("model.openPage(url)") && !settings.contains("WebView") && !settings.contains("SFSafari"),"Settings does not leave through the phone's own action")
+        try expect(settings.contains("openPage(HelpLinks.privacy)") && settings.contains("openPage(HelpLinks.support)"),"Settings does not use both addresses")
+        try expect(settings.contains("model.openPage(HelpLinks.") && !settings.contains("WebView") && !settings.contains("SFSafari"),"Settings does not leave through the phone's own action")
     }
     await test("T-135 the real Keychain item is out of reach") {
         try expect(CloudKey.service == "com.rapidcrush.touchotp.test","service is \(CloudKey.service)")
