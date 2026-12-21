@@ -411,18 +411,21 @@ Some apps ignore unusual settings. If the codes differ, check the number of digi
 
 ## Share an account with a person
 
-Give one account to someone else who uses TouchOTP, near you or far away, through any way of sending a file: Messages, Mail, AirDrop or Files. Only that person's devices can open it. On the iPhone and iPad it is in **Settings → People**, and **Share** on an account's page. There is no server: the file travels the way you send it.
+Give one account to someone else who uses TouchOTP, near you or far away, through any way of sending a file: Messages, Mail, AirDrop or Files. Only that person's devices can open it. A share or card you receive in Messages, Mail or Files opens straight in TouchOTP. AirDrop always puts the file in Downloads (in Files on an iPhone or iPad, a rule from Apple that no app can change): tap it there once, or double-click it on a Mac, and TouchOTP opens. The file stays in Downloads afterward, because TouchOTP never deletes your files. It opens only once and only for 5 minutes, so you can delete it. On the iPhone and iPad it is in **Settings → People**, and **Share** on an account's page. There is no server: the file travels the way you send it.
 
 **Add the person first.** Each of you has a card: your name and the public keys of your devices, signed by one of them. A card names no devices and says nothing about what devices you have.
 
 - **Together:** one of you chooses **Show My Code**, the other **Scan Their Code**. Being there is the proof, so the person is added at once.
 - **Apart:** choose **Send My Card** and send the file. When they open it, both screens show the same 6 words. Call each other and read them. They add you only if every word is the same. If the words differ, the card may not be yours, so do not add it.
+- **Both ways, with one call:** after you open someone's card, TouchOTP offers **Send Your Card Back**. The 6 words come from both cards, so reading them once checks both directions. When you both confirm them, each of you has added the other.
 
 The name in People is your own name for that person. It starts as the name on their card, you can change it at any time, and a new card from them never changes it. If their card says something else, their page shows **Calls themselves: …**.
 
 When the person gets a new phone, their old device signs a new card that includes it, and TouchOTP updates them without the 6 words. If they lost all their devices, add them again, with the 6 words or nearby. People are the same on all your devices through iCloud, encrypted like your accounts.
 
 **Share an account.** Open the account, choose **Share** and pick the person. TouchOTP seals the account for each of their devices and hands the file to the share sheet, named **TouchOTP Share** so the site shows in no preview. It carries the site, the username, the address, the setup key with its settings and the icon. Notes and tags stay with you.
+
+**Every share carries your card.** When someone opens it, TouchOTP can add you to their People. If you are already trusted, your entry is updated quietly and the name they gave you stays. If not, the share still opens, and TouchOTP offers **Add Alex to People** (with the sender's own name), which needs the 6 words on a call. A card inside a file proves nothing about who sent it, so it never makes anyone trusted by itself.
 
 **What the 5 minutes do and do not promise.**
 

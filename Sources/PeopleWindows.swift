@@ -13,6 +13,7 @@ enum PeopleStep: Equatable {
     case person(UUID)
     case check                  // the 6 words of a card that came as a file or from this screen
     case received               // a share that opened here, before it is added
+    case offer                  // a share from someone new is added: "Add <name> to People"
 }
 
 // From the People row in Settings.
@@ -37,6 +38,9 @@ enum PeopleStep: Equatable {
     @Published private(set) var checking: Card?         // a card that waits for the 6 words
     @Published private(set) var checkWords: [String] = []
     @Published private(set) var received: ReceivedShare?
+    @Published private(set) var reply: Card?            // the owner's own card, made to answer `checking`
+    @Published private(set) var offered: Card?          // the sender's card in a share that was just added
+    @Published private(set) var offeredSite = ""
     @Published private(set) var wordsFailed = false     // the words of this card could not be made: none are shown
     @Published private(set) var working = false
     @Published var problem: String?
@@ -65,13 +69,17 @@ enum PeopleStep: Equatable {
     // The words of a card are slow on purpose (100,000 rounds), so they are found away from the screen.
     // A derivation that fails gives no words at all: never a partial or a guessed list.
     static var derive: @Sendable (Card) throws -> [String] = { try $0.words }      // tests make it fail
-    private static func words(_ card: Card) async -> Result<[String],Error> {
-        let derive = derive
-        return await Task.detached(priority:.userInitiated) { Result { try derive(card) } }.value
+    // The words of a reply and the card it answers (ISA F23): from both whole cards, found the same way.
+    static var deriveBoth: @Sendable (Data,Card) throws -> [String] = { try CardWords.of(answered:$0,reply:$1) }
+    // `answered`: the digest of the owner's own card that `card` answers, or nil for a plain card.
+    private static func words(_ card: Card,answered: Data? = nil) async -> Result<[String],Error> {
+        let (derive,both) = (derive,deriveBoth)
+        return await Task.detached(priority:.userInitiated) { Result { try answered.map { try both($0,card) } ?? derive(card) } }.value
     }
 
     func go(_ next: PeopleStep) {
         endCardFile()
+        reply = nil
         // A scan still running belongs to the page that was left: the next page takes clicks at once.
         (problem,note,renaming,wordsFailed,working) = (nil,nil,false,false,false)
         turn += 1
@@ -87,7 +95,7 @@ enum PeopleStep: Equatable {
     // Escape: one step back, as the buttons go. false: the page itself closes.
     func back() -> Bool {
         switch step {
-        case .list, .check, .received: return false
+        case .list, .check, .received, .offer: return false
         case .person where renaming: renaming = false; problem = nil
         case .scan: go(.add)
         case .name, .add, .showCode, .sendCard, .person: go(.list)
@@ -98,7 +106,7 @@ enum PeopleStep: Equatable {
     func leave() {
         endCardFile()
         turn += 1
-        (received,checking,checkWords) = (nil,nil,[])
+        (received,checking,checkWords,reply,offered) = (nil,nil,[],nil,nil)
     }
 
     // Your Name
@@ -185,10 +193,47 @@ enum PeopleStep: Equatable {
             go(.check)
             (checking,checkWords,typed) = (card,[],card.name)
             let mine = turn
+            // A reply to one of the owner's cards: the words come from both cards.
+            let answered = book.answered(card)
             Task {
-                let words = await Self.words(card)
+                let words = await Self.words(card,answered:answered)
                 guard mine == turn else { return }
                 switch words { case .success(let found): checkWords = found; case .failure(let error): (checkWords,wordsFailed,problem) = ([],true,error.localizedDescription) }
+            }
+        }
+    }
+    // Send Your Card Back: the owner's card, naming the one that came, goes to the share menu once the words
+    // from both cards are found and shown. Until then no words stand on the page, so They Match stays off.
+    var canSendBack: Bool { checking.map(book.canAnswer) ?? false }
+    func sendBack() {
+        guard let card = checking, !working, canSendBack || reply != nil else { return }
+        let made: Card
+        if let again = reply { made = again }
+        else {
+            guard let new = change({ body,now,me in let r = try Sharing.reply(to:card,in:body,me:me,now:now); return (r.card,r.body) }) else { return }
+            made = new
+        }
+        endCardFile()
+        (reply,checkWords,wordsFailed,problem) = (made,[],false,nil)
+        // The words of the card alone may still be on their way: they are no longer wanted, so only this derivation may
+        // set the words from here on.
+        turn += 1
+        let mine = turn
+        Task {
+            // The words of this screen: from the reply and the card it answers, the same as on the other screen.
+            let words = await Self.words(made,answered:card.digest)
+            guard mine == turn else { return }
+            switch words {
+            case .success(let found):
+                checkWords = found
+                do { cardFile = try Outbox.keep(made.file,named:"\(made.name).\(ShareRules.cardExtension)") }
+                catch { problem = error.localizedDescription; return }
+                let file = cardFile!
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self, mine == self.turn else { return }
+                    SendOut.show(file,self.anchor.view) { [weak self] _ in if self?.cardFile == file { self?.endCardFile() } }
+                }
+            case .failure(let error): (checkWords,wordsFailed,problem) = ([],true,error.localizedDescription)
             }
         }
     }
@@ -225,11 +270,16 @@ enum PeopleStep: Equatable {
 
     // A share that came as a file. Refused ones say why, over Settings.
     func open(_ file: Data) -> Bool {
-        guard let me = ShareDevice.live else { problem = MacPeopleWords.unavailable; return true }
+        guard ShareDevice.live != nil else { problem = MacPeopleWords.unavailable; return true }
         do {
-            let got = try ShareFile.open(file,me:me,book:book,now:Int(Date().timeIntervalSince1970))
+            // Sharing.open, not ShareFile.open: a card signed by a key already trusted updates that person at once, with
+            // the owner's label kept, and the vault is saved. Any other card only offers Add to People.
+            let (got,next) = try session.shared { body,now,me in try Sharing.open(file,in:body,me:me,now:now) }
+            session = next
+            book = next.sharing
             go(.received)
             received = got
+            if case .update(let id)? = got.cardCheck, let person = book.people[id] { note = MacPeopleWords.updatedByShare(person.name) }
             return true
         } catch let refusal as ShareRefusal {
             let words = refusal.words()
@@ -244,8 +294,19 @@ enum PeopleStep: Equatable {
         guard let got = received else { return }
         guard change({ body,now,_ in ((),try Sharing.take(got,into:body,now:now)) }) != nil else { return }
         received = nil
+        // A card from someone not in People: the account is added, and the card is offered.
+        if got.offersAdd, let card = got.card {
+            go(.offer)
+            (offered,offeredSite) = (card,got.account.site)
+            return
+        }
         settings?.page = nil
         settings?.question = .message(title:"Added \(got.account.site)",text:"It is in your list now. Open the vault to see its code.")
+    }
+    // Add <name> to People: the 6 words of that card, as for any card from a distance.
+    func addOffered() {
+        guard let card = offered else { return }
+        arrived(card)
     }
 }
 
@@ -265,6 +326,7 @@ enum PeopleStep: Equatable {
             case .person(let id): person(id)
             case .check: check
             case .received: received
+            case .offer: offer
             }
         }
         .disabled(people.working && people.step != .scan)
@@ -381,11 +443,16 @@ enum PeopleStep: Equatable {
     }
 
     private var check: some View {
-        SettingsPage(title:"Check the 6 Words",text:MacPeopleWords.wordsNote) {
+        SettingsPage(title:"Check the 6 Words",
+                     text:people.reply != nil ? MacPeopleWords.sentBackNote : people.checking.flatMap(people.book.answered) != nil ? MacPeopleWords.answersNote : MacPeopleWords.wordsNote) {
             if let card = people.checking {
                 Text("The card of \(card.name)").font(.system(size:22,weight:.bold)).foregroundColor(Paper.ink).fixedSize(horizontal:false,vertical:true)
             }
             if !people.wordsFailed { Words(words:people.checkWords) }
+            if people.canSendBack || people.reply != nil {
+                PageRow(symbol:"paperplane",title:people.reply == nil ? MacPeopleWords.sendBackTitle : MacPeopleWords.sendAgainTitle,
+                        detail:people.reply == nil ? MacPeopleWords.sendBackDetail : nil) { people.sendBack() }.slab()
+            }
             // Above the field, as on the iPhone.
             Text(MacPeopleWords.labelNote).font(.system(size:15)).foregroundColor(Paper.soft).fixedSize(horizontal:false,vertical:true)
             GroupField(label:"Name in your People",text:$people.typed,secret:false).slab()
@@ -422,6 +489,24 @@ enum PeopleStep: Equatable {
         } buttons: {
             BigButton("Not Now",kind:.plain) { model.page = nil }
             BigButton("Add Account",symbol:"plus") { people.addReceived() }.keyboardShortcut(.defaultAction).disabled(people.received == nil)
+        }
+    }
+    // After a share from someone new was added: their card is offered, with the key that signed it beside the name,
+    // because the sender picks the name freely.
+    private var offer: some View {
+        SettingsPage(title:"Added \(people.offeredSite)",text:people.offered.map { MacPeopleWords.offerNote(people.offeredSite,$0.name) }) {
+            if let card = people.offered {
+                VStack(spacing:0) {
+                    row("Calls themselves",card.name)
+                    Hairline().padding(.leading,16)
+                    row("Their key",ShareFile.fingerprint(card.signerKeys.sign))
+                }.slab()
+            }
+            said
+        } buttons: {
+            BigButton("Not Now",kind:.plain) { model.page = nil }
+            BigButton(people.offered.map { MacPeopleWords.addToPeople($0.name) }.flatMap { $0.count <= 26 ? $0 : nil } ?? "Add to People",symbol:"person.badge.plus") { people.addOffered() }
+                .keyboardShortcut(.defaultAction).disabled(people.offered == nil)
         }
     }
     private func row(_ name: String,_ value: String) -> some View {

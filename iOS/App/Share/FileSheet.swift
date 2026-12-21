@@ -21,6 +21,9 @@ struct FileSheet: UIViewControllerRepresentable {
         keeper.close()
         keeper.file = file
         guard let file else { return }
+        #if DEBUG
+        if DemoSharing.quietSheet { return }
+        #endif
         let done = done
         Task { @MainActor in
             // Not while the page is still moving in.

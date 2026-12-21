@@ -77,7 +77,7 @@ struct RootView: View {
         guard !shownDemo, let screen = Demo.screen, model.phase == .open || model.phase == .welcome else { return }
         shownDemo = true
         if let link = Demo.link { model.openLink(link); return }
-        if let file = DemoSharing.incoming ?? DemoSharing.file(for:screen) { model.receive(file); return }
+        if let file = DemoSharing.incoming ?? DemoSharing.file(for:screen) { model.receive(file); await DemoSharing.after(screen,model); return }
         let first = model.results.first
         switch screen {
         case .list, .search: break
@@ -100,7 +100,7 @@ struct RootView: View {
                 try? await Task.sleep(for:.seconds(1.2))
                 if let person = model.people.book.list.first { await model.share(first.id,with:person) }
             }
-        case .cardWords, .received, .shareEnded, .shareOther, .cardUpdated: break        // see DemoSharing.file
+        case .cardWords, .received, .shareEnded, .shareOther, .cardUpdated, .strangerShare, .strangerAdded, .vouchedShare, .cardSent, .replyWords: break        // see DemoSharing.file
         case .pinSetup: model.pin.offering = true; model.sheet = .pin
         }
     }
