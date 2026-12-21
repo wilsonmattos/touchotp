@@ -61,7 +61,7 @@ enum DemoSharing {
         case .shareEnded: return file("ended")
         case .shareOther: return file("other")
         case .cardUpdated: return file("update")
-        case .strangerShare, .strangerAdded: return file("stranger")
+        case .strangerShare, .shareAdded: return file("stranger")
         case .vouchedShare: return file("vouched")
         case .cardSent: return file("card")
         case .replyWords: return file("reply")
@@ -72,7 +72,7 @@ enum DemoSharing {
     @MainActor static func after(_ screen: DemoScreen,_ model: AppModel) async {
         func wait(_ ready: @MainActor () -> Bool) async { for _ in 0..<300 where !ready() { try? await Task.sleep(for:.milliseconds(50)) } }
         switch screen {
-        case .strangerAdded:
+        case .shareAdded:
             await wait { model.sheet == .received }
             await model.addReceived()
         case .cardSent:

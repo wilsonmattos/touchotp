@@ -603,7 +603,7 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         let got = try opens(file,danPhone,p.dan.sharing)
         guard let card = got.card else { throw Failed(message:"the share has no card") }
         try expect(card.signerKeys.sign == head.signer && card.name == "Wil" && Set(card.devices) == Set(p.wil.sharing.mine) && card.answers == nil,"the card is \(card)")
-        try expect(got.cardCheck == .same(p.wilID) && !got.offersAdd,"the check is \(String(describing:got.cardCheck))")
+        try expect(got.cardCheck == .same(p.wilID),"the check is \(String(describing:got.cardCheck))")
         try expect(after.sharing.cards[card.digest.base64URL] == made,"the card in the share was not remembered, so no reply could answer it")
         try expect(file.range(of:Data(Card.qrPrefix.utf8)) == nil && file.range(of:card.body.base64EncodedData()) == nil,"the card is readable in the file")
         // A card of another device of the sender, his Mac, in a share his phone signs: refused.
@@ -624,7 +624,7 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         let (dan,account) = try danWithPad(p.dan)
         let file = try Sharing.seal(account.id,for:p.wilID,in:dan,me:danPhone,now:made+60).file
         let (got,next) = try Sharing.open(file,in:wil,me:wilPhone,now:made+60)
-        try expect(got.cardCheck == .update(p.danID) && got.known && got.sender == "Dan at work" && !got.offersAdd,"opened as \(String(describing:got.cardCheck)), \(got.sender)")
+        try expect(got.cardCheck == .update(p.danID) && got.known && got.sender == "Dan at work","opened as \(String(describing:got.cardCheck)), \(got.sender)")
         let person = next.sharing.people[p.danID]
         try expect(person?.devices.count == 2 && person?.name == "Dan at work" && person?.cardName == "Daniel Brooks" && person?.cardMade == made+60,"Dan is \(String(describing:person))")
         try expect(next.sharing.list.count == 1 && next.accounts == wil.accounts,"opening changed more than Dan")
@@ -666,7 +666,7 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         let early = try Sharing.seal(account.id,for:p.wilID,in:dan,me:danPhone,now:clock+121).file
         try expect(refusal { _ = try Sharing.open(early,in:p.wil,me:wilPhone,now:clock) } == .early("Dan"),"a share from the future opened")
     }
-    await test("T-538 a share from someone not in People adds the account as before, and offers to add them only through the 6 words") {
+    await test("T-538 a share from someone not in People adds the account as before, and never adds its sender") {
         let p = try pair(), riley = chip("carry-riley")
         var rileyBody = try owner("Riley Chen",riley)
         var account = demoAccount("Lakeside")
@@ -676,16 +676,13 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         let file = try Sharing.seal(account.id,for:wilID,in:withWil,me:riley,now:made).file
         let (got,next) = try Sharing.open(file,in:p.wil,me:wilPhone,now:made)
         guard let card = got.card else { throw Failed(message:"the share has no card") }
-        try expect(!got.known && got.offersAdd && got.cardCheck == .new && card.name == "Riley Chen","opened as \(String(describing:got.cardCheck)), known \(got.known)")
+        try expect(!got.known && got.cardCheck == .new && card.name == "Riley Chen","opened as \(String(describing:got.cardCheck)), known \(got.known)")
         try expect(got.sender.hasPrefix("Unknown sender, says it is Riley Chen (key "),"the sender reads \(got.sender)")
         try expect(next == p.wil,"opening a stranger's share changed the vault")
         let taken = try Sharing.take(got,into:next,now:made)
         try expect(taken.accounts.map(\.site).sorted() == ["Lakeside","Northwind"] && taken.sharing.people == p.wil.sharing.people,"adding the account changed People")
-        // Add Riley Chen to People: the 6 words of the card first, or the owner's card sent back.
-        try expect(try taken.sharing.words(for:card) == card.words && taken.sharing.canAnswer(card),"the offer is wrong")
+        // Her card in the share proves nothing about who sent it: without the 6 words it adds nobody.
         try await refuses("a stranger in a share was added without the words") { _ = try Sharing.add(card,proven:false,in:taken,now:clock) }
-        let (added,id) = try Sharing.add(card,proven:true,in:taken,now:clock)
-        try expect(added.sharing.people[id]?.name == "Riley Chen" && added.sharing.people[id]?.devices == card.devices,"Riley was not added")
     }
     await test("T-539 a card inside a share never makes a person trusted, nor adds a key to one, without the words or a trusted signer") {
         let p = try pair(), eve = chip("carry-eve")
@@ -697,7 +694,7 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         let mixed = try Card.make(name:"Dan",devices:danCard.devices+[keys(eve)],signer:keys(eve),made:made+100) { try eve.sign($0) }
         let file = try ShareFile.seal(bait,to:to,from:"Dan",card:mixed,made:made,me:eve)
         let (got,next) = try Sharing.open(file,in:p.wil,me:wilPhone,now:made)
-        try expect(got.cardCheck == .words(nil) && !got.offersAdd && !got.known && next == p.wil,"Eve's card did \(String(describing:got.cardCheck))")
+        try expect(got.cardCheck == .words(nil) && !got.known && next == p.wil,"Eve's card did \(String(describing:got.cardCheck))")
         try expect(!next.sharing.canAnswer(mixed),"Eve's card may be answered")
         try await refuses("Eve's card was added after the words") { _ = try Sharing.add(mixed,proven:true,in:next,now:clock) }
         // Dan's new phone, never trusted, signs a share whose card names his trusted phone too: nothing changes.
@@ -712,7 +709,7 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         let (dan,account) = try danWithPad(p.dan)
         let old = try Sharing.seal(account.id,for:p.wilID,in:dan,me:danPhone,now:made-60).file
         let (viaOld,afterOld) = try Sharing.open(old,in:p.wil,me:wilPhone,now:made)
-        try expect(viaOld.cardCheck == .words(p.danID) && afterOld == p.wil && !viaOld.offersAdd,"an older card did \(String(describing:viaOld.cardCheck))")
+        try expect(viaOld.cardCheck == .words(p.danID) && afterOld == p.wil,"an older card did \(String(describing:viaOld.cardCheck))")
         // Taking the account never trusts the card either.
         try expect(try Sharing.take(got,into:next,now:made).sharing.people == p.wil.sharing.people,"taking Eve's account changed People")
     }
@@ -723,7 +720,7 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
             return try ShareFile.open(Data(contentsOf:url),me:DemoSharing.this,book:book,now:Demo.now)
         }
         let stranger = try opened("stranger"), vouched = try opened("vouched"), plain = try opened("share")
-        try expect(stranger.offersAdd && stranger.card?.name == "Riley Chen" && !stranger.known,"the stranger's share is \(String(describing:stranger.cardCheck))")
+        try expect(stranger.cardCheck == .new && stranger.card?.name == "Riley Chen" && !stranger.known,"the stranger's share is \(String(describing:stranger.cardCheck))")
         guard case .update? = vouched.cardCheck, vouched.known, case .same? = plain.cardCheck else {
             throw Failed(message:"Jamie's shares are \(String(describing:vouched.cardCheck)) and \(String(describing:plain.cardCheck))")
         }
@@ -895,7 +892,7 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         let body = try owner("Wil",receiver)
         guard let file = Data(base64Encoded:Version270.share) else { throw Failed(message:"the 2.7.0 share does not decode") }
         let (got,next) = try Sharing.open(file,in:body,me:receiver,now:made)
-        try expect(got.id == Version270.shareID && got.account.site == "Harbor Bank" && got.card == nil && got.cardCheck == nil && !got.offersAdd && next == body,
+        try expect(got.id == Version270.shareID && got.account.site == "Harbor Bank" && got.card == nil && got.cardCheck == nil && next == body,
                    "the 2.7.0 share opened as \(got)")
         try expect(try Sharing.take(got,into:next,now:made).accounts.map(\.site) == ["Harbor Bank"],"its account was not added")
         // Its sender, added from the 2.7.0 card, is known by the owner's label.
@@ -1066,29 +1063,24 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         m.receive(DemoSharing.incoming!)
         for _ in 0..<400 where m.sheet != .received { try await Task.sleep(for:.milliseconds(10)) }
         guard let got = m.people.received, case .update? = got.cardCheck else { throw Failed(message:"the share said \(String(describing:m.people.received?.cardCheck)), \(String(describing:m.notice))") }
-        try expect(m.sheet == .received && !got.offersPerson && got.known,"an update offered a new person")
+        try expect(m.sheet == .received && got.known,"the update page is \(String(describing:m.sheet))")
         await m.loadPeople()
         let after = m.people.book.people[jamie.id]
         try expect(after?.name == "Jay" && after?.cardName == "Jamie Rivera" && after?.devices.count == 3,"Jamie is \(String(describing:after))")
     }
-    await test("T-538 a share from someone new adds the account, then offers Add <name> to People, which goes through the 6 words") {
+    await test("T-538 a share from someone new adds the account as before and offers nothing about People, and no 6 words appear") {
         defer { UserDefaults.standard.removeObject(forKey:"receive") }
         let m = try await model("stranger")
         m.receive(DemoSharing.incoming!)
         for _ in 0..<400 where m.sheet != .received { try await Task.sleep(for:.milliseconds(10)) }
-        guard let got = m.people.received, got.offersPerson, got.card?.name == "Riley Chen" else { throw Failed(message:"no offer: \(String(describing:m.people.received))") }
-        try expect(!m.people.added && PeopleWords.addToPeople("Riley Chen") == "Add Riley Chen to People","the page started in the added state")
+        guard let got = m.people.received, got.card?.name == "Riley Chen", got.cardCheck == .new, !got.known else { throw Failed(message:"the share is \(String(describing:m.people.received))") }
+        try expect(m.people.checking == nil && m.people.checkWords.isEmpty,"words were prepared for a share")
         await m.addReceived()
-        try expect(m.accounts.contains { $0.site == "Maple Library" } && m.sheet == .received && m.people.added,"the account was not added, or the page closed: \(String(describing:m.sheet))")
+        try await Task.sleep(for:.milliseconds(800))
+        try expect(m.accounts.contains { $0.site == "Maple Library" },"the account was not added")
+        try expect(m.sheet == nil && m.people.received == nil && m.people.checking == nil && m.people.checkWords.isEmpty,"a page or words followed the add: \(String(describing:m.sheet))")
         await m.loadPeople()
-        try expect(!m.people.book.list.contains { $0.name == "Riley Chen" },"adding the account made the sender trusted")
-        await m.addSenderToPeople()
-        for _ in 0..<400 where m.people.checkWords.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
-        try expect(m.sheet == .card && m.people.checking?.name == "Riley Chen" && m.people.canReply,"the words page is \(String(describing:m.sheet))")
-        try expect(m.people.checkWords == (try DemoSharing.card("Riley Chen",DemoSharing.riley).words),"the words are not the card's own")
-        await m.cardWordsMatch(true,name:"Riley")
-        await m.loadPeople()
-        try expect(m.people.book.list.contains { $0.name == "Riley" },"the confirmed sender was not saved under the owner's label")
+        try expect(!m.people.book.list.contains { $0.name == "Riley Chen" } && m.people.book.list.count == 2,"adding the account changed People")
     }
     await test("T-540 a card from a distance can be answered with the owner's card, which the page hands to the share sheet and shows both cards' words for") {
         defer { UserDefaults.standard.removeObject(forKey:"receive") }
@@ -1175,12 +1167,28 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         for _ in 0..<400 where m.sheet != .card { try await Task.sleep(for:.milliseconds(10)) }
         try expect(m.sheet == .card && m.people.isReply && m.inbox.isEmpty,"the second file did not open after the first closed: \(String(describing:m.sheet))")
     }
-    await test("T-545 thewords of the new offers are plain American English: no dash, no red, the name in the button") {
+    await test("T-545 the words of the new texts are plain American English: no dash, no red, the name in the button") {
         let name = "Riley Chen"
-        let all = [PeopleWords.addToPeople(name),PeopleWords.addedSender(name),PeopleWords.fingerprint("AB12 CD34"),PeopleWords.updatedBy(name),PeopleWords.sendBack,
+        let all = [PeopleWords.fingerprint("AB12 CD34"),PeopleWords.updatedBy(name),PeopleWords.sendBack,
                    PeopleWords.backNote,PeopleWords.needName,PeopleWords.sentBackNote(name),PeopleWords.replyNote(name)]
         for text in all { try expect(!text.contains("\u{2014}") && !text.contains("\u{2013}") && !text.isEmpty,"a text has a dash: \(text)") }
-        try expect(PeopleWords.addToPeople(name) == "Add Riley Chen to People" && PeopleWords.sendBack == "Send Your Card Back","a button's words changed")
+        try expect(PeopleWords.sendBack == "Send Your Card Back","a button's words changed")
+    }
+    await test("T-547 no 6-words screen ever comes from a share: not for a new sender, not for a trusted one, not after the account is added") {
+        defer { UserDefaults.standard.removeObject(forKey:"receive") }
+        for kind in ["stranger","vouched","share"] {
+            let m = try await model(kind)
+            m.receive(DemoSharing.incoming!)
+            for _ in 0..<400 where m.sheet != .received { try await Task.sleep(for:.milliseconds(10)) }
+            try expect(m.sheet == .received,"the \(kind) share did not open")
+            await m.addReceived()
+            try await Task.sleep(for:.seconds(2))       // time enough for any screen to come up late
+            try expect(m.sheet != .card && m.people.checking == nil && m.people.checkWords.isEmpty && !m.people.canReply,"a \(kind) share brought words: \(String(describing:m.sheet))")
+        }
+        // And the model has no way to turn a share's card into a words page: only a card or the QR code does.
+        let source = try String(contentsOf:URL(fileURLWithPath:(ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? FileManager.default.currentDirectoryPath)+"/iOS/App/Logic/AppModel.swift"),encoding:.utf8)
+        try expect(!source.contains("addSenderToPeople") && !source.contains("received?.card") && !source.contains("received.card"),"AppModel reads the card of a share")
+
     }
 }
 }

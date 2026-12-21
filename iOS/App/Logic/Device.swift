@@ -12,7 +12,7 @@ enum Device {
     // and then a second Recovery Key splits the devices.
     static var others: String { isPad ? "a Mac, an iPhone or another iPad" : "a Mac, an iPad or another iPhone" }
     // Never where it may be on this very device: somebody who stole it reads this too.
-    static var showsPassword: String { "Your Mac\(isPad ? " or iPhone" : "") shows it in TouchOTP → Settings → Show Recovery Key." }
+    static var showsPassword: String { "Your Mac\(isPad ? " or iPhone" : "") shows it in TouchOTP → Settings → Recovery Key → Show Recovery Key." }
     // Without an answer from the system, what most of these devices have.
     static func unlockName(_ kind: LABiometryType) -> String {
         switch kind {

@@ -13,7 +13,6 @@ enum PeopleStep: Equatable {
     case person(UUID)
     case check                  // the 6 words of a card that came as a file or from this screen
     case received               // a share that opened here, before it is added
-    case offer                  // a share from someone new is added: "Add <name> to People"
 }
 
 // From the People row in Settings.
@@ -39,8 +38,6 @@ enum PeopleStep: Equatable {
     @Published private(set) var checkWords: [String] = []
     @Published private(set) var received: ReceivedShare?
     @Published private(set) var reply: Card?            // the owner's own card, made to answer `checking`
-    @Published private(set) var offered: Card?          // the sender's card in a share that was just added
-    @Published private(set) var offeredSite = ""
     @Published private(set) var wordsFailed = false     // the words of this card could not be made: none are shown
     @Published private(set) var working = false
     @Published var problem: String?
@@ -95,7 +92,7 @@ enum PeopleStep: Equatable {
     // Escape: one step back, as the buttons go. false: the page itself closes.
     func back() -> Bool {
         switch step {
-        case .list, .check, .received, .offer: return false
+        case .list, .check, .received: return false
         case .person where renaming: renaming = false; problem = nil
         case .scan: go(.add)
         case .name, .add, .showCode, .sendCard, .person: go(.list)
@@ -106,7 +103,7 @@ enum PeopleStep: Equatable {
     func leave() {
         endCardFile()
         turn += 1
-        (received,checking,checkWords,reply,offered) = (nil,nil,[],nil,nil)
+        (received,checking,checkWords,reply) = (nil,nil,[],nil)
     }
 
     // Your Name
@@ -273,7 +270,7 @@ enum PeopleStep: Equatable {
         guard ShareDevice.live != nil else { problem = MacPeopleWords.unavailable; return true }
         do {
             // Sharing.open, not ShareFile.open: a card signed by a key already trusted updates that person at once, with
-            // the owner's label kept, and the vault is saved. Any other card only offers Add to People.
+            // the owner's label kept, and the vault is saved. Nothing else about People changes by opening a share.
             let (got,next) = try session.shared { body,now,me in try Sharing.open(file,in:body,me:me,now:now) }
             session = next
             book = next.sharing
@@ -294,19 +291,8 @@ enum PeopleStep: Equatable {
         guard let got = received else { return }
         guard change({ body,now,_ in ((),try Sharing.take(got,into:body,now:now)) }) != nil else { return }
         received = nil
-        // A card from someone not in People: the account is added, and the card is offered.
-        if got.offersAdd, let card = got.card {
-            go(.offer)
-            (offered,offeredSite) = (card,got.account.site)
-            return
-        }
         settings?.page = nil
         settings?.question = .message(title:"Added \(got.account.site)",text:"It is in your list now. Open the vault to see its code.")
-    }
-    // Add <name> to People: the 6 words of that card, as for any card from a distance.
-    func addOffered() {
-        guard let card = offered else { return }
-        arrived(card)
     }
 }
 
@@ -326,7 +312,6 @@ enum PeopleStep: Equatable {
             case .person(let id): person(id)
             case .check: check
             case .received: received
-            case .offer: offer
             }
         }
         .disabled(people.working && people.step != .scan)
@@ -489,24 +474,6 @@ enum PeopleStep: Equatable {
         } buttons: {
             BigButton("Not Now",kind:.plain) { model.page = nil }
             BigButton("Add Account",symbol:"plus") { people.addReceived() }.keyboardShortcut(.defaultAction).disabled(people.received == nil)
-        }
-    }
-    // After a share from someone new was added: their card is offered, with the key that signed it beside the name,
-    // because the sender picks the name freely.
-    private var offer: some View {
-        SettingsPage(title:"Added \(people.offeredSite)",text:people.offered.map { MacPeopleWords.offerNote(people.offeredSite,$0.name) }) {
-            if let card = people.offered {
-                VStack(spacing:0) {
-                    row("Calls themselves",card.name)
-                    Hairline().padding(.leading,16)
-                    row("Their key",ShareFile.fingerprint(card.signerKeys.sign))
-                }.slab()
-            }
-            said
-        } buttons: {
-            BigButton("Not Now",kind:.plain) { model.page = nil }
-            BigButton(people.offered.map { MacPeopleWords.addToPeople($0.name) }.flatMap { $0.count <= 26 ? $0 : nil } ?? "Add to People",symbol:"person.badge.plus") { people.addOffered() }
-                .keyboardShortcut(.defaultAction).disabled(people.offered == nil)
         }
     }
     private func row(_ name: String,_ value: String) -> some View {

@@ -425,7 +425,7 @@ When the person gets a new phone, their old device signs a new card that include
 
 **Share an account.** Open the account, choose **Share** and pick the person. TouchOTP seals the account for each of their devices and hands the file to the share sheet, named **TouchOTP Share** so the site shows in no preview. It carries the site, the username, the address, the setup key with its settings and the icon. Notes and tags stay with you.
 
-**Every share carries your card.** When someone opens it, TouchOTP can add you to their People. If you are already trusted, your entry is updated quietly and the name they gave you stays. If not, the share still opens, and TouchOTP offers **Add Alex to People** (with the sender's own name), which needs the 6 words on a call. A card inside a file proves nothing about who sent it, so it never makes anyone trusted by itself.
+**Every share carries your card.** If the person already trusts you, opening the share updates your entry quietly and the name they gave you stays. If they do not, the share still opens, but it never adds you to their People. You could not read them the 6 words from a share, so a card inside a file proves nothing about who sent it. New people are added only from their card or their QR code.
 
 **What the 5 minutes do and do not promise.**
 
