@@ -760,6 +760,7 @@ struct ShareChip: Sendable {
 struct ShareKeyStore: Sendable {
     var load: @Sendable () throws -> ShareHandles?
     var save: @Sendable (ShareHandles) throws -> Void
+    var remove: @Sendable () throws -> Void             // forgets them, see ShareDevice.forget
 }
 final class ShareDevice: @unchecked Sendable {
     private let chip: ShareChip, store: ShareKeyStore, lock = NSLock()
@@ -774,6 +775,10 @@ final class ShareDevice: @unchecked Sendable {
             return made
         }
     }
+    // The keys live and die with the vault: the iPhone's Start Again and a new vault on the iPhone or the Mac forget them.
+    // Without their handles the chip's keys are useless, so whoever has this device next never signs a card that the
+    // people of the owner before trust, and never opens a share meant for them. The next card brings new keys.
+    func forget() throws { try lock.withLock { try store.remove() } }
     func sign(_ message: Data) throws -> Data {
         guard let h = try handles(create:true) else { throw Problem("This device cannot share right now.") }
         return try chip.sign(h.sign,message)
@@ -799,7 +804,8 @@ extension ShareKeyStore {
     static func memory() -> ShareKeyStore {
         final class Box: @unchecked Sendable { let lock = NSLock(); var value: ShareHandles? }
         let box = Box()
-        return ShareKeyStore(load:{ box.lock.withLock { box.value } },save:{ v in box.lock.withLock { box.value = v } })
+        return ShareKeyStore(load:{ box.lock.withLock { box.value } },save:{ v in box.lock.withLock { box.value = v } },
+                             remove:{ box.lock.withLock { box.value = nil } })
     }
 }
 

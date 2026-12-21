@@ -68,12 +68,15 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
     let unlockName: String
     private let cloud: any CloudService, folder: URL, check: DeviceCheck, faces: FaceGuard
     private let pins: PinGuard?                 // nil: no Access PIN on this device
+    private let share: ShareDevice?             // this device's sharing keys, which go with the vault. nil: no sharing here
     private let queue = DispatchQueue(label:"com.rapidcrush.touchotp.open",qos:.userInitiated)
     private let lock = NSLock()
     private weak var latest: PhoneVault?        // weak: dropping a visit has to drop its key
-    init(cloud: any CloudService,folder: URL = DeviceVaultService.usualFolder,check: DeviceCheck = .live,faces: FaceGuard = .live,pins: PinGuard? = .live) {
+    init(cloud: any CloudService,folder: URL = DeviceVaultService.usualFolder,check: DeviceCheck = .live,faces: FaceGuard = .live,pins: PinGuard? = .live,
+         share: ShareDevice? = ShareDevice.live) {
         self.faces = faces
         self.pins = pins
+        self.share = share
         self.cloud = cloud; self.folder = folder; self.check = check
         unlockName = check.name()
     }
@@ -167,6 +170,7 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
         _ = await lock.withLock({ latest })?.retire()
         try await away { try self.rename() }
         try? await away { try self.pins?.turnOff() }      // its PIN belongs to the vault that was set aside
+        try? await away { try self.share?.forget() }      // and its sharing keys; a new vault forgets them in any case (read)
     }
 
     private func read(_ opener: DeviceCheck.Opener,after earlier: Task<Void,Never>?) throws -> PhoneVault {
@@ -174,8 +178,10 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
         try prepare()
         let existed = exists
         do {
+            // A vault made where none was never takes the sharing keys that a vault before it left in the Keychain.
+            if !existed { try share?.forget() }
             let (bytes,envelope,key) = try opener(file)
-            return try PhoneVault(file:file,envelope:envelope,key:key,disk:bytes,cloud:cloud,after:earlier)
+            return try PhoneVault(file:file,envelope:envelope,key:key,disk:bytes,cloud:cloud,after:earlier,share:share)
         } catch {
             if let problem = LockProblem(error) { throw problem }
             guard existed else { throw error }

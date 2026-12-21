@@ -2,8 +2,8 @@ import SwiftUI
 
 // Settings, as in TouchSafe: it covers the whole screen, with the groups Look, Unlock, iCloud, Backup and About, and one
 // Done at the bottom. Every page reached from it covers it too; Export and Import take the place of its contents.
-// Besides TouchSafe's rows it keeps TouchOTP's own: Show website icons and Hide codes under Look, Lock Now under Unlock,
-// the Trash under Backup, and the privacy policy and help under About.
+// Besides TouchSafe's rows it keeps TouchOTP's own: Show website icons and Hide codes under Look, the Access PIN under Unlock
+// (a device that can have one), the Trash under Backup, and the privacy policy and help under About.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @ScaledMetric(relativeTo:.title3) private var sign: CGFloat = 28
@@ -107,18 +107,14 @@ struct SettingsView: View {
 
     // Unlock
     @ViewBuilder private var unlock: some View {
-        Text("Unlock").sectionTitle()
-        VStack(spacing:0) {
-            if model.hasPin {
+        // Leaving the app locks it, so there is no Lock Now.
+        if model.hasPin {
+            Text("Unlock").sectionTitle()
+            VStack(spacing:0) {
                 SettingsRow("Access PIN",detail:model.pin.state.isOn ? "On" : "Off",symbol:"circle.grid.3x3") { model.settingsPage = .pin }
-                Hairline().padding(.leading,indent)
             }
-            SettingsRow("Lock Now",symbol:"lock",end:nil) {
-                model.sheet = nil           // the codes come next, not the settings
-                model.lock()
-            }
+            .slab()
         }
-        .slab()
     }
 
     // iCloud

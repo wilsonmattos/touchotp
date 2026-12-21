@@ -185,12 +185,21 @@ enum AppModelTests { @MainActor static func run() async {
         for tap in taps { await tap.value }
         try expect(m.isOpen && s.opened == 2,"two taps asked \(s.opened-1) times")
     }
-    await test("T-25 Lock Now waits for the button") {
+    await test("T-25 a lock waits for the button") {
         let s = Stage(), m = try await s.opened()
         m.lock()
         m.moved(to:.inactive); m.moved(to:.active)
         try await settle()
         try expect(m.phase == .locked(nil) && s.opened == 1,"unlocked by itself")
+    }
+    await test("T-550 Settings has no Lock Now: leaving the app locks it") {
+        let repo = ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? FileManager.default.currentDirectoryPath
+        let settings = try String(contentsOf:URL(fileURLWithPath:repo+"/iOS/App/Setup/SettingsView.swift"),encoding:.utf8)
+        try expect(!settings.contains("\"Lock Now\"") && !settings.contains("model.lock()"),"Settings still has a Lock Now row")
+        try expect(settings.contains("SettingsRow(\"Access PIN\""),"the Unlock group lost the Access PIN")
+        let s = Stage(), m = try await s.opened()
+        m.moved(to:.inactive); m.moved(to:.background)
+        try expect(m.phase == .locked(nil),"leaving the app did not lock it")
     }
     await test("T-26 the background locks and hands the last change to iCloud") {
         let s = Stage(), m = try await s.opened()

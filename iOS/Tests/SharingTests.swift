@@ -101,6 +101,7 @@ enum SharingTests { @MainActor static func run() async {
     await carried()
     await bothWays()
     await older()
+    await handedOn()
     await screens()
 }
 
@@ -901,6 +902,72 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         let known = try opens(file,receiver,named.sharing)
         try expect(known.known && known.sender == "Jamie R." && known.cardCheck == nil,"the sender is \(known.sender)")
         try expect(refusal { _ = try opens(file,receiver,named.sharing,at:made+421) } == .ended(made+300,"Jamie R."),"the 2.7.0 deadline is not kept")
+    }
+}
+
+// The sharing keys go with the vault: a device handed on, or started again, never signs as its owner before.
+@MainActor private static func handedOn() async {
+    // An iPhone vault in a scratch folder: a random key in place of the Secure Enclave, and software sharing keys.
+    func phone(_ share: ShareDevice) throws -> DeviceVaultService {
+        let folder = try scratchFolder().appendingPathComponent("TouchOTP",isDirectory:true), key = SymmetricKey(size:.bits256)
+        let blank = DeviceFile(version:1,wrapped:Data("not a real key".utf8),peer:Data(repeating:4,count:65),box:Data())
+        return DeviceVaultService(cloud:NoCloud(),folder:folder,check:DeviceCheck(name:{ "Face ID" },face:{ _ in { file in
+            guard FileManager.default.fileExists(atPath:file.path) else { return (nil,blank,key) }
+            let raw = try readLimited(file)
+            return (raw,try JSONDecoder().decode(DeviceFile.self,from:raw),key)
+        } },passcode:{ _ in }),share:share)
+    }
+    // The owner's card, made in an open vault, as Show My Code makes it.
+    func card(_ service: DeviceVaultService,_ name: String) async throws -> Card {
+        let session = try await service.open("test")
+        return try await session.sharing { body,now,_,me in try Sharing.myCard(Sharing.name(name,in:body),me:me,now:now) }
+    }
+    await test("T-548 Start Again and a new vault forget this device's sharing keys, so its next card carries new keys") {
+        let keys = ShareDevice(chip:.software(),store:.memory())
+        let service = try phone(keys)
+        let first = try await card(service,"Wil")
+        guard let old = try keys.handles(create:false) else { throw Failed(message:"no keys were made") }
+        try expect(first.devices == [DeviceKeys(agree:old.agreeKey,sign:old.signKey)],"the card does not carry this device's keys")
+        // The same vault opened again keeps them.
+        _ = try await service.open("test")
+        try expect(try keys.handles(create:false) == old,"the keys changed while the vault stayed")
+        // Start Again: the vault is set aside, and its keys go with it.
+        try await service.setAside()
+        try expect(try keys.handles(create:false) == nil,"the keys outlived the vault that was set aside")
+        // Keys left in the Keychain without a vault (an earlier version, or a Start Again that ended early): a new vault drops them.
+        guard let leftover = try keys.handles(create:true) else { throw Failed(message:"no keys") }
+        let next = try await card(service,"Kid")
+        guard let now = try keys.handles(create:false) else { throw Failed(message:"no new keys") }
+        try expect(now != old && now != leftover && next.devices == [DeviceKeys(agree:now.agreeKey,sign:now.signKey)],"the new vault signs with keys from before")
+        // The Mac does the same where it makes a new vault, and the real Keychain item is deleted, not emptied.
+        let repo = ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? ""
+        let store = try String(contentsOfFile:repo+"/Sources/Store.swift",encoding:.utf8), keychain = try String(contentsOfFile:repo+"/Sources/ShareKeys.swift",encoding:.utf8)
+        try expect(store.contains("if testDirectory == nil, bytes == nil { try ShareDevice.live?.forget() }"),"the Mac keeps the keys for a new vault")
+        try expect(keychain.contains("SecItemDelete(place as CFDictionary)"),"the Keychain item is never deleted")
+    }
+    await test("T-549 a device that started again never signs a card or opens a share as its owner before") {
+        let phoneKeys = ShareDevice(chip:.software(),store:.memory()), mac = chip("handed-mac"), dan = chip("handed-dan")
+        let service = try phone(phoneKeys)
+        let old = try await card(service,"Wil")
+        // Dan trusts Wil's phone, and Wil's Mac, from a card the phone signed.
+        let both = try Card.make(name:"Wil",devices:old.devices+[keys(mac)],signer:old.devices[0],made:made) { try phoneKeys.sign($0) }
+        var danBody = try owner("Dan",dan)
+        let (withWil,wilID) = try Sharing.add(both,proven:true,in:danBody,now:clock)
+        var account = demoAccount("Harbor")
+        account.id = UUID()
+        danBody = Sync.change(withWil,to:[account],now:made)
+        let file = try Sharing.seal(account.id,for:wilID,in:danBody,me:dan,now:made).file
+        // The phone is handed on: Start Again, a new vault, a new owner who even calls themselves Wil.
+        try await service.setAside()
+        let fresh = try await card(service,"Wil")
+        try expect(Set(fresh.devices).isDisjoint(with:old.devices),"the new card holds a key of the owner before")
+        try expect(danBody.sharing.check(fresh,now:clock) == .new,"at Dan the new card is \(danBody.sharing.check(fresh,now:clock))")
+        try await refuses("the new owner was taken for Wil without the words") { _ = try Sharing.add(fresh,proven:false,in:danBody,now:clock) }
+        // With Wil's Mac on it, as a new vault that joined his iCloud would list it: never his update either.
+        let joined = try Card.make(name:"Wil",devices:fresh.devices+[keys(mac)],signer:fresh.devices[0],made:made+60) { try phoneKeys.sign($0) }
+        try expect(danBody.sharing.check(joined,now:clock) == .words(nil),"a card with Wil's Mac is \(danBody.sharing.check(joined,now:clock))")
+        // A share Dan made for the phone of the owner before does not open for the new one.
+        try expect(refusal { _ = try ShareFile.open(file,me:phoneKeys,book:SharingBook(),now:made) } == .otherDevice("the sender"),"the new owner opened Dan's share")
     }
 }
 

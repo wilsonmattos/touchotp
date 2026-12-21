@@ -460,7 +460,7 @@ TouchOTP for iPhone shows the same accounts as your Macs. **It is in private tes
 </p>
 
 <p>
-<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-settings-dark.png"><img src="Design/screenshots/iphone-settings.png" width="230" alt="Settings on the iPhone: Look with Match System, Light and Dark, Show website icons and Hide codes, Unlock with Access PIN and Lock Now, and one Done button at the bottom"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-settings-dark.png"><img src="Design/screenshots/iphone-settings.png" width="230" alt="Settings on the iPhone: Look with Match System, Light and Dark, Show website icons and Hide codes, Unlock with Access PIN, and one Done button at the bottom"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/iphone-devices-dark.png"><img src="Design/screenshots/iphone-devices.png" width="230" alt="The Devices page on the iPhone: this iPhone with Rename, and an iPad and a Mac, each with when it was last used and Remove"></picture>
 </p>
 
@@ -470,7 +470,7 @@ TouchOTP for iPhone shows the same accounts as your Macs. **It is in private tes
 - **Locked when you are not using it.** Face ID or Touch ID opens it. It locks when you leave the app, and after three minutes without a touch.
 - **The same Trash.** A deleted account waits for 30 days. With iCloud on, you can delete it on the iPhone and put it back on a Mac, or the other way round.
 - **The same backups.** It exports and imports the same `.touchotp` files.
-- **Settings** covers the whole screen, with the same groups as on the Mac: Look (with **Show website icons** and **Hide codes**), Unlock (**Access PIN**, **Lock Now**), iCloud (**Recovery Key**, **Devices**, **Daily Backups**, **Turn Off iCloud**), Backup (**Export**, **Import**, **Trash**), Sharing (**People**, see [Share an account](#share-an-account-with-a-person)) and About (with the privacy policy and help). Each page opens full screen with its own buttons at the bottom, and **Done** closes Settings.
+- **Settings** covers the whole screen, with the same groups as on the Mac: Look (with **Show website icons** and **Hide codes**), Unlock (**Access PIN**), iCloud (**Recovery Key**, **Devices**, **Daily Backups**, **Turn Off iCloud**), Backup (**Export**, **Import**, **Trash**), Sharing (**People**, see [Share an account](#share-an-account-with-a-person)) and About (with the privacy policy and help). Each page opens full screen with its own buttons at the bottom, and **Done** closes Settings.
 
 **How it syncs.** It uses the same encrypted files in your own iCloud as [your Macs](#icloud-backup-and-several-macs), with the same Recovery Key. Each device writes only its own file and reads the others. The iPhone keeps its own vault, so codes work without the internet. iCloud is optional. Without it, the iPhone app works on its own.
 
