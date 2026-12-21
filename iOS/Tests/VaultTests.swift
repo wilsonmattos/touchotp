@@ -387,6 +387,37 @@ enum VaultTests { @MainActor static func run() async {
         held.moved(to:.active)
         for _ in 0..<1000 where held.sheet != .received { try await Task.sleep(for:.milliseconds(2)) }
         try expect(held.sheet == .received && !held.opensFile,"the waiting file was not taken when the cover cleared")
+        @MainActor func opened(_ share: ShareDevice?) async throws -> AppModel {
+            let m = AppModel(Services(vault:phone.real(phone.cloud,share:share),cloud:phone.cloud))
+            await m.start(); m.moved(to:.active)
+            for _ in 0..<1000 where !m.isOpen { try await Task.sleep(for:.milliseconds(2)) }
+            try expect(m.isOpen,"it never unlocked")
+            return m
+        }
+        // No sharing keys (a build from source): the reading screen never shows, and the file ends in a plain notice.
+        let bare = AppModel(Services(vault:phone.real(phone.cloud,share:nil),cloud:phone.cloud))
+        bare.inbox = [file]
+        await bare.start(); bare.moved(to:.active)
+        var bareSaw = false
+        for _ in 0..<1500 where bare.notice == nil { bareSaw = bareSaw || bare.opensFile; try await Task.sleep(for:.milliseconds(2)) }
+        try expect(!bareSaw && bare.notice != nil && bare.inbox.isEmpty && !bare.opensFile && bare.sheet == nil,"without sharing keys: saw \(bareSaw), notice \(String(describing:bare.notice?.title)), \(bare.inbox.count) waiting")
+        // A form with typed work stays in front while the file waits, and the file opens when the form is done.
+        let form = try await opened(DemoSharing.this)
+        form.sheet = .add(link:nil); form.holdsWork = true
+        form.inbox = [file]
+        await form.takeIncoming()
+        try expect(form.sheet == .add(link:nil) && !form.opensFile && form.inbox.count == 1 && form.notice?.title == "Finish this page first","the form was hidden or lost: \(String(describing:form.sheet)), \(form.opensFile), \(form.inbox.count)")
+        form.notice = nil; form.holdsWork = false; form.sheet = nil
+        for _ in 0..<2000 where form.sheet != .received { try await Task.sleep(for:.milliseconds(2)) }
+        try expect(form.sheet == .received && form.inbox.isEmpty,"the file did not open after the form: \(String(describing:form.sheet))")
+        // A read that never ends gives up, so the reading screen does not stay for good.
+        let slow = try await opened(DemoSharing.this)
+        slow.readWait = 0.3
+        slow.readFile = { _ in Thread.sleep(forTimeInterval:2); return Data() }
+        slow.receive(URL(fileURLWithPath:"/usr/never.touchotp-share"))
+        try expect(slow.reading == 1 && slow.opensFile,"no reading screen while it reads")
+        try await Task.sleep(for:.milliseconds(700))
+        try expect(slow.reading == 0 && !slow.opensFile && slow.notice?.title == "This file could not be opened","the read never gave up: \(slow.reading), \(String(describing:slow.notice?.title))")
     }
     // The phone locks while iCloud is answering, and is back a second later.
     await test("T-43 an earlier visit cannot spoil the next one") {

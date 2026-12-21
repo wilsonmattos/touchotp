@@ -38,23 +38,23 @@ enum CloudAsk {
 }
 
 // Change Recovery Key: the new key, shown at once. Nobody else has it yet.
-@MainActor func changeRecoveryKey() throws -> String {
-    let changed = try Session(reason:"change the Recovery Key").changeKey()
+@MainActor func changeRecoveryKey(in session: Session) throws -> String {
+    let changed = try session.changeKey()
     KeySaved.note(false)
     return changed.password
 }
 
 // After Change Recovery Key or Start Over on another device, when the new key did not arrive by itself.
 // The person typed it, so it is saved somewhere.
-@MainActor func enterNewRecoveryKey(_ typed: String) throws {
-    try Session(reason:"use the new Recovery Key").takeKey(typed)
+@MainActor func enterNewRecoveryKey(_ typed: String,in session: Session) throws {
+    try session.takeKey(typed)
     KeySaved.note(true)
 }
 
 // For somebody who lost the Recovery Key. Offered only while iCloud is off here and its files do not open.
 // The new key is shown at once.
-@MainActor func startOverInCloud() throws -> String {
-    let session = try Session(create:true,reason:"start over in iCloud")
+@MainActor func startOverInCloud(_ vault: () throws -> Session) throws -> String {
+    let session = try vault()
     guard Cloud.prepare() else { throw Problem(CloudText.downloading) }
     try Cloud.setAsideAll()
     let state = try Cloud.newState()
@@ -66,9 +66,9 @@ enum CloudAsk {
 }
 
 // After an erase that did not finish, with iCloud off here.
-@MainActor func deleteRestOfCloud() throws -> (title: String,text: String) {
+@MainActor func deleteRestOfCloud(_ vault: () throws -> Session) throws -> (title: String,text: String) {
     guard Cloud.erasing else { return ("The iCloud copy is deleted","Nothing is left to delete.") }
-    _ = try Session(reason:"delete the rest of the iCloud copy")
+    _ = try vault()
     let erased = Cloud.eraseAll(forget:CloudKey.forgetAll)
     return (!erased.finished ? "The iCloud copy is partly deleted" : "The iCloud copy is deleted",erased.words)
 }

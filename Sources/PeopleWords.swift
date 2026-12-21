@@ -7,6 +7,8 @@ enum MacPeopleWords {
     static let nameNote = "People see this name when you show them your code or send them your card."
     static let addNote = "Together: show your code, or scan theirs. Apart: send your card, then read the 6 words to each other on a call."
     static let showNote = "Ask them to open TouchOTP on their iPhone, go to Settings, People, Add Person, then Scan Their Code, and hold it over this screen."
+    // Under My Code. A Mac that scans a code asks for these words, because a code on its screen may be a picture.
+    static let showWords = "If they scan this on a Mac, read these 6 words to them."
     // The screen of a Mac can show a picture from anywhere, so a code read from it is checked with the 6 words, as a card is.
     static let scanNote = "Click Scan, then drag around their code on this screen. You then check the 6 words with them, as with a card."
     static let sendNote = "Send your card any way you like. Then call them and read these 6 words. They add you only if the words on their screen are the same."

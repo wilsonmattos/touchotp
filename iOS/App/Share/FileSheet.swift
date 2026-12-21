@@ -59,12 +59,13 @@ struct FileSheet: UIViewControllerRepresentable {
 // A person's code: their card as a QR code, black on white in dark mode too, or cameras cannot read it.
 struct CardCode: View {
     let card: Card
+    var limit: CGFloat = 340            // the widest the code is drawn; a small screen asks for less
     @State private var image: CGImage?
     var body: some View {
         Group {
             if let image {
                 Image(decorative:image,scale:1).interpolation(.none).resizable().scaledToFit()
-                    .frame(maxWidth:340).padding(12)
+                    .frame(maxWidth:limit).padding(limit < 340 ? 8 : 12)
                     .background(.white,in:RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous))
                     .accessibilityElement(children:.ignore).accessibilityAddTraits(.isImage)
                     .accessibilityLabel("Your code. They scan it with TouchOTP.")
@@ -75,6 +76,33 @@ struct CardCode: View {
             let text = card.text
             image = await Task.detached(priority:.userInitiated) { try? QRCodec.image(text) }.value
         }
+    }
+}
+
+// The 6 words in two columns (1 to 3 and 4 to 6), for the page that shows them under a code.
+struct WordsGrid: View {
+    let words: [String]
+    var body: some View {
+        HStack(alignment:.top,spacing:0) {
+            column(0..<min(3,words.count))
+            column(3..<min(6,words.count))
+        }
+        .padding(.horizontal,16).padding(.vertical,8)
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .slab()
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel("The 6 words: "+words.joined(separator:", "))
+    }
+    private func column(_ range: Range<Int>) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            ForEach(Array(range),id:\.self) { n in
+                HStack(spacing:10) {
+                    Text("\(n+1)").font(.body.monospacedDigit()).foregroundStyle(Theme.soft).frame(minWidth:16)
+                    Text(words[n]).font(.title3.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
+                }
+            }
+        }
+        .frame(maxWidth:.infinity,alignment:.leading)
     }
 }
 

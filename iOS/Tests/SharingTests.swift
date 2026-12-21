@@ -1080,6 +1080,21 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         guard case .person(let id) = m.people.step else { throw Failed(message:"the step is \(m.people.step), \(m.people.problem ?? "")") }
         try expect(m.people.book.people[id]?.name == "Riley Chen" && m.people.book.list.count == 3,"Riley was not saved")
     }
+    await test("T-557 the 6 words under My Code are the words a scanner derives from the code's own card") {
+        let m = AppModel(.demo(.full))
+        await m.start(); m.moved(to:.active)
+        for _ in 0..<400 where !(m.isOpen && !m.refreshing) { try await Task.sleep(for:.milliseconds(5)) }
+        m.openPeople()
+        for _ in 0..<200 where m.people.book.list.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
+        m.go(.showCode)
+        try expect(m.people.cardWords.isEmpty,"words showed before they were found")
+        for _ in 0..<600 where m.people.cardWords.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
+        guard let card = m.people.card else { throw Failed(message:"no code: \(m.people.problem ?? "")") }
+        // What a Mac that scans this code reads: the card from the code's text, and the words it shows for it.
+        let scanned = try Card(text:card.text)
+        try expect(!m.people.cardWords.isEmpty && m.people.cardWords == (try scanned.words),"My Code shows other words than the scanner derives")
+        try expect(m.people.cardWords == (try m.people.book.words(for:scanned)),"the words differ from the ones a scanning device checks")
+    }
     await test("T-523 a card that came as a file waits for the words, and is saved only when they match") {
         UserDefaults.standard.set("card",forKey:"receive")
         defer { UserDefaults.standard.removeObject(forKey:"receive") }

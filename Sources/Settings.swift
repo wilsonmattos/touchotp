@@ -1,4 +1,5 @@
 import AppKit
+import LocalAuthentication
 import ServiceManagement
 import SwiftUI
 
@@ -164,6 +165,34 @@ enum SettingsQuestion: Equatable {
         watch = ScreenWatch { [weak self] in self?.screenGone() }
     }
 
+    // The vault, open for this visit of Settings (SettingsUnlock.swift): one Touch ID check, or the vault window's own
+    // unlock from its gear, covers every page. Dropped when Settings closes, the screen goes away or another app comes
+    // to the front. The steps that show or change a secret ask again all the same.
+    private let unlock = SettingsUnlock<Session>()
+    var holdsVault: Bool { unlock.holds }
+    func vault(for step: SettingsStep) throws -> Session {
+        try unlock.vault(for:step,reopen:{ try $0.reopened() },open:{ try Self.touchID(step) })
+    }
+    func adopt(_ session: Session) { unlock.handed(session) }
+    nonisolated static var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    // Touch ID, and as in the vault window the Access PIN when Touch ID said no or cannot be used. Never the PIN for a
+    // step that shows or changes a secret.
+    private static func touchID(_ step: SettingsStep) throws -> Session {
+        do { return try Session(create:step.creates,reason:step.reason) } catch {
+            guard !step.asksAgain, touchIDSaidNo(error) else { throw error }
+            switch try openWithPin() {
+            case .opened(let session): return session
+            case .canceled: throw LAError(.userCancel)
+            case .notOffered: throw error
+            }
+        }
+    }
+    // Opened from the shield menu: the one check, now, while there is a vault to open.
+    func unlockOnOpen() {
+        guard Session.exists, !unlock.holds else { return }
+        act { _ = try self.vault(for:.open) }
+    }
+
     // Each step that needs Touch ID or a file runs from the run loop, one at a time with the menu's actions.
     // A problem is said on the page in front. Canceling Touch ID says nothing.
     func act(_ body: @escaping @MainActor () throws -> Void) {
@@ -177,10 +206,11 @@ enum SettingsQuestion: Equatable {
         Task { @MainActor in
             do {
                 try await onRunLoop {
-                    try body()
                     // The screen went away or Settings closed while this step waited for Touch ID or a file: whatever
-                    // it would show (a key, a page holding an open vault, a share) goes before it is ever drawn.
-                    if self.visit != mine { self.dropAfterEnd() }
+                    // it would show or hold (a key, a page holding an open vault, a share, the vault it opened) goes
+                    // before it is ever drawn, also when the step failed after it.
+                    defer { if self.visit != mine { self.dropAfterEnd() } }
+                    try body()
                 }
             }
             catch { if !isCancellation(error) && visit == mine { problem = error.localizedDescription } }
@@ -222,7 +252,7 @@ enum SettingsQuestion: Equatable {
         if page != .erase { erase = nil }
         if page != .devices { devicesPage = nil }
         if page != .dailyBackups { backupsPage = nil }
-        if page != .people { peoplePage?.leave(); peoplePage = nil }
+        if page != .people { peoplePage?.leave(keepingSend:keepingSend); peoplePage = nil }
         backupsTimer?.invalidate(); backupsTimer = nil
         if page == .dailyBackups {
             let timer = Timer(timeInterval:Self.backupsLifetime,repeats:false) { [weak self] _ in
@@ -237,20 +267,34 @@ enum SettingsQuestion: Equatable {
     func closed() {
         visit += 1
         stopRecording()
-        question = nil
-        page = nil
+        forgetAll()
     }
-    // Sleep, the screen lock or the screen saver: the key is covered again and nothing typed stays.
+    // Sleep, the screen lock or the screen saver: Settings closes, as the vault does, with what its pages held (a shown
+    // Recovery Key, a typed File Password, PIN or Recovery Key, an export waiting to be saved, an import, and each page's
+    // own open vault) and the vault it holds. Opening it again asks for Touch ID.
     private func screenGone() {
         visit += 1
+        forgetAll()
+        SettingsWindow.window?.close()
+    }
+    // The question and the page close (pageChanged forgets what the page held), and what a page could still have held
+    // goes as well, also when no page was open.
+    // keepingSend: only another app in front. A card the share menu is still sending then stays for Mail or Messages;
+    // closing Settings and the screen going away erase it.
+    private var keepingSend = false
+    private func forgetAll(keepingSend: Bool = false) {
+        self.keepingSend = keepingSend
+        defer { self.keepingSend = false }
+        if !keepingSend { Outbox.dropKeptUntilSent() }
+        unlock.end()
+        question = nil
+        page = nil
         shownKey = nil
-        if case .recoveryKey(new:true)? = page { page = .recoveryKey(new:false) }
-        pinOne = ""; pinTwo = ""; typedKey = ""; fileOne = ""; fileTwo = ""
-        leaveBackups()
-        // A page that holds an open vault closes, so its next step asks Touch ID again: People (also a card file being sent or
-        // a share not yet added), an import waiting for its confirmation, Delete the iCloud Copy and Devices.
-        if [.people,.importFile,.erase,.devices].contains(page) { question = nil; page = nil }
+        pinOne = ""; pinTwo = ""; typedKey = ""; fileOne = ""; fileTwo = ""; fileShown = false
+        exportStep = .password; sealed = nil
         importStep = .choose; importData = nil; importSession = nil; importMerged = nil
+        erase = nil; devicesPage = nil; backupsPage = nil
+        peoplePage?.leave(keepingSend:keepingSend); peoplePage = nil
     }
     // A .touchotp-card or .touchotp-share file opened in Finder, Mail or Messages. One Touch ID check, then the 4 words
     // of a card, or what a share holds before it is added. Another window in front: it waits for that one to close.
@@ -269,7 +313,7 @@ enum SettingsQuestion: Equatable {
                 self.question = .message(title:words.title,text:words.text)
                 return
             }
-            let model = PeopleModel(try Session(reason:card ? "add a person" : "open a share"),settings:self)
+            let model = PeopleModel(try self.vault(for:card ? .addPerson : .openShare),settings:self)
             self.page = .people
             self.peoplePage = model
             if let read = read {
@@ -279,23 +323,28 @@ enum SettingsQuestion: Equatable {
         }
     }
     // What a step finished after the screen went away or the window closed: covered, closed and forgotten, as screenGone()
-    // and closed() leave things. A closed window opens no page again.
-    private func dropAfterEnd() {
-        shownKey = nil
-        pinOne = ""; pinTwo = ""; typedKey = ""; fileOne = ""; fileTwo = ""
-        importStep = .choose; importData = nil; importSession = nil; importMerged = nil
-        question = nil
-        if SettingsWindow.window?.isVisible != true { page = nil; return }
-        switch page {
-        case .recoveryKey(new:true)?: page = .recoveryKey(new:false)
-        case .people?, .importFile?, .erase?, .devices?, .dailyBackups?: page = nil
-        default: break
-        }
-    }
+    // and closed() leave things: no page stays open.
+    private func dropAfterEnd() { forgetAll() }
     func takeWaiting() { if let file = waiting { receive(file) } }
     // Another app came to the front: the account names of Daily Backups go, as the Trash window's do.
     func leaveBackups() {
         if page == .dailyBackups { question = nil; page = nil }
+    }
+    // TouchOTP stopped being the app in front. The page and what it held go, and the vault Settings holds, as the vault
+    // window closes then; the list stays. The Touch ID window can take the front for a moment, so only TouchOTP still in
+    // the background a second later, with no step at work, counts.
+    func appLeft() {
+        leaveBackups()
+        leftCheck?.invalidate()
+        let timer = Timer(timeInterval:1,repeats:false) { [weak self] _ in MainActor.assumeIsolated { self?.checkLeft() } }
+        RunLoop.main.add(timer,forMode:.common)
+        leftCheck = timer
+    }
+    private var leftCheck: Timer?
+    private func checkLeft() {
+        leftCheck = nil
+        if working { appLeft(); return }
+        if !NSApp.isActive { forgetAll(keepingSend:true) }
     }
     func setErase(_ model: EraseModel?) { erase = model }
 
@@ -374,7 +423,7 @@ enum SettingsQuestion: Equatable {
         .disabled(model.working)
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh(); model.refreshCloud(); model.refreshUpdates(); model.refreshPin() }
         .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) { _ in model.stopRecording() }
-        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in model.leaveBackups() }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in model.appLeft() }
     }
     private var list: some View {
         VStack(spacing:0) {
@@ -594,13 +643,47 @@ enum SettingsQuestion: Equatable {
     private static var closing: NSObjectProtocol?
     // The gear: finish the window in front, then open Settings.
     static func showNext() { wanted = true; NSApp.stopModal() }
-    static func showIfWanted() -> Bool {
+    // The vault visit that the gear ended hands its unlock over here, so Settings opens without asking again. Only while
+    // Settings is wanted, and only if the screen did not go away since the visit began.
+    private static var handed: (session: Session,born: Int,at: TimeInterval)?
+    static func handOver(_ visit: Visit) {
+        guard wanted, !VisitLock.locked, visit.born == VisitLock.epoch, let session = visit.session else { return }
+        handed = (session,visit.born,SettingsModel.uptime)
+    }
+    // `now` is for the windows test.
+    static func showIfWanted(now: TimeInterval = SettingsModel.uptime) -> Bool {
+        let given = handed
+        handed = nil
         guard wanted else { return false }
         wanted = false
-        show()
+        open(handing:given.flatMap { $0.born == VisitLock.epoch && SettingsUnlock<Session>.handOverFresh(givenAt:$0.at,now:now) ? $0.session : nil })
         return true
     }
+    // From the shield menu or the gear. With a vault, Settings asks for Touch ID once here, unless it holds the vault
+    // open already or the vault window handed over its own unlock. Canceled, Settings opens all the same, and the first
+    // page that needs the vault asks.
+    static func open(handing session: Session? = nil) {
+        show()
+        guard let model = model else { return }
+        if let session = session { model.adopt(session) } else { model.unlockOnOpen() }
+    }
+    // Three minutes without use close Settings (SettingsIdle). A var only for the windows test.
+    static var idleLimit = SettingsIdle.limit
+    private static var lastUse: TimeInterval = 0
+    private static var idleWatch: Timer?
+    private static var use: Any?
+    private static func idleTick() {
+        guard let shown = window, shown.isVisible else { return }
+        if model?.working == true { lastUse = SettingsModel.uptime; return }
+        if SettingsIdle.closes(lastUse:lastUse,now:SettingsModel.uptime,working:false,limit:idleLimit) { shown.close() }
+    }
     static func show() {
+        lastUse = SettingsModel.uptime
+        if idleWatch == nil {
+            let timer = Timer(timeInterval:min(1,idleLimit/4),repeats:true) { _ in MainActor.assumeIsolated { idleTick() } }
+            RunLoop.main.add(timer,forMode:.common)
+            idleWatch = timer
+        }
         if window == nil {
             let settings = SettingsModel()
             model = settings
@@ -618,6 +701,11 @@ enum SettingsQuestion: Equatable {
             created.sharingType = .none
             created.center()
             window = created
+            // A click, a key or a scroll in Settings is use.
+            use = NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown,.keyDown,.scrollWheel]) { event in
+                MainActor.assumeIsolated { if event.window === window { lastUse = SettingsModel.uptime } }
+                return event
+            }
             // Escape goes one step back: the question, the page, then Settings itself.
             escape = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { event in
                 MainActor.assumeIsolated {

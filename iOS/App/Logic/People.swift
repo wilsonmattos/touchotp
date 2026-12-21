@@ -51,6 +51,7 @@ enum PeopleWords {
     static let addNote = "Together: show your code, or scan theirs. Apart: send your card, then read the 6 words to each other on a call."
     static let showNote = "Ask them to open TouchOTP, tap Settings, People, Add Person, then Scan Their Code."
     static let scanNote = "Hold your camera over the code on their screen. Being there is the proof, so no words are needed."
+    static let codeWords = "If they scan this on a Mac, read these 6 words to them. A phone camera needs no words."
     static let sendNote = "Send your card any way you like. Then call them and read these 6 words. They add you only if the words on their screen are the same."
     static let wordsNote = "Call this person and ask them to read the 6 words on their screen. Add them only if every word is the same."
     static let removeText = "You can no longer share accounts with them. Accounts you shared before stay with them. Add them again at any time."

@@ -66,6 +66,13 @@ struct Session {
         guard env.header == header else { throw Problem("Your vault did not open. Nothing was changed. Try again.") }
         try self.init(file:file,bytes:raw,env:env,derived:key,shares:true)
     }
+    // The same vault read again from its file with the key this visit already holds, for Settings: no second Touch ID.
+    // Changes another window saved in between are seen. A vault made again since then has another header and is refused.
+    func reopened() throws -> Session {
+        let raw = try readLimited(url), env = try JSONDecoder().decode(DeviceFile.self,from:raw)
+        guard env.header == envelope.header else { throw Problem("Your vault was replaced. Open it again.") }
+        return try Session(file:url,bytes:raw,env:env,derived:key,shares:shares)
+    }
     // Of the vault file, read without a key. nil: there is none, or it cannot be read now.
     static var header: Data? {
         (try? readLimited(directory.appendingPathComponent("vault.v1"))).flatMap { try? JSONDecoder().decode(DeviceFile.self,from:$0).header }

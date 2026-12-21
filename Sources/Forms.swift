@@ -256,9 +256,10 @@ private func accountFormDetail(existing: Account?,qr: String?,enrollment: Enroll
     return nil
 }
 
-// An export: Touch ID, then every account in one file sealed with the File Password. Used by the menu and by Settings.
-@MainActor func sealBackup(_ password: String) throws -> (data: Data,count: Int) {
-    let session = try Session(reason:"export your accounts")
+// An export: Touch ID, then every account in one file sealed with the File Password. Used by the menu and by Settings,
+// which hands in the vault of its own fresh Touch ID check (SettingsStep.export).
+@MainActor func sealBackup(_ password: String,in known: Session? = nil) throws -> (data: Data,count: Int) {
+    let session = try known ?? Session(reason:"export your accounts")
     guard !session.accounts.isEmpty else { throw Problem("No accounts to export.") }
     return (try Backup.seal(session.accounts,password:password),session.accounts.count)
 }

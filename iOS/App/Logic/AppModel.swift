@@ -86,6 +86,8 @@ struct Banner: Equatable, Sendable {
     @ObservationIgnored var inbox: [Data] = []      // cards and share files another app handed over, in order, until the vault is open
     @ObservationIgnored var handling = false        // one file is being taken: no other is, see takeIncoming
     @ObservationIgnored var reading = 0             // files still being read from where another app left them
+    @ObservationIgnored var readWait = 12.0         // seconds a read may take before it is given up; tests set a shorter one
+    @ObservationIgnored var readFile: @Sendable (URL) throws -> Data = { try AppModel.readInPlace($0) }       // tests bring a read that never ends
     private(set) var opensFile = false              // a file is being read or opened: a plain screen is in front of the codes, see settleOpening
     @ObservationIgnored var shareTurn = 0           // which sealed file the 5-minute limit belongs to
     @ObservationIgnored var shareLife = Double(ShareRules.life)     // seconds; tests set a shorter one
@@ -1151,19 +1153,34 @@ extension AppModel {
             take(read)
             return
         }
-        // Read at once, while Face ID runs, and the bytes are kept for the unlock.
+        // Read at once, while Face ID runs, and the bytes are kept for the unlock. A read that never ends (a file in iCloud Drive
+        // that cannot download, no network) gives up after `readWait` seconds, so the reading screen never stays for good.
         reading += 1
         settleOpening()
+        let settled = Once(), reader = readFile, wait = readWait
         Task {
-            let read = try? await Task.detached(priority:.userInitiated) { try AppModel.readInPlace(url) }.value
+            let read = try? await Task.detached(priority:.userInitiated) { try reader(url) }.value
+            guard settled.first() else { return }
             reading -= 1
             take(read)
         }
+        Task {
+            try? await Task.sleep(for:.seconds(wait))
+            guard settled.first() else { return }
+            reading -= 1
+            take(nil)
+        }
+    }
+    // Whichever of the read and its time limit comes first.
+    @MainActor private final class Once {
+        private var done = false
+        func first() -> Bool { if done { return false }; done = true; return true }
     }
     // A plain screen ("Opening the file securely") stands in front of the codes from the unlock until the page of a file
     // that is being read or opened is up, so the list never sits there waiting. Nothing about the file shows before the unlock.
     func settleOpening() {
-        let now = isOpen && sheet == nil && (reading > 0 || handling || !inbox.isEmpty)
+        // A page (also one that holds typed work) is a sheet, so it is never hidden; a build without sharing keys opens nothing.
+        let now = isOpen && sheet == nil && services.vault.canShare && (reading > 0 || handling || !inbox.isEmpty)
         if now != opensFile { opensFile = now }
     }
     nonisolated private static func readInPlace(_ url: URL) throws -> Data {
