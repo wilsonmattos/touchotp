@@ -29,6 +29,8 @@ enum DemoScreen: String, CaseIterable, Sendable {
     case shareAccount, shareReady                   // Share on an account's page: choosing a person, and the share sheet
     case cardWords, received, shareEnded, shareOther, cardUpdated   // a card or a share that came as a file, see DemoSharing
     case strangerShare, shareAdded, vouchedShare                   // a share from someone new (before, and after its account is added: no offer), and one that updates Jamie
+    case coveredShare                                               // a share that arrives while the scene is still inactive after Face ID (3 s), then the cover clears
+    case openingFile                                                // the plain screen while a file that opened the app is read
     case cardSent, replyWords                                       // 2.7.1: a card answered with the owner's own card, and a reply to the owner's card
 }
 

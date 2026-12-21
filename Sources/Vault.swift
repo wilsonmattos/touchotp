@@ -408,6 +408,8 @@ private struct RowWidth: PreferenceKey {
 }
 
 @MainActor struct EntryView: View {
+    // SF Symbols 5 (macOS 14) has the two-people-and-a-line symbol; macOS 13 gets the plain pair of people.
+    private static let shareSymbol = NSImage(systemSymbolName:"person.line.dotted.person",accessibilityDescription:nil) != nil ? "person.line.dotted.person" : "person.2"
     @ObservedObject var model: EntryModel
     var body: some View {
         VStack(spacing:0) {
@@ -458,7 +460,7 @@ private struct RowWidth: PreferenceKey {
                 Button("Edit…") { model.finish(.edit) }.help("Edit this account (⌘E)")
                 Button("Show setup QR…") { model.finish(.showQR) }
                 // Only for TouchOTP as downloaded: a build from source has no sharing keys (ShareKeys.swift).
-                if ShareDevice.live != nil { Button("Share…") { model.finish(.share) }.help("Share this account with someone in People") }
+                if ShareDevice.live != nil { Button { model.finish(.share) } label: { Label("Share via TouchOTP…",systemImage:Self.shareSymbol) }.help("Share this account with someone in People") }
                 Spacer()
                 Button("Delete…") { model.finish(.remove) }
             }.controlSize(.large)

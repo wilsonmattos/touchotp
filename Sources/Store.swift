@@ -51,6 +51,9 @@ struct Session {
         let (bytes,env,derived) = try DeviceVault.open(file,create:create,context:ctx)
         // Touch ID opened it: the wrong tries of the Access PIN start again from nothing.
         if testDirectory == nil, bytes != nil { PinGuard.live?.opened() }
+        // A vault made where none was never takes the sharing keys that a vault before it left in the Keychain: whoever
+        // has this Mac next must not sign as its owner before (ShareDevice.forget).
+        if testDirectory == nil, bytes == nil { try ShareDevice.live?.forget() }
         try self.init(file:file,bytes:bytes,env:env,derived:derived,shares:testDirectory == nil)
     }
     // The Access PIN in place of Touch ID, see AccessPin.swift. Throws PinProblem for a PIN that does not open.

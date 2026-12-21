@@ -40,6 +40,9 @@ extension ShareKeyStore {
     },save:{ handles in
         let new = place.merging([kSecValueData:try JSONEncoder().encode(handles),kSecAttrAccessible:kSecAttrAccessibleWhenUnlockedThisDeviceOnly,kSecAttrLabel:"TouchOTP sharing keys"]) { $1 }
         guard SecItemAdd(new as CFDictionary,nil) == errSecSuccess else { throw Problem("The sharing keys could not be kept on this device. Nothing was changed.") }
+    },remove:{
+        let status = SecItemDelete(place as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw NSError(domain:NSOSStatusErrorDomain,code:Int(status)) }
     })
 }
 #endif

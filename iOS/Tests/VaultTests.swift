@@ -41,13 +41,13 @@ private final class Phone: @unchecked Sendable {
         }.value
     }
     // The same vault with another iCloud, such as the real code on a scratch folder.
-    func real(_ cloud: any CloudService) -> DeviceVaultService {
+    func real(_ cloud: any CloudService,share: ShareDevice? = ShareDevice.live) -> DeviceVaultService {
         let key = key
         return DeviceVaultService(cloud:cloud,folder:folder,check:DeviceCheck(name:{ "Face ID" },face:{ _ in { file in
             guard FileManager.default.fileExists(atPath:file.path) else { return (nil,Phone.blank,key) }
             let raw = try readLimited(file)
             return (raw,try JSONDecoder().decode(DeviceFile.self,from:raw),key)
-        } },passcode:{ _ in }))
+        } },passcode:{ _ in }),share:share)
     }
     // What is really in the file, read without PhoneVault.
     func saved() throws -> VaultBody {
@@ -306,6 +306,87 @@ enum VaultTests { @MainActor static func run() async {
         try expect(await second.accounts().isEmpty,"the refused account is on the list")
         _ = try await first.add(c)
         try expect(try phone.names() == ["Alder","Cedar"],"the first visit can no longer save")
+    }
+    // A share or a card that opens the app is read while Face ID runs; the page comes the moment the unlock is done.
+    await test("T-551 a share that opens the app appears the moment the unlock is done, never after iCloud answers, and not before") {
+        let phone = try Phone(), state = newState()
+        Cloud.scratch = try scratchFolder()
+        let first = try await phone.service.open("test")
+        _ = try await first.add(a)
+        _ = try await first.connect(state)
+        await first.finishSending()
+        phone.cloud.others = [Mac(state,[b]).shared]
+        // A share from Jamie for this phone, made now.
+        let card = DemoSharing.card("Jamie Rivera",DemoSharing.jamie)
+        let file = try ShareFile.seal(Demo.account("Maple Library","alex@example.com"),to:[DemoSharing.keys("demo-this-iphone")],from:card.name,card:card,
+                                      made:Int(Date().timeIntervalSince1970),me:DemoSharing.device("demo-jamie-iphone"))
+        let model = AppModel(Services(vault:phone.real(phone.cloud,share:DemoSharing.this),cloud:phone.cloud))
+        phone.cloud.hold("others")                  // iCloud takes its time, as it does on a phone
+        model.inbox = [file]                        // read while Face ID ran
+        await model.start()
+        try await Task.sleep(for:.milliseconds(300))
+        try expect(!model.isOpen && model.sheet == nil && model.people.received == nil,"something of the share showed before the unlock")
+        model.moved(to:.active)
+        for _ in 0..<1000 where !model.isOpen { try await Task.sleep(for:.milliseconds(1)) }
+        try expect(model.isOpen,"it never unlocked")
+        let unlocked = Date()
+        // From the unlock on, either the plain screen or the page is in front: the codes never sit there waiting.
+        var sawReading = false
+        for _ in 0..<2500 where model.sheet != .received {
+            if model.sheet == nil && !model.opensFile { throw Failed(message:"the codes showed between the unlock and the share page") }
+            sawReading = sawReading || model.opensFile
+            try await Task.sleep(for:.milliseconds(1))
+        }
+        let took = Date().timeIntervalSince(unlocked)
+        try expect(!model.opensFile,"the plain screen stayed in front of the page")
+        print("NOTE T-551 unlock to share page: \(Int(took*1000)) ms")
+        try expect(model.sheet == .received && model.people.received?.account.site == "Maple Library","no share page: \(String(describing:model.sheet))")
+        try expect(phone.cloud.events.filter { $0 == "others" }.count >= 2,"iCloud was not even asked, so the test proves nothing")
+        try expect(took < 0.5,"the share page took \(Int(took*1000)) ms after the unlock")
+        phone.cloud.release("others")
+        // A file that is still being read when the unlock is done: the plain screen, then the page when the bytes are in.
+        let late = AppModel(Services(vault:phone.real(phone.cloud,share:DemoSharing.this),cloud:phone.cloud))
+        late.reading = 1
+        await late.start(); try await Task.sleep(for:.milliseconds(100))
+        try expect(!late.opensFile && !late.isOpen,"the plain screen showed before the unlock")
+        late.moved(to:.active)
+        for _ in 0..<1000 where !late.isOpen { try await Task.sleep(for:.milliseconds(2)) }
+        try expect(late.isOpen && late.opensFile && late.sheet == nil,"no plain screen while the file is still being read")
+        late.reading = 0; late.inbox = [file]
+        await late.takeIncoming()
+        try expect(late.sheet == .received && !late.opensFile,"the page did not follow the plain screen")
+        _ = sawReading
+        // The scene is still inactive after the yes (a Dynamic Island iPhone for a while): the cover hides everything, the page is
+        // made behind it at once and is the first thing there when the cover clears, never the codes.
+        let cov = AppModel(Services(vault:phone.real(phone.cloud,share:DemoSharing.this),cloud:phone.cloud))
+        cov.inbox = [file]
+        await cov.start()
+        cov.moved(to:.active); cov.moved(to:.inactive)
+        for _ in 0..<1000 where !cov.isOpen { try await Task.sleep(for:.milliseconds(2)) }
+        try expect(cov.isOpen && cov.covered,"not unlocked under the cover")
+        for _ in 0..<2500 where cov.sheet != .received {
+            if cov.sheet == nil && !cov.opensFile { throw Failed(message:"the codes were in front under the cover") }
+            try await Task.sleep(for:.milliseconds(1))
+        }
+        try expect(cov.sheet == .received && cov.covered,"the page waited for the cover: \(String(describing:cov.sheet))")
+        cov.moved(to:.active)
+        try await Task.sleep(for:.milliseconds(100))
+        try expect(!cov.covered && cov.sheet == .received && !cov.opensFile,"the cover clearing changed the page")
+        cov.takeWaitingFile()           // nothing waits and a page is up: no effect
+        try await Task.sleep(for:.milliseconds(50))
+        try expect(cov.sheet == .received && cov.notice == nil,"takeWaitingFile disturbed a page")
+        // A file that waited under the cover (taken by nobody yet) is taken when the cover clears.
+        let held = AppModel(Services(vault:phone.real(phone.cloud,share:DemoSharing.this),cloud:phone.cloud))
+        await held.start()
+        held.moved(to:.active)
+        for _ in 0..<1000 where !held.isOpen { try await Task.sleep(for:.milliseconds(2)) }
+        held.moved(to:.inactive)
+        held.inbox = [file]
+        held.settleOpening()
+        try expect(held.opensFile && held.sheet == nil,"no reading screen for the file that waits under the cover")
+        held.moved(to:.active)
+        for _ in 0..<1000 where held.sheet != .received { try await Task.sleep(for:.milliseconds(2)) }
+        try expect(held.sheet == .received && !held.opensFile,"the waiting file was not taken when the cover cleared")
     }
     // The phone locks while iCloud is answering, and is back a second later.
     await test("T-43 an earlier visit cannot spoil the next one") {
