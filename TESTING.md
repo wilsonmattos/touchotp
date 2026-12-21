@@ -93,14 +93,14 @@ The simulator has no security chip, no camera and no real iCloud. So these need 
 2. Lock the app and open it again. Cancel Face ID. **Use Access PIN** appears below **Unlock**. Enter the PIN: the codes open without Face ID.
 3. Lock again, cancel Face ID, and enter a wrong PIN 5 times. TouchOTP says to wait 1 minute, and no field is shown during the wait. Then enter the right PIN: it opens, and the count starts again.
 4. Cancel Face ID and try your iPhone passcode as the PIN. It must not open.
-5. Turn the Access PIN off in Settings. Cancel Face ID: **Use Access PIN** is gone.
+5. In **Settings → Access PIN** choose **Turn Off Access PIN**, then **Turn Off**, and use Face ID. Lock the app and cancel Face ID: **Use Access PIN** is gone.
 
 **Mac**
 
-1. Open **Settings**, choose **Set Up…** beside **Access PIN**, enter a PIN twice and use Touch ID.
+1. Open **Settings**, choose **Access PIN** under **Unlock**, enter a PIN twice, choose **Save** and use Touch ID.
 2. Open the vault and cancel Touch ID. The **Access PIN** window opens. Enter the PIN: the vault opens.
 3. Open the vault again, cancel Touch ID, and choose **Cancel** in the PIN window. Nothing opens and no message appears.
-4. Choose **Turn Off** beside **Access PIN**. Cancel Touch ID once more: no PIN window opens.
+4. In **Settings → Access PIN** choose **Turn Off Access PIN**, then **Turn Off**, and use Touch ID. Open the vault and cancel Touch ID: no PIN window opens.
 
 A copy built from the source cannot keep the PIN, because it is not signed for the Mac's own Keychain. The row is not shown there.
 

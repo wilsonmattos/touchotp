@@ -44,31 +44,26 @@ enum PinOpening { case opened(Session), canceled, notOffered }
     return .canceled
 }
 
-// Settings
+// Settings: its Access PIN page sets, changes and turns off the PIN with these (SettingsPages.swift).
 enum PinSettings {
     static var available: Bool { PinGuard.live != nil }
     static var state: PinState { PinGuard.live?.state(Session.header) ?? .off }
-    // Asks for the new PIN twice, then Touch ID, which opens the vault the PIN will open too.
-    @MainActor static func set() throws {
+    static let explained = "A PIN of at least \(PinGuard.least) digits that opens TouchOTP on this Mac when Touch ID does not recognize you or cannot be used right now. Touch ID stays the first way in. Do not use your Mac's login password. After \(PinGuard.firstWait) wrong tries TouchOTP makes you wait, and after \(PinGuard.limit) the PIN is turned off until Touch ID opens TouchOTP again."
+    static let turnOffAsk = (title:"Turn off the Access PIN?",detail:"Then only Touch ID opens TouchOTP on this Mac. You can set a new PIN at any time.",yes:"Turn Off")
+    // The new PIN, typed twice, then Touch ID, which opens the vault the PIN will open too.
+    // A PIN that may not be used throws before Touch ID is asked.
+    @MainActor static func keep(_ one: String,_ two: String) throws {
         guard let pins = PinGuard.live else { throw Problem("The Access PIN needs TouchOTP as downloaded from GitHub. A copy you built yourself cannot keep it.") }
         guard Session.exists else { throw Problem("Add an account first. Then you can set an Access PIN.") }
-        var problem: String?
-        while !VisitLock.locked {
-            let form = Form(state.isOn ? "Change Access PIN" : "Set Access PIN",problem ?? "A PIN of at least \(PinGuard.least) digits that opens TouchOTP on this Mac when Touch ID does not recognize you or cannot be used right now. Touch ID stays the first way in. Do not use your Mac's login password. After \(PinGuard.firstWait) wrong tries TouchOTP makes you wait, and after \(PinGuard.limit) the PIN is turned off until Touch ID opens TouchOTP again.","Save")
-            let first = form.field("Access PIN",hint:"\(PinGuard.least) to \(PinGuard.most) digits",secret:true)
-            let again = form.field("The same PIN again",secret:true)
-            guard form.ask() else { return }
-            let (one,two) = (first.stringValue,again.stringValue)
-            (first.stringValue,again.stringValue) = ("","")
-            if let wrong = PinGuard.problem(one) { problem = wrong; continue }
-            guard one == two else { problem = "The two PINs are not the same. Try again."; continue }
-            try Session(reason:"set your Access PIN").keepPin(one,in:pins)
-            notice("Your Access PIN is set","It opens TouchOTP on this Mac when Touch ID cannot.")
-            return
-        }
+        if let wrong = PinGuard.problem(one) { throw Problem(wrong) }
+        guard one == two else { throw Problem("The two PINs are not the same. Try again.") }
+        try Session(reason:"set your Access PIN").keepPin(one,in:pins)
     }
+    // Touch ID first, as on the iPhone: somebody at an open Settings window cannot take the PIN away alone.
+    // A no or a cancel throws, and the PIN stays as it was.
     @MainActor static func turnOff() throws {
-        guard let pins = PinGuard.live, confirm("Turn off the Access PIN?","Then only Touch ID opens TouchOTP on this Mac. You can set a new PIN at any time.","Turn Off") else { return }
+        guard let pins = PinGuard.live else { return }
+        _ = try Session(reason:"turn off the Access PIN")
         try pins.turnOff()
     }
 }

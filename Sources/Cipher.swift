@@ -66,15 +66,29 @@ func decodeVault(_ bytes: Data, key: SymmetricKey, aad: Data) throws -> [Account
     return try parse(clear)
 }
 
+// What every export says about the File Password, on the Mac, in otp and on the iPhone and iPad.
+enum FileWords {
+    static let advice = "Choose a strong File Password of 12 or more characters. It protects this backup."
+    static let keep = "Keep this File Password somewhere safe outside TouchOTP. Without it nobody can open the file, not even you."
+}
+
 enum Backup {
     // Version fixes cipher, iteration count and salt length. No attacker-supplied cost.
     static let magic = Data("TouchOTP/backup/1\n".utf8)
     static let rounds = 1_200_000
-    static func checkPassword(_ s: String) throws {
+    // A Recovery Key the person types in place of the one TouchOTP makes. It opens everything in iCloud, so it must be strong.
+    static func checkRecoveryKey(_ s: String) throws {
         let p = s.precomposedStringWithCanonicalMapping
         guard p.trimmed.count >= 24, Set(p.trimmed).count >= 10, p.utf8.count <= 1024 else {
             throw Problem("Use at least 24 characters and 10 distinct characters. Choose a unique, randomly generated password.")
         }
+    }
+    // A File Password is the person's own choice. The app recommends 12 characters or more (FileWords) and enforces no
+    // strength rule: only that there is one, and that it fits the key derivation.
+    static func checkFilePassword(_ s: String) throws {
+        let p = s.precomposedStringWithCanonicalMapping
+        guard !p.trimmed.isEmpty else { throw Problem("Enter a File Password.") }
+        guard p.utf8.count <= 1024 else { throw Problem("This File Password is too long. Use a shorter one.") }
     }
     static func derive(_ password: String, salt: Data) throws -> SymmetricKey {
         let pw = password.precomposedStringWithCanonicalMapping
@@ -94,7 +108,7 @@ enum Backup {
         return SymmetricKey(data:out)
     }
     static func seal(_ accounts: [Account], password: String) throws -> Data {
-        try checkPassword(password)
+        try checkFilePassword(password)
         let salt = SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
         let header = magic + salt
         let ciphertext = try encodeVault(accounts,key:derive(password,salt:salt),aad:header)

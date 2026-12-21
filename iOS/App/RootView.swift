@@ -21,10 +21,17 @@ struct RootView: View {
         }
         .tint(Theme.ofViews)
         .messages(when:model.sheet == nil && !model.showsCover)
-        .sheet(item:$model.sheet) { sheet in
+        .sheet(item:shown(full:false)) { sheet in
             NavigationStack { page(sheet) }
                 .tint(Theme.ofViews)
                 .messages(when:!model.showsCover)
+        }
+        // Settings and the pages that belong with it cover the whole screen, as in TouchSafe.
+        .fullScreenCover(item:shown(full:true)) { sheet in
+            full(sheet)
+                .tint(Theme.ofViews)
+                .interactiveDismissDisabled(sheet == .settings && model.settingsBackup != nil)       // Escape on an iPad must not throw away a File Password
+                .messages(when:!model.showsCover && (sheet != .settings || model.settingsPage == nil && model.data.page == nil))
         }
         .task {
             while !Task.isCancelled {
@@ -36,17 +43,28 @@ struct RootView: View {
         .task(id:model.phase) { await openDemoScreen() }
         #endif
     }
+    // One of the two ways a sheet is shown. Only its own kind reaches each, so one never closes the other.
+    private func shown(full: Bool) -> Binding<Sheet?> {
+        Binding(get:{ model.sheet?.isFull == full ? model.sheet : nil },
+                set:{ next in if let next { model.sheet = next } else if model.sheet?.isFull == full { model.sheet = nil } })
+    }
     @ViewBuilder private func page(_ sheet: Sheet) -> some View {
         switch sheet {
         case .add(let link): AddView(link:link)
         case .edit(let id): EditView(id:id)
         case .setupQR(let id): SetupQRView(id:id)
-        case .connect: ConnectView()
+        case .restore: ImportBackupView { model.sheet = nil }
+        case .trash: TrashView { model.sheet = nil }
+        case .settings, .connect, .pin, .newKey: EmptyView()        // see full
+        }
+    }
+    @ViewBuilder private func full(_ sheet: Sheet) -> some View {
+        switch sheet {
         case .settings: SettingsView()
-        case .restore: ImportBackupView()
-        case .trash: TrashView(isSheet:true)
-        case .pin: AccessPinView(offered:true)
-        case .newKey: NewKeyView(model.newKey ?? "").onDisappear { model.newKey = nil }
+        case .connect: ConnectView { model.sheet = nil }
+        case .pin: AccessPinView(offered:true) { model.closePinOffer() }
+        case .newKey: RecoveryKeyView { model.sheet = nil }.onDisappear { model.newKey = nil }
+        default: EmptyView()        // see page
         }
     }
     #if DEBUG
@@ -67,7 +85,7 @@ struct RootView: View {
         case .startOver: break                          // its question comes up on the page that offers it
         case .trash: model.sheet = .trash
         case .restore where model.phase == .welcome: model.sheet = .restore
-        case .settings, .password, .export, .restore, .pinOn, .erase, .newKey, .changeKey, .turnOff, .eraseRest, .restPage: model.sheet = .settings
+        case .settings, .settingsEnd, .devices, .dailyBackups, .password, .keyShown, .export, .exportReady, .restore, .pinOn, .erase, .newKey, .changeKey, .turnOff, .eraseRest, .restPage: model.sheet = .settings
         case .pin: break                                // the lock screen, see LockView
         case .pinSetup: model.pin.offering = true; model.sheet = .pin
         }
@@ -112,6 +130,9 @@ private struct Messages: ViewModifier {
             }
             // Only its buttons clear it. When a sheet closes or the app locks, SwiftUI also
             // says "not presented", and the next view in front must still show it.
+            // A question of Settings or its pages, see Question.
+            .overlay { if front, !model.showsCover, let question = model.question { Panel(question:question).id(question.id) } }
+            .animation(.easeOut(duration:0.2),value:model.question)
             .alert(notice?.title ?? "",isPresented:Binding(get:{ notice != nil },set:{ _ in }),presenting:notice) { shown in
                 if let step = shown.wayOut { Button(step.title) { Task { await model.solve(shown) } } }
                 if shown.opensTrash { Button("Open Trash") { model.openTrash(shown) } }

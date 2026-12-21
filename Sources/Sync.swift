@@ -32,6 +32,7 @@ struct SyncState: Codable, Equatable {
     var gone: [UUID:Mark] = [:]
     var since: Int? = nil  // when iCloud was turned on here. 0: no believed clock has said so yet. Earlier versions drop it
     var earlier: [EarlierKey]? = nil    // Recovery Keys this one replaced, while a file in iCloud may still be locked with one
+    var name: String? = nil             // what the person called this device, see DeviceName. nil: DeviceName.standard
     var highest: Int { max(marks.values.map(\.count).max() ?? 0,gone.values.map(\.count).max() ?? 0) }
 }
 
@@ -187,8 +188,8 @@ struct VaultBody: Equatable {
     var accounts: [Account]
     var sync: SyncState?
     var trash: [UUID:Trashed] = [:]
-    // What the other devices get to read. Nothing without sync.
-    var shared: SharedBody? { sync.map { SharedBody(accounts:accounts,marks:$0.marks,gone:$0.gone,trash:trash) } }
+    // What the other devices get to read. Nothing without sync. The name always goes along, so the others can list this device.
+    var shared: SharedBody? { sync.map { SharedBody(accounts:accounts,marks:$0.marks,gone:$0.gone,trash:trash,name:$0.name ?? DeviceName.standard) } }
 }
 
 struct SharedBody: Equatable {
@@ -197,10 +198,11 @@ struct SharedBody: Equatable {
     var gone: [UUID:Mark]
     var trash: [UUID:Trashed] = [:]
     var off = false         // the last word of a device that turned iCloud off. Only for Delete the iCloud Copy
+    var name: String? = nil // what the device that wrote it is called, for the Devices page. Nothing secret, see DeviceName
 }
-// Earlier versions skip the trash and `off`. Without them the file looks as they write it.
+// Earlier versions skip the trash, `off` and the name. Without them the file looks as they write it.
 extension SharedBody: Codable {
-    private enum Key: String, CodingKey { case accounts, marks, gone, trash, off }
+    private enum Key: String, CodingKey { case accounts, marks, gone, trash, off, name }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy:Key.self)
         accounts = try c.decode([Account].self,forKey:.accounts)
@@ -208,6 +210,7 @@ extension SharedBody: Codable {
         gone = try c.decode([UUID:Mark].self,forKey:.gone)
         trash = (try? c.decode(TrashList.self,forKey:.trash))?.trash ?? [:]     // a strange one never costs the accounts
         off = (try? c.decode(Bool.self,forKey:.off)) ?? false
+        name = (try? c.decode(String.self,forKey:.name)).flatMap(DeviceName.tidy)    // nor does a strange name
     }
     func encode(to e: Encoder) throws {
         var c = e.container(keyedBy:Key.self)
@@ -216,6 +219,26 @@ extension SharedBody: Codable {
         try c.encode(gone,forKey:.gone)
         if !trash.isEmpty { try c.encode(TrashList(trash),forKey:.trash) }
         if off { try c.encode(true,forKey:.off) }
+        if let name = name { try c.encode(name,forKey:.name) }
+    }
+}
+
+// What a device is called on the Devices page of the others. It travels inside the device's own iCloud file, which is
+// encrypted like everything there. The person chooses it; it is never made from an account, a key or a password.
+enum DeviceName {
+    static let longest = 40
+    static let problem = "Give it a name of 1 to \(longest) characters."
+    // Without a name of its own: the Mac's own computer name, read without any permission, or what the device is.
+    // The iPhone app sets "iPhone" or "iPad" once, before its first screen (Device.isPad).
+    #if os(macOS) && !TESTING
+    nonisolated(unsafe) static var standard: String = Host.current().localizedName.flatMap(tidy) ?? "Mac"
+    #else
+    nonisolated(unsafe) static var standard = "iPhone"         // also in the tests of the iPhone's logic, which run on a Mac
+    #endif
+    // One line of 1 to 40 characters, without control or layout characters. nil when nothing is left, or it is too long.
+    static func tidy(_ typed: String) -> String? {
+        let one = typed.split(whereSeparator:\.isNewline).joined(separator:" ").displaySafe.trimmingCharacters(in:.whitespaces)
+        return one.isEmpty || one.count > longest ? nil : one
     }
 }
 
@@ -474,7 +497,8 @@ enum Sync {
 struct SyncFolder {
     let url: URL
     static let suffix = ".touchotp"
-    func file(_ device: UUID) -> URL { url.appendingPathComponent("TouchOTP-"+device.uuidString.prefix(8)+Self.suffix) }
+    func file(_ device: UUID) -> URL { url.appendingPathComponent(Self.name(device)) }
+    static func name(_ device: UUID) -> String { "TouchOTP-"+device.uuidString.prefix(8)+suffix }
     func files() -> [URL] {
         ((try? FileManager.default.contentsOfDirectory(at:url,includingPropertiesForKeys:nil)) ?? [])
             .filter { $0.lastPathComponent.hasPrefix("TouchOTP-") && $0.pathExtension == "touchotp" }

@@ -35,7 +35,7 @@ func runSyncTests(_ merged: [Account],_ k: SymmetricKey,_ header: Data) throws {
         return (now.accounts,now.sync!)
     }
     let secret = Sync.newPassword(), salt = Sync.newSalt()
-    try Backup.checkPassword(secret)
+    try Backup.checkRecoveryKey(secret)
     expect(secret.count == 35 && secret != Sync.newPassword(),"generated password")
     var a1 = [record("One",1),record("Two",2)]
     var s1 = Sync.record(a1,over:[],in:SyncState(password:secret,salt:salt))
@@ -1266,8 +1266,16 @@ func runTests() throws {
     invalid.site = "evil\u{001b}[3J"
     rejects { try invalid.validate() }
     let p = "sample-Pass-92840.++-NeverUseMe!"
-    rejects { try Backup.checkPassword("123") }
-    rejects { try Backup.checkPassword(String(repeating:"a",count:54)) }
+    rejects { try Backup.checkRecoveryKey("123") }      // the Recovery Key keeps its rule
+    rejects { try Backup.checkRecoveryKey(String(repeating:"a",count:54)) }
+    // A File Password is the person's own choice: TouchOTP recommends 12 characters or more and enforces nothing but
+    // that there is one and that it fits (1,024 bytes).
+    let short = try Backup.seal(merged,password:"abc")
+    expect(try Backup.open(short,password:"abc") == merged,"a short File Password opens its file")
+    rejects { _ = try Backup.open(short,password:"abd") }
+    rejects { _ = try Backup.seal(merged,password:"") }
+    rejects { _ = try Backup.seal(merged,password:"   ") }
+    rejects { _ = try Backup.seal(merged,password:String(repeating:"a",count:1025)) }
     let data = try Backup.seal(merged,password:p)
     expect(try Backup.open(data,password:p) == merged,"backup")
     expect(data.range(of:key) == nil && data.range(of:Data(example.username.utf8)) == nil,"no cleartext")

@@ -10,6 +10,9 @@ enum Look: String, CaseIterable {
         get { UserDefaults.standard.string(forKey:key).flatMap(Look.init) ?? .system }
         set { UserDefaults.standard.set(newValue.rawValue,forKey:key) }
     }
+    var symbol: String {
+        switch self { case .system: return "circle.lefthalf.filled"; case .light: return "sun.max"; case .dark: return "moon" }
+    }
     @MainActor func apply() {
         switch self {
         case .system: NSApp.appearance = nil
@@ -31,6 +34,36 @@ enum Look: String, CaseIterable {
     static func badge() { NSApp.dockTile.badgeLabel = shown && Updates.updater?.found != nil ? "1" : nil }
 }
 
+// Whether the Recovery Key of this Mac was saved. Only a key made here, or one that replaced it, can be unsaved:
+// nothing stored means saved, so a Mac that had iCloud on before this version is not told otherwise.
+enum KeySaved {
+    private static let key = "recoveryKeySaved"
+    static var saved: Bool { UserDefaults.standard.object(forKey:key) as? Bool ?? true }
+    static func note(_ saved: Bool) { UserDefaults.standard.set(saved ? nil : false,forKey:key) }
+}
+
+// The pages that open inside the Settings window, in place of the list.
+enum SettingsPageKind: Equatable {
+    case pin                                    // the Access PIN is on: change it or turn it off
+    case setPin(changing: Bool)
+    case recoveryKey(new: Bool)                 // new: just made here, shown at once
+    case connect                                // turn iCloud on, or connect to the copy that is there
+    case newKey                                 // the key was changed or started over on another device
+    case erase                                  // Delete the iCloud Copy
+    case export
+    case importFile
+    case devices                                // DataWindows.swift
+    case dailyBackups
+}
+
+// The questions over a page, with the dimmed page below them.
+enum SettingsQuestion: Equatable {
+    case turnOffCloud, turnOffPin, changeKey, startOver, deleteRest, eraseNow
+    case removeDevice(CloudDevice)
+    case removeDevicePage(CloudDevice)          // Remove on the Devices page
+    case message(title: String,text: String)
+}
+
 @MainActor final class SettingsModel: ObservableObject {
     @Published var look = Look.saved { didSet { Look.saved = look; look.apply() } }
     @Published var dock = DockIcon.shown {
@@ -41,6 +74,12 @@ enum Look: String, CaseIterable {
             DispatchQueue.main.async { SettingsWindow.show() }
         }
     }
+    // Where Settings is, and what it asks.
+    @Published var page: SettingsPageKind? { didSet { if page != oldValue { pageChanged(from:oldValue) } } }
+    @Published var question: SettingsQuestion?
+    @Published var problem: String?
+    @Published var note: String?                // a quiet line on the page in front, such as "Copied."
+    @Published private(set) var working = false
     // macOS owns this setting, so always read it back instead of storing a copy.
     @Published private(set) var login = false
     @Published private(set) var loginNote = ""
@@ -52,30 +91,26 @@ enum Look: String, CaseIterable {
     @Published private(set) var cloudText = ""
     @Published private(set) var cloudNote = ""
     @Published private(set) var cloudTools = CloudTools()
+    @Published private(set) var keySaved = KeySaved.saved
     struct CloudTools: Equatable { var asks: String?, gone = false, erasing = false, lockedOut = false }
     func refreshCloud() {
         cloudTools = CloudTools(asks:Cloud.enabled ? Cloud.asks : nil,gone:Cloud.gone,erasing:!Cloud.enabled && Cloud.erasing,lockedOut:Cloud.lockedOut)
         cloud = Cloud.enabled
+        keySaved = KeySaved.saved
         cloudNote = cloud ? (Cloud.problem.map { "The last iCloud update failed: " + $0 } ?? "") : ""
         cloudFound = Cloud.found
         guard cloud else {
             cloudText = cloudFound ? "Your accounts from another Mac are in iCloud. Connect to use them here."
-                                   : "Backs up and shares your accounts with your other Macs, encrypted"
+                                   : "Your accounts are only on this Mac. iCloud backs them up and shares them with your other Macs, encrypted."
             return
         }
         let count = Cloud.folder.files().count
         let time = Cloud.updated.map { DateFormatter.localizedString(from:$0,dateStyle:.medium,timeStyle:.short) } ?? "not yet"
         cloudText = "On for \(count == 1 ? "1 Mac" : "\(count) Macs"). Updated \(time)"
     }
-    func cloudAction(_ body: @escaping @MainActor () throws -> Void) {
-        (NSApp.delegate as? MenuController)?.run(body) { self.refreshCloud(); SettingsWindow.show() }
-    }
     // The Access PIN of this Mac. Read again whenever the window comes to the front.
     @Published private(set) var pin = PinSettings.state
     func refreshPin() { pin = PinSettings.state }
-    func pinAction(_ body: @escaping @MainActor () throws -> Void) {
-        (NSApp.delegate as? MenuController)?.run(body) { self.refreshPin(); SettingsWindow.show() }
-    }
     @Published var icons = SiteIcon.enabled { didSet { SiteIcon.enabled = icons } }
     // The update window has a checkbox of its own for installs, so both are read back.
     @Published private(set) var checks = false
@@ -89,8 +124,117 @@ enum Look: String, CaseIterable {
         checks = Updates.updater?.checks ?? false
         installs = Updates.updater?.installs ?? false
     }
+
+    // What the pages hold while they are open. Secrets go when their page goes, and when the screen does.
+    @Published var pinOne = ""
+    @Published var pinTwo = ""
+    @Published var shownKey: String?            // the Recovery Key, uncovered after Touch ID
+    @Published var typedKey = ""                // a Recovery Key typed to connect
+    @Published var finding = CloudFinding.looking   // what Connect found in iCloud
+    var lookingSince = Date()
+    @Published var fileOne = ""                 // a File Password, and again
+    @Published var fileTwo = ""
+    @Published var fileShown = false
+    @Published var exportStep = ExportStep.password
+    @Published var importStep = ImportStep.choose
+    @Published private(set) var erase: EraseModel?
+    @Published var devicesPage: DevicesModel?
+    @Published var backupsPage: BackupsModel?
+    // A day of Daily Backups shows account names, so the page goes as the Trash window does: after two minutes,
+    // when another app comes to the front, or when the screen goes away.
+    static let backupsLifetime: TimeInterval = 120
+    private var backupsTimer: Timer?
+    var sealed: Data?                           // an export, encrypted, waiting to be saved
+    var importData: Data?
+    var importSession: Session?
+    var importMerged: [Account]?
+    var lookTimer: Timer?
+
     private var monitor: Any?
-    init() { refresh(); refreshCloud(); refreshUpdates() }
+    private var watch: ScreenWatch?
+    init() {
+        refresh(); refreshCloud(); refreshUpdates()
+        watch = ScreenWatch { [weak self] in self?.screenGone() }
+    }
+
+    // Each step that needs Touch ID or a file runs from the run loop, one at a time with the menu's actions.
+    // A problem is said on the page in front. Canceling Touch ID says nothing.
+    func act(_ body: @escaping @MainActor () throws -> Void) {
+        let menu = NSApp.delegate as? MenuController
+        guard !working, menu?.busy != true else { return }
+        working = true
+        menu?.busy = true
+        problem = nil
+        note = nil
+        Task { @MainActor in
+            do { try await onRunLoop(body) }
+            catch { if !isCancellation(error) { problem = error.localizedDescription } }
+            working = false
+            menu?.busy = false
+            refreshCloud(); refreshPin()
+            if SettingsWindow.window?.isVisible == true { SettingsWindow.show() }
+        }
+    }
+
+    // Escape: the question first, then the page, then Settings. Nothing while a step works.
+    func back() {
+        if recording { stopRecording(); return }
+        guard !working else { return }
+        if let asked = question {
+            question = nil
+            if case .message = asked, page == .erase, erase?.erased != nil { page = nil }
+            return
+        }
+        switch page {
+        case .setPin(let changing)?: page = changing ? .pin : nil
+        case .devices? where devicesPage?.renaming == true: devicesPage?.cancelRename()
+        case .dailyBackups? where backupsPage?.day != nil: backupsPage?.back()
+        case .some: page = nil
+        case nil: SettingsWindow.window?.close()
+        }
+    }
+    // Leaving a page forgets what it held.
+    private func pageChanged(from old: SettingsPageKind?) {
+        problem = nil
+        note = nil
+        pinOne = ""; pinTwo = ""
+        shownKey = nil
+        typedKey = ""
+        fileOne = ""; fileTwo = ""; fileShown = false
+        exportStep = .password; sealed = nil
+        importStep = .choose; importData = nil; importSession = nil; importMerged = nil
+        if page != .erase { erase = nil }
+        if page != .devices { devicesPage = nil }
+        if page != .dailyBackups { backupsPage = nil }
+        backupsTimer?.invalidate(); backupsTimer = nil
+        if page == .dailyBackups {
+            let timer = Timer(timeInterval:Self.backupsLifetime,repeats:false) { [weak self] _ in
+                MainActor.assumeIsolated { if self?.page == .dailyBackups { self?.question = nil; self?.page = nil } }
+            }
+            RunLoop.main.add(timer,forMode:.common)
+            backupsTimer = timer
+        }
+        lookTimer?.invalidate(); lookTimer = nil
+        if page == .connect { lookInCloud() }
+    }
+    func closed() {
+        stopRecording()
+        question = nil
+        page = nil
+    }
+    // Sleep, the screen lock or the screen saver: the key is covered again and nothing typed stays.
+    private func screenGone() {
+        shownKey = nil
+        if case .recoveryKey(new:true)? = page { page = .recoveryKey(new:false) }
+        pinOne = ""; pinTwo = ""; typedKey = ""; fileOne = ""; fileTwo = ""
+        leaveBackups()
+    }
+    // Another app came to the front: the account names of Daily Backups go, as the Trash window's do.
+    func leaveBackups() {
+        if page == .dailyBackups { question = nil; page = nil }
+    }
+    func setErase(_ model: EraseModel?) { erase = model }
+
     func record() {
         guard !recording else { stopRecording(); return }
         recording = true
@@ -137,149 +281,228 @@ enum Look: String, CaseIterable {
     }
 }
 
+// The moments the screen goes away, for a window that is not part of a vault visit.
+@MainActor private final class ScreenWatch: NSObject {
+    private let gone: @MainActor () -> Void
+    init(_ gone: @escaping @MainActor () -> Void) {
+        self.gone = gone
+        super.init()
+        ScreenLock.observe(self,#selector(went(_:)))
+    }
+    @objc func went(_ note: Notification) { MainActor.assumeIsolated { gone() } }
+}
+
 @MainActor struct SettingsView: View {
     @ObservedObject var model: SettingsModel
-    private func row<C: View>(_ title: String,_ detail: String,@ViewBuilder _ control: () -> C) -> some View {
-        HStack(alignment:.center,spacing:16) {
-            VStack(alignment:.leading,spacing:3) {
-                Text(title).font(.system(size:14,weight:.medium))
-                Text(detail).font(.callout).foregroundColor(.secondary).fixedSize(horizontal:false,vertical:true)
+    var body: some View {
+        ZStack {
+            Paper.ground
+            VStack(spacing:0) {
+                Color.clear.frame(height:30)        // the window buttons sit here
+                if let page = model.page { SettingsPageView(model:model,page:page).id(page.id) } else { list }
             }
-            Spacer()
-            control()
+            // Under a question the page takes no clicks and no typing, and its words are not read out.
+            .disabled(model.question != nil).accessibilityHidden(model.question != nil)
+            if let question = model.question { QuestionView(model:model,question:question) }
+        }
+        .frame(width:SettingsWindow.size.width,height:SettingsWindow.size.height)
+        .tint(accent)
+        .disabled(model.working)
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh(); model.refreshCloud(); model.refreshUpdates(); model.refreshPin() }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) { _ in model.stopRecording() }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in model.leaveBackups() }
+    }
+    private var list: some View {
+        VStack(spacing:0) {
+            ScrollView {
+                VStack(alignment:.leading,spacing:0) {
+                    Text("Settings").font(.system(size:28,weight:.bold)).foregroundColor(Paper.ink).accessibilityAddTraits(.isHeader).padding(.top,8)
+                    lookGroup
+                    if PinSettings.available { unlockGroup }
+                    cloudGroup
+                    backupGroup
+                    macGroup
+                    if let updater = Updates.updater { updatesGroup(updater) }
+                    aboutGroup
+                }
+                .padding(.horizontal,Paper.gap).padding(.bottom,Paper.gap)
+            }
+            BottomBar { BigButton("Done") { SettingsWindow.window?.close() }.keyboardShortcut(.defaultAction) }
         }
     }
-    var body: some View {
-        VStack(spacing:0) {
-            WindowHeader(name:"Settings",gear:false)
-            content
-        }.frame(width:580)
+
+    // Look
+    private var lookGroup: some View {
+        Group {
+            SectionTitle("Look")
+            VStack(spacing:0) {
+                ForEach(Look.allCases,id:\.self) { look in
+                    if look != Look.allCases.first { Hairline().padding(.leading,58) }
+                    Button { model.look = look } label: {
+                        HStack(spacing:14) {
+                            Image(systemName:look.symbol).font(.system(size:17,weight:.medium)).foregroundColor(Paper.green).frame(width:28)
+                            Text(look.rawValue).font(.system(size:17)).foregroundColor(Paper.ink).frame(maxWidth:.infinity,alignment:.leading)
+                            if model.look == look { Image(systemName:"checkmark").font(.system(size:17,weight:.semibold)).foregroundColor(Paper.green) }
+                        }.padding(.horizontal,16).padding(.vertical,10).frame(minHeight:Paper.button)
+                    }
+                    .buttonStyle(RowStyle())
+                    .accessibilityLabel(look.rawValue)
+                    .accessibilityAddTraits(model.look == look ? .isSelected : [])
+                }
+            }.slab()
+        }
     }
-    private var content: some View {
-        VStack(alignment:.leading,spacing:18) {
-            row("Appearance","For all TouchOTP windows") {
-                Picker("Appearance",selection:$model.look) {
-                    ForEach(Look.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().controlSize(.large).fixedSize()
-            }
-            Divider()
-            row("Keyboard shortcut",model.recording ? "Press the new shortcut. Esc cancels." : "Finds a code for the website in front") {
-                HStack(spacing:10) {
+
+    // Unlock
+    private var unlockGroup: some View {
+        Group {
+            SectionTitle("Unlock")
+            PageRow(symbol:"circle.grid.3x3",title:"Access PIN",detail:model.pin.isOn ? "On" : "Off") {
+                model.page = model.pin.isOn ? .pin : .setPin(changing:false)
+            }.slab()
+        }
+    }
+
+    // iCloud
+    private var cloudGroup: some View {
+        let tools = model.cloudTools
+        return Group {
+            SectionTitle("iCloud")
+            VStack(alignment:.leading,spacing:0) {
+                if model.cloud {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(model.cloudNote.isEmpty ? "iCloud is on" : "iCloud needs a moment").font(.system(size:17,weight:.semibold)).foregroundColor(Paper.ink)
+                        Text(model.cloudText).font(.system(size:15)).foregroundColor(Paper.soft)
+                        if !model.cloudNote.isEmpty { ProblemLabel(model.cloudNote).padding(.top,4) }
+                        if tools.asks == "both" { ProblemLabel(CloudText.both).padding(.top,4) }
+                    }
+                    .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading).padding(16)
+                    .accessibilityElement(children:.combine)
+                    if let asks = tools.asks, asks != "both" {
+                        line(asks == "over" ? "Connect with the New Recovery Key" : "Type the New Recovery Key",
+                             asks == "over" ? "TouchOTP was started over on another device" : "It was changed on another device") { model.page = .newKey }
+                    }
+                    line("Recovery Key",model.keySaved ? nil : "Not saved yet") { model.page = .recoveryKey(new:false) }
+                    line("Devices",nil) { showDevices() }               // DataWindows.swift
+                    line("Daily Backups",nil) { showDailyBackups() }
+                    line("Turn Off iCloud",nil) { model.question = .turnOffCloud }
+                } else {
+                    Text(offText(tools)).font(.system(size:15)).foregroundColor(tools.gone || tools.erasing ? Paper.ink : Paper.soft)
+                        .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading).padding(16)
+                    if tools.erasing { BigButton("Delete the Rest",kind:.plain) { model.question = .deleteRest }.padding([.horizontal,.bottom],16) }
+                    BigButton(model.cloudFound ? "Connect" : "Turn On",symbol:"icloud") { model.page = .connect }.padding([.horizontal,.bottom],16)
+                }
+            }.slab()
+        }
+    }
+    private func offText(_ tools: SettingsModel.CloudTools) -> String {
+        if tools.erasing { return "Deleting the iCloud copy did not finish, and part of it is still in iCloud. Nothing on this Mac was changed." }
+        // Once another device has begun a new copy, the button says Connect, and so does the text above it.
+        if tools.gone && !model.cloudFound { return "The iCloud copy was deleted, on another device or in your iCloud settings, so iCloud was turned off here. Your accounts here are kept. Turn On begins a new iCloud copy with a new Recovery Key." }
+        return model.cloudText
+    }
+    @ViewBuilder private func line(_ title: String,_ detail: String?,_ action: @escaping () -> Void) -> some View {
+        Hairline().padding(.leading,16)
+        PageRow(title:title,detail:detail,action:action)
+    }
+
+    // Backup
+    private var backupGroup: some View {
+        Group {
+            SectionTitle("Backup")
+            VStack(spacing:0) {
+                PageRow(symbol:"square.and.arrow.up",title:"Export",detail:"One encrypted file with every account") { model.page = .export }
+                Hairline().padding(.leading,58)
+                PageRow(symbol:"square.and.arrow.down",title:"Import",detail:"From a file you exported") { model.page = .importFile }
+            }.slab()
+        }
+    }
+
+    // Mac: what only TouchOTP on the Mac has
+    private func switchRow(_ symbol: String,_ title: String,_ detail: String,_ on: Binding<Bool>,enabled: Bool = true) -> some View {
+        HStack(spacing:14) {
+            Image(systemName:symbol).font(.system(size:17,weight:.medium)).foregroundColor(Paper.green).frame(width:28).accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:2) {
+                Text(title).font(.system(size:17)).foregroundColor(Paper.ink)
+                Text(detail).font(.system(size:15)).foregroundColor(Paper.soft).fixedSize(horizontal:false,vertical:true)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+            Toggle(title,isOn:on).toggleStyle(GreenSwitch()).labelsHidden()
+        }
+        .padding(.horizontal,16).padding(.vertical,10).frame(minHeight:Paper.button+6)
+        .disabled(!enabled)
+    }
+    private var macGroup: some View {
+        Group {
+            SectionTitle("Mac")
+            VStack(alignment:.leading,spacing:0) {
+                HStack(spacing:14) {
+                    Image(systemName:"keyboard").font(.system(size:17,weight:.medium)).foregroundColor(Paper.green).frame(width:28).accessibilityHidden(true)
+                    VStack(alignment:.leading,spacing:2) {
+                        Text("Keyboard shortcut").font(.system(size:17)).foregroundColor(Paper.ink)
+                        Text(model.recording ? "Press the new shortcut. Esc cancels." : "Finds a code for the website in front").font(.system(size:15)).foregroundColor(Paper.soft)
+                    }.frame(maxWidth:.infinity,alignment:.leading)
                     if model.shortcut != .standard && !model.recording {
                         Button("Reset") { model.use(.standard) }.controlSize(.large)
                     }
                     Button { model.record() } label: {
-                        Text(model.recording ? "Press keys…" : model.shortcut.text).font(.system(size:15,weight:.medium)).frame(minWidth:110)
+                        Text(model.recording ? "Press keys…" : model.shortcut.text).font(.system(size:15,weight:.medium)).frame(minWidth:96)
                     }.controlSize(.large)
                 }
-            }
-            if !model.shortcutNote.isEmpty { Label(model.shortcutNote,systemImage:"exclamationmark.triangle.fill") }
-            Divider()
-            row("Show icon in Dock","Click it to open the vault. The menu bar shield is always there.") {
-                Toggle("Show icon in Dock",isOn:$model.dock).toggleStyle(.switch).labelsHidden().controlSize(.large)
-            }
-            Divider()
-            row("Show website icons","When you add or edit an account, asks its website for an icon.") {
-                Toggle("Show website icons",isOn:$model.icons).toggleStyle(.switch).labelsHidden().controlSize(.large)
-            }
-            Divider()
-            row("iCloud Backup & Sync",model.cloudText) {
-                if model.cloud {
-                    HStack(spacing:8) {
-                        Button("Show Recovery Key") { model.cloudAction(showCloudPassword) }
-                        Button("Turn Off") { model.cloudAction(turnOffCloud) }
-                    }.controlSize(.large)
-                } else { Button(model.cloudFound ? "Connect" : "Turn On") { model.cloudAction(setUpCloud) }.controlSize(.large) }
-            }
-            if !model.cloudNote.isEmpty { Label(model.cloudNote,systemImage:"exclamationmark.triangle.fill").fixedSize(horizontal:false,vertical:true) }
-            cloudTools
-            if PinSettings.available {
-                Divider()
-                row("Access PIN",model.pin.isOn ? "On. Opens TouchOTP when Touch ID cannot." : "Off. A PIN you choose, for when Touch ID cannot open TouchOTP.") {
-                    if model.pin.isOn {
-                        HStack(spacing:8) {
-                            Button("Change…") { model.pinAction(PinSettings.set) }
-                            Button("Turn Off") { model.pinAction(PinSettings.turnOff) }
-                        }.controlSize(.large)
-                    } else { Button("Set Up…") { model.pinAction(PinSettings.set) }.controlSize(.large) }
+                .padding(.horizontal,16).padding(.vertical,10).frame(minHeight:Paper.button+6)
+                if !model.shortcutNote.isEmpty { ProblemLabel(model.shortcutNote).padding([.horizontal,.bottom],16) }
+                Hairline().padding(.leading,58)
+                switchRow("dock.rectangle","Show icon in Dock","Click it to open the vault. The menu bar shield is always there.",$model.dock)
+                Hairline().padding(.leading,58)
+                switchRow("globe","Show website icons","When you add or edit an account, asks its website for an icon.",$model.icons)
+                Hairline().padding(.leading,58)
+                switchRow("power","Start at login","Opens quietly, so the shortcut is ready. It doesn't unlock the vault.",Binding(get:{ model.login },set:{ model.setLogin($0) }))
+                if !model.loginNote.isEmpty {
+                    VStack(alignment:.leading,spacing:10) {
+                        ProblemLabel(model.loginNote)
+                        BigButton("Open Login Items",kind:.plain) { SMAppService.openSystemSettingsLoginItems() }
+                    }.padding([.horizontal,.bottom],16)
                 }
-            }
-            Divider()
-            row("Start at login","Opens quietly, so the shortcut is ready. It doesn't unlock the vault.") {
-                Toggle("Start at login",isOn:Binding(get:{ model.login },set:{ model.setLogin($0) }))
-                    .toggleStyle(.switch).labelsHidden().controlSize(.large)
-            }
-            if !model.loginNote.isEmpty {
-                HStack {
-                    Label(model.loginNote,systemImage:"exclamationmark.triangle.fill")
-                    Spacer()
-                    Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.controlSize(.large)
-                }
-            }
-            if let updater = Updates.updater {
-                Divider()
-                row("Check for updates automatically","Once a day, from GitHub. Sends nothing about you or your accounts.") {
-                    HStack(spacing:10) {
-                        Button("Check Now") { updater.check() }.controlSize(.large)
-                        Toggle("Check for updates automatically",isOn:Binding(get:{ model.checks },set:{ model.setUpdates(checks:$0) }))
-                            .toggleStyle(.switch).labelsHidden().controlSize(.large)
-                    }
-                }
-                Divider()
-                row("Install updates automatically","Waits until you are away from your Mac. When off, TouchOTP asks first.") {
-                    Toggle("Install updates automatically",isOn:Binding(get:{ model.installs },set:{ model.setUpdates(installs:$0) }))
-                        .toggleStyle(.switch).labelsHidden().controlSize(.large).disabled(!model.checks)
-                }
-            }
-            Divider()
-            HStack {
-                Text("Version \(appVersion)").textSelection(.enabled)
-                Spacer()
-                Text("© 2026 Rapid Crush, Inc.")
-            }.font(.callout).foregroundColor(.secondary)
-        }.padding(EdgeInsets(top:16,leading:24,bottom:18,trailing:24))
-            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh(); model.refreshCloud(); model.refreshUpdates(); model.refreshPin() }
-            .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) { _ in model.stopRecording() }
+            }.slab()
+        }
     }
-}
 
-// Change Recovery Key, Start Over in iCloud and Delete the Rest: quiet, below the iCloud row, and only when they apply.
-extension SettingsView {
-    @ViewBuilder var cloudTools: some View {
-        let tools = model.cloudTools
-        if model.cloud {
-            if tools.asks == "both" {      // this key was replaced by one changed elsewhere at the same time
-                Label(CloudText.both,systemImage:"key").fixedSize(horizontal:false,vertical:true)
-            } else if let asks = tools.asks {
-                HStack(spacing:12) {
-                    Label(asks == "over" ? "TouchOTP was started over on another device, with a new Recovery Key. Your accounts here are kept."
-                                         : "The Recovery Key was changed on another device. Your accounts here are kept.",systemImage:"key")
-                        .fixedSize(horizontal:false,vertical:true)
-                    Spacer()
-                    Button("Enter New Recovery Key…") { model.cloudAction(enterNewRecoveryKey) }.controlSize(.large)
+    // Updates, only in a copy that can update itself
+    private func updatesGroup(_ updater: Updater) -> some View {
+        Group {
+            SectionTitle("Updates")
+            VStack(spacing:0) {
+                switchRow("arrow.triangle.2.circlepath","Check for updates automatically","Once a day, from GitHub. Sends nothing about you or your accounts.",
+                          Binding(get:{ model.checks },set:{ model.setUpdates(checks:$0) }))
+                Hairline().padding(.leading,58)
+                switchRow("arrow.down.circle","Install updates automatically","Waits until you are away from your Mac. When off, TouchOTP asks first.",
+                          Binding(get:{ model.installs },set:{ model.setUpdates(installs:$0) }),enabled:model.checks)
+                Hairline().padding(.leading,58)
+                Button { updater.check() } label: {
+                    HStack(spacing:14) {
+                        Image(systemName:"arrow.clockwise").font(.system(size:17,weight:.medium)).frame(width:28).accessibilityHidden(true)
+                        Text("Check Now").font(.system(size:17)).frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                    .foregroundColor(Paper.green).padding(.horizontal,16).padding(.vertical,10).frame(minHeight:Paper.button)
+                }.buttonStyle(RowStyle()).accessibilityLabel("Check Now")
+            }.slab()
+        }
+    }
+
+    // About
+    private var aboutGroup: some View {
+        Group {
+            SectionTitle("About")
+            HStack(spacing:14) {
+                Image(nsImage:NSApp.applicationIconImage).resizable().interpolation(.high).frame(width:52,height:52).accessibilityHidden(true)
+                VStack(alignment:.leading,spacing:2) {
+                    Text("TouchOTP").font(.system(size:17,weight:.semibold)).foregroundColor(Paper.ink)
+                    Text("Version \(appVersion)").font(.system(size:15)).foregroundColor(Paper.soft).textSelection(.enabled)
+                    Text("© 2026 Rapid Crush, Inc.").font(.system(size:13)).foregroundColor(Paper.soft)
                 }
-            } else {
-                HStack { Spacer(); Button("Change Recovery Key…") { model.cloudAction(changeRecoveryKey) }.buttonStyle(.link) }
+                Spacer(minLength:0)
             }
-        } else {
-            if tools.erasing {
-                HStack(spacing:12) {
-                    Label("Deleting the iCloud copy did not finish, and part of it is still in iCloud. Nothing on this Mac was changed.",systemImage:"exclamationmark.triangle.fill")
-                        .fixedSize(horizontal:false,vertical:true)
-                    Spacer()
-                    Button("Delete the Rest") { model.cloudAction(deleteRestOfCloud) }.controlSize(.large)
-                }
-            } else if tools.gone {
-                Label("The iCloud copy was deleted, on another device or in your iCloud settings, so iCloud was turned off here. Your accounts here are kept. Turn On begins a new iCloud copy with a new Recovery Key.",systemImage:"icloud.slash")
-                    .fixedSize(horizontal:false,vertical:true)
-            }
-            if tools.lockedOut {
-                HStack(spacing:6) {
-                    Spacer()
-                    Text("Lost your Recovery Key?").foregroundColor(.secondary)
-                    Button("Start Over in iCloud…") { model.cloudAction(startOverInCloud) }.buttonStyle(.link)
-                }
-            }
+            .padding(16).slab()
+            .accessibilityElement(children:.combine)
         }
     }
 }
@@ -287,9 +510,12 @@ extension SettingsView {
 @MainActor enum SettingsWindow {
     private(set) static var window: NSWindow?
     private(set) static var model: SettingsModel?
+    static let size = NSSize(width:560,height:720)
     // otp in Terminal has no settings of its own to open.
     static var available: Bool { !CommandLine.arguments.contains("--cli") }
     private static var wanted = false
+    private static var escape: Any?
+    private static var closing: NSObjectProtocol?
     // The gear: finish the window in front, then open Settings.
     static func showNext() { wanted = true; NSApp.stopModal() }
     static func showIfWanted() -> Bool {
@@ -312,8 +538,21 @@ extension SettingsView {
             created.titlebarAppearsTransparent = true
             created.styleMask = [.titled,.closable,.fullSizeContentView]
             created.isReleasedWhenClosed = false
+            // A page can show the Recovery Key, so the window is kept out of screen recordings, as every other one.
+            created.sharingType = .none
             created.center()
             window = created
+            // Escape goes one step back: the question, the page, then Settings itself.
+            escape = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { event in
+                MainActor.assumeIsolated {
+                    guard event.keyCode == 53, event.window === window, let model = model else { return event }
+                    model.back()
+                    return nil
+                }
+            }
+            closing = NotificationCenter.default.addObserver(forName:NSWindow.willCloseNotification,object:created,queue:.main) { _ in
+                MainActor.assumeIsolated { model?.closed() }
+            }
         }
         NSApp.activate(ignoringOtherApps:true)
         window?.makeKeyAndOrderFront(nil)

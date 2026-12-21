@@ -42,84 +42,83 @@ private struct WaitingView: View {
     return done
 }
 
+// What turning iCloud on finds, once iCloud has caught up. Shared by Settings and by an empty vault.
+enum CloudFinding: Equatable {
+    case looking                    // iCloud is still bringing the files
+    case driveOff                   // iCloud Drive is off on this Mac
+    case slow                       // still bringing them after 90 seconds
+    case fresh                      // nothing there yet: a new Recovery Key, shared through iCloud Keychain
+    case choose                     // nothing there, and no iCloud Keychain: the person keeps the new key
+    case shared                     // another Mac shared a Recovery Key that fits the files there
+    case needsKey                   // files are there, and only a typed Recovery Key opens them
+}
+extension Cloud {
+    static let driveOff = "Turn on iCloud Drive in System Settings → Apple Account → iCloud, then try again."
+    static let slow = "iCloud is taking longer than usual. Check that this Mac is online, then try again."
+    // Call once prepare() says the files are here.
+    static func finding() throws -> CloudFinding {
+        guard available else { return .driveOff }
+        let empty = folder.files().isEmpty
+        if let found = sharedKey(), try empty || matches(found.password) { return .shared }
+        if empty { return CloudKey.supported ? .fresh : .choose }
+        return .needsKey
+    }
+    // Another Mac already shared the key. One click and a fingerprint is enough.
+    static func sharedState() throws -> SyncState {
+        guard let shared = sharedKey() else { throw Problem(CloudText.notNew) }
+        let salt = folder.files().isEmpty ? shared.salt : try unlock(shared.password).salt
+        var state = SyncState(password:shared.password,salt:salt)
+        state.key = try Backup.derive(shared.password,salt:salt).withUnsafeBytes { Data($0) }
+        return state
+    }
+    // A new Recovery Key: made here, or chosen by the person where iCloud Keychain cannot carry it.
+    static func newState(_ password: String = Sync.newPassword()) throws -> SyncState {
+        try Backup.checkRecoveryKey(password)
+        let salt = Sync.newSalt()
+        var state = SyncState(password:password,salt:salt)
+        state.key = try Backup.derive(password,salt:salt).withUnsafeBytes { Data($0) }
+        return state
+    }
+    // The Recovery Key typed on this Mac, checked against the files in iCloud.
+    static func typedState(_ typed: String) throws -> SyncState {
+        let password = typed.trimmed, match = try unlock(password)
+        var state = SyncState(password:password,salt:match.salt)
+        state.key = match.key
+        return state
+    }
+}
+
+// From an empty vault. Settings has its own page for this (SettingsPages.swift).
 @MainActor func setUpCloud() throws {
-    guard Cloud.available else { throw Problem("Turn on iCloud Drive in System Settings → Apple Account → iCloud, then try again.") }
+    guard Cloud.available else { throw Problem(Cloud.driveOff) }
     guard try waitForCloud() else { return }
     var state: SyncState?
-    let empty = Cloud.folder.files().isEmpty
-    var shared = Cloud.sharedKey()
-    if let found = shared, !empty, try !Cloud.matches(found.password) { shared = nil }
-    if let shared = shared {
-        // Another Mac already shared the key. One click and a fingerprint is enough.
-        let salt = empty ? shared.salt : try Cloud.unlock(shared.password).salt
-        state = SyncState(password:shared.password,salt:salt)
-        state?.key = try Backup.derive(shared.password,salt:salt).withUnsafeBytes { Data($0) }
-    } else if empty && CloudKey.supported {
-        let password = Sync.newPassword(), salt = Sync.newSalt()
-        state = SyncState(password:password,salt:salt)
-        state?.key = try Backup.derive(password,salt:salt).withUnsafeBytes { Data($0) }
-    } else if empty {
+    let finding = try Cloud.finding()
+    switch finding {
+    case .shared: state = try Cloud.sharedState()
+    case .fresh: state = try Cloud.newState()
+    case .choose:
         let form = Form("iCloud backup","This Recovery Key locks your files before they reach iCloud. It is not your Apple password. Save it in your password manager now. You need it on your other Macs, or if you ever lose this one. Nobody can reset it.","Turn On")
         let password = form.field("Recovery Key",value:Sync.newPassword())
         defer { password.stringValue = "" }
         while form.ask() {
-            do {
-                try Backup.checkPassword(password.stringValue)
-                let salt = Sync.newSalt()
-                state = SyncState(password:password.stringValue,salt:salt)
-                state?.key = try Backup.derive(password.stringValue,salt:salt).withUnsafeBytes { Data($0) }
-                break
-            } catch { notice("Choose a stronger Recovery Key",error.localizedDescription) }
+            do { state = try Cloud.newState(password.stringValue); break }
+            catch { notice("Choose a stronger Recovery Key",error.localizedDescription) }
         }
-    } else {
-        let form = Form("Connect to iCloud","Another Mac already keeps TouchOTP in your iCloud Drive. Enter the TouchOTP Recovery Key from that Mac: Settings → iCloud Backup & Sync → Show Recovery Key. Accounts on both Macs are combined.","Connect")
+    case .needsKey:
+        let form = Form("Connect to iCloud","Another Mac already keeps TouchOTP in your iCloud Drive. Enter the TouchOTP Recovery Key from that Mac: Settings → iCloud → Recovery Key. Accounts on both Macs are combined.","Connect")
         let password = form.field("Recovery Key",secret:true)
         defer { password.stringValue = "" }
         while form.ask() {
-            do {
-                let typed = password.stringValue.trimmed
-                let match = try Cloud.unlock(typed)
-                state = SyncState(password:typed,salt:match.salt)
-                state?.key = match.key
-                break
-            } catch { notice("Could not connect",error.localizedDescription) }
+            do { state = try Cloud.typedState(password.stringValue); break }
+            catch { notice("Could not connect",error.localizedDescription) }
         }
+    case .looking, .slow: throw Problem(Cloud.slow)
+    case .driveOff: throw Problem(Cloud.driveOff)
     }
     guard let ready = state else { return }
     try Session(create:true,reason:"turn on iCloud").startSync(ready)
+    // A key made here has not been saved anywhere yet. Settings says so until the person says it is.
+    KeySaved.note(finding != .fresh && finding != .choose)
     try tellMoved(inside:true)
-}
-
-@MainActor func showCloudPassword() throws {
-    guard let state = try Session(reason:"show your Recovery Key").sync else { Cloud.note(enabled:false); return }
-    if Cloud.asks == "both" { Cloud.note(asks:nil) }       // the key that replaced this Mac's own, seen now
-    let form = Form("Recovery Key","This locks your TouchOTP files in iCloud Drive. It is not your Apple password. Your other Macs get it through iCloud Keychain, or you can type it there. Keep a copy in your password manager in case you ever lose access to your Apple account. Copy clears from the clipboard after 30 seconds.","Copy")
-    form.cancel = "Close"
-    let field = form.field("Recovery Key",value:state.password)
-    (field as NSTextField).isEditable = false
-    defer { field.stringValue = "" }
-    if form.ask() { try Paste.put(state.password,.thisMac) }
-}
-
-// Cancel, Keep the iCloud Copy, and Delete the iCloud Copy.
-@MainActor func turnOffQuestion() -> NSAlert {
-    let alert = question("Turn off iCloud on this Mac?","Your accounts stay on this Mac, and changes here no longer reach your other devices. Keep the iCloud copy for your other devices, or delete it from iCloud. You can turn iCloud on again at any time.","Keep the iCloud Copy")
-    alert.addButton(withTitle:"Delete the iCloud Copy…")
-    return alert
-}
-// Keep the iCloud Copy is the Turn Off of earlier versions. Delete the iCloud Copy has a window of its own.
-@MainActor func turnOffCloud() throws {
-    if VisitLock.locked { return }
-    let alert = turnOffQuestion()
-    let esc = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { event in
-        let used = MainActor.assumeIsolated { cancelled(alert,event) }
-        return used ? nil : event
-    }
-    let answer = alert.runModal()
-    if let esc = esc { NSEvent.removeMonitor(esc) }
-    switch answer {
-    case .alertSecondButtonReturn: try Session(reason:"turn off iCloud").stopSync()
-    case .alertThirdButtonReturn: try deleteCloudCopy()
-    default: return
-    }
 }

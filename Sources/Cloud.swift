@@ -173,8 +173,36 @@ enum Cloud {
 struct CloudDevice: Identifiable, Equatable, Sendable {
     var file: String                    // TouchOTP-1A2B3C4D.touchotp
     var changed: Date?                  // nil: not on this device yet
+    var name: String? = nil             // from its own file. nil: an earlier version wrote it, or this device cannot open it
+    var off = false                     // its file says that it turned iCloud off
+    var isThis = false
     var id: String { file }
     var short: String { String(file.dropFirst(9).prefix(8)) }
+    var shownName: String { name ?? "Another device" }
+}
+// One of this device's daily copies in iCloud, by its day. Names only: what is in it is read when it is opened.
+struct DailyCopy: Identifiable, Equatable, Sendable {
+    var file: String                    // TouchOTP-1A2B3C4D-2026-12-20.touchotp
+    var day: String                     // 2026-12-20, the day on the device that wrote it
+    var id: String { file }
+    // The day as a date at midnight UTC, so it is shown as the same day in every time zone. Show it with a UTC formatter.
+    var date: Date? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier:"en_US_POSIX")
+        f.calendar = Calendar(identifier:.gregorian)
+        f.timeZone = TimeZone(identifier:"UTC")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.date(from:day)
+    }
+    var shown: String {
+        guard let date = date else { return day }
+        let f = DateFormatter()
+        f.locale = Locale(identifier:"en_US")
+        f.timeZone = TimeZone(identifier:"UTC")
+        f.dateStyle = .long
+        f.timeStyle = .none
+        return f.string(from:date)
+    }
 }
 // Before Delete the iCloud Copy: what still needs it. Delete waits until nothing does.
 struct EraseCheck: Equatable, Sendable {
@@ -519,5 +547,100 @@ extension Cloud {
         for each in moving { do { try fm.moveItem(at:folder.url.appendingPathComponent(each),to:aside.appendingPathComponent(each)) } catch { failed += 1 } }
         guard failed == 0 else { throw Problem(CloudText.notAside) }
         return name
+    }
+}
+
+// MARK: The Devices and Daily Backups pages. Reading only, except Cloud.remove above, which both Devices and Delete the iCloud
+// Copy use. Design/SYNC.md, "Devices and daily backups".
+extension Cloud {
+    static let copyAway = "This daily backup is still on its way from iCloud. Try again in a minute."
+    static let copyOldKey = "This daily backup is locked with a Recovery Key that this device no longer has. Nothing was changed."
+    static let copyUnread = "This daily backup could not be read. Nothing was changed."
+
+    // Every other device that has a file in iCloud, also one that is only in iCloud's own list (`listed`, as the iPhone has it).
+    // Each with the name in its file and when that file last changed: a device writes it when it was opened and something had
+    // changed anywhere. A file that is not here yet is asked for; it has no name until it arrives.
+    static func devices(_ state: SyncState,listed: Set<String> = []) -> [CloudDevice] {
+        let mine = folder.file(state.device).lastPathComponent, fm = FileManager.default
+        var found: [CloudDevice] = []
+        for name in Set(folder.top().compactMap(SyncFolder.deviceFile)).union(listed).subtracting([mine]) {
+            let url = folder.url.appendingPathComponent(name)
+            // A file that iCloud has not brought yet may still say when it changed.
+            var device = CloudDevice(file:name,changed:(try? fm.attributesOfItem(atPath:url.path))?[.modificationDate] as? Date)
+            guard here(url) else { fetch(url); found.append(device); continue }
+            // Only with a key this vault has. A key it never had would cost a long derivation and open nothing.
+            if let data = try? readLimited(url), let salt = Backup.salt(of:data), state.knows(salt), let key = try? key(state,salt),
+               let body = try? Backup.openShared(data,key:key) {
+                (device.name,device.off) = (body.name,body.off)
+            }
+            found.append(device)
+        }
+        return found.sorted { a,b in
+            let names = a.shownName.localizedStandardCompare(b.shownName)
+            return names == .orderedSame ? a.file < b.file : names == .orderedAscending
+        }
+    }
+    // This device's own daily copies, the newest day first. There are at most 30, see SyncFolder.keepDaily.
+    static func copies(_ state: SyncState) -> [DailyCopy] {
+        let prefix = "TouchOTP-"+state.device.uuidString.prefix(8)+"-"
+        return folder.copies(state.device).map(\.lastPathComponent).map { name in
+            DailyCopy(file:name,day:String(name.dropFirst(prefix.count).prefix(10)))
+        }.sorted { $0.day != $1.day ? $0.day > $1.day : $0.file > $1.file }
+    }
+    // The accounts in one of them, opened with the Recovery Key this vault holds or one it replaced. Throws a plain
+    // sentence when the copy is not here yet or is locked with a key that this device no longer has.
+    static func accounts(in copy: DailyCopy,_ state: SyncState) throws -> [Account] {
+        // Only a copy of this device, by the name the list gave. Nothing else in the folder is read.
+        guard let url = folder.copies(state.device).first(where:{ $0.lastPathComponent == copy.file }) else { throw Problem(copyUnread) }
+        guard here(url) else { fetch(url); throw Problem(copyAway) }
+        guard let data = try? readLimited(url), let salt = Backup.salt(of:data) else { throw Problem(copyUnread) }
+        guard state.knows(salt), let key = try? key(state,salt) else { throw Problem(copyOldKey) }
+        guard let body = try? Backup.openShared(data,key:key) else { throw Problem(copyUnread) }
+        return body.accounts
+    }
+}
+extension DailyCopy {
+    // What a copy has that the list does not, by setup key as an import decides, without the keys, by name. A screen
+    // that shows a day gets these, so it can never make a code.
+    static func missing(_ copy: [Account],from live: [Account]) -> [Account] {
+        let here = Set(live.map(\.token.key))
+        var seen: Set<Data> = []
+        return copy.filter { !here.contains($0.token.key) && seen.insert($0.token.key).inserted }.map { account in
+            var plain = account
+            plain.token = Token(key:Data())
+            return plain
+        }.sorted { a,b in
+            let names = a.site.localizedStandardCompare(b.site)
+            return names == .orderedSame ? a.username.localizedStandardCompare(b.username) == .orderedAscending : names == .orderedAscending
+        }
+    }
+}
+
+// The words of the Devices and Daily Backups pages, in one place for the iPhone, the Mac and the tests.
+enum DataWords {
+    static let devicesNote = "Remove a device only when you do not use it anymore."
+    static let backupsNote = "One for each day with changes, the last 30. Open one to bring an account back."
+    static let dayNote = "Touch an account to put it back into your list."
+    static let noCopies = "There is no daily backup yet."
+    static let allThere = "Every account in this backup is in your list."
+    static let renamedNote = "Your other devices show it once they are connected."
+    static func stop(_ device: String) -> String { "To stop syncing this \(device), turn iCloud off in Settings." }
+    // The subtitle of another device's card.
+    static func seen(_ device: CloudDevice,on here: String) -> String {
+        if device.off { return "iCloud is off there" }
+        return device.changed.map { "Last used \($0.formatted(date:.abbreviated,time:.omitted))" } ?? "Not on this \(here) yet"
+    }
+    // The question before Remove. What happens is what Delete the iCloud Copy's Remove does: see Cloud.remove.
+    static func removeTitle(_ device: CloudDevice) -> String { "Remove \(device.shownName)?" }
+    static func removeText(_ device: CloudDevice,now: Date = Date()) -> String {
+        var first = "If you still use it, keep it."
+        if device.off { first = "iCloud is off there." }
+        else if let used = device.changed {
+            let words = RelativeDateTimeFormatter()
+            words.locale = Locale(identifier:"en_US")
+            words.dateTimeStyle = .named
+            first = "It was used \(words.localizedString(for:min(used,now),relativeTo:now)). " + first
+        }
+        return first+"\n\nIts file and its daily backups go from iCloud. Its accounts stay on it, and if TouchOTP opens there again with iCloud on, it joins again."
     }
 }

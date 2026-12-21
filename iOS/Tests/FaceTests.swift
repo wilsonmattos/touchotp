@@ -124,7 +124,7 @@ private func finding(_ cloud: PhoneCloud) async -> CloudFinding? {
     try await refuses("\(when): an account was deleted for good") { try await m.erase([deleted]) }
     let secret = await m.backupPassword()
     try expect(secret == nil,"\(when): the Recovery Key was shown")
-    try await refuses("\(when): a backup was exported") { _ = try await m.makeBackup(password:Sync.newPassword()) }
+    try await refuses("\(when): a backup was exported") { _ = try await m.exportBackup("demo-file-password","demo-file-password") }
     try await refuses("\(when): iCloud was turned off") { try await m.turnOffCloud() }
     try await refuses("\(when): an account was added") { try await m.add(demoAccount("Dummy")) }
     await m.showSetupQR(demoAccount("Harbor"))

@@ -5,6 +5,7 @@ import SwiftUI
 
 // Digits only, covered, in the middle. Never selectable, so iOS offers no Copy.
 struct PinField: View {
+    @Environment(\.pageLook) private var page        // on a page of Settings: white on the gray ground, with an edge
     let title: String
     @Binding var text: String
     let done: () -> Void
@@ -21,7 +22,8 @@ struct PinField: View {
             }
             .padding(.horizontal,Metrics.gap)
             .frame(minHeight:Metrics.button)
-            .background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous))
+            .background(page ? Theme.raised : Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous))
+            .overlay { if page { RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous).strokeBorder(Theme.hairline,lineWidth:1) } }
             .accessibilityLabel(title)
     }
 }
@@ -80,70 +82,46 @@ struct PinWords: View {
     }
 }
 
-// A row of Settings.
-struct PinRow: View {
-    @Environment(AppModel.self) private var model
-    var body: some View {
-        NavigationLink { AccessPinView().escapeGoesBack() } label: {
-            HStack {
-                Label("Access PIN",systemImage:"circle.grid.3x3")
-                Spacer(minLength:8)
-                Text(model.pin.state.isOn ? "On" : "Off").foregroundStyle(Color.primary.opacity(0.75))
-            }
-        }
-        .accessibilityLabel("Access PIN")
-        .accessibilityValue(model.pin.state.isOn ? "On" : "Off")
-        .task { await model.refreshPin() }
-    }
-}
-
-// Set, change or turn off. Offered once right after the vault was made, as a sheet; otherwise a page of Settings.
+// Set, change or turn off, as in TouchSafe. Offered once right after the vault was made; otherwise a page over Settings.
+// Either way it covers the whole screen, and only its own buttons close it.
 struct AccessPinView: View {
     private enum Spot { case one, two }
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     var offered = false
+    let close: () -> Void
     @FocusState private var spot: Spot?
     @State private var changing = false
     @State private var first = ""
     @State private var again = ""
-    @State private var asksOff = false
     private var on: Bool { model.pin.state.isOn }
     private var asking: Bool { !on || changing }
     var body: some View {
-        BackupPage {
+        FullPage("Access PIN") {
             if asking {
                 Text("A PIN of at least \(PinGuard.least) digits that opens TouchOTP when \(model.unlockName) does not recognize you or cannot be used right now. \(model.unlockName) stays the first way in.")
+                    .pageWords()
                 Label { Text("Do not use your \(Device.name) passcode. Somebody who has seen you type it could then open your codes too.").fixedSize(horizontal:false,vertical:true) } icon: { Image(systemName:"hand.raised") }
-                    .font(.body.weight(.semibold))
+                    .font(.title3.weight(.medium)).padding(16).frame(maxWidth:.infinity,alignment:.leading).slab()
                 VStack(spacing:12) {
                     PinField(title:changing ? "New Access PIN" : "Access PIN",text:$first) { spot = .two }.focused($spot,equals:.one)
                     PinField(title:"The same PIN again",text:$again,done:save).focused($spot,equals:.two)
                 }
                 Text("After \(PinGuard.firstWait) wrong tries TouchOTP makes you wait. After \(PinGuard.limit) the PIN is turned off until \(model.unlockName) opens TouchOTP again. The PIN stays on this \(Device.name) and never goes to iCloud.")
-                    .font(.callout).foregroundStyle(Color.primary.opacity(0.8))
+                    .pageWords()
             } else {
-                Label("Your Access PIN is on",systemImage:"checkmark.circle").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                Text("It opens TouchOTP on this \(Device.name) when \(model.unlockName) does not recognize you or cannot be used right now. With iCloud on it also opens TouchOTP after \(model.unlockName) was changed, as the Recovery Key does.")
+                Text("Your Access PIN is on. It opens TouchOTP on this \(Device.name) when \(model.unlockName) does not recognize you or cannot be used right now. With iCloud on it also opens TouchOTP after \(model.unlockName) was changed, as the Recovery Key does.")
+                    .pageWords()
+                BigButton("Change Access PIN",symbol:"circle.grid.3x3",kind:.plain) { (changing,first,again) = (true,"",""); model.pin.problem = nil }
+                BigButton("Turn Off Access PIN",symbol:"xmark.circle",kind:.plain) { askOff() }
             }
             if let problem = model.pin.problem { ProblemLabel(problem) }
-        } actions: {
+        } buttons: {
             if asking {
+                BigButton(changing ? "Cancel" : offered ? "Not Now" : "Cancel",kind:.plain) { leave() }.key(.cancelAction)
                 BigButton("Save",symbol:"checkmark",busy:model.pin.busy,action:save).disabled(first.isEmpty || again.isEmpty)
-                BigButton(offered ? "Not Now" : "Cancel",kind:.plain) { leave() }
             } else {
-                BigButton("Change Access PIN",symbol:"circle.grid.3x3",kind:.plain) { (changing,first,again) = (true,"",""); model.pin.problem = nil }
-                BigButton("Turn Off Access PIN",symbol:"xmark.circle",kind:.plain) { asksOff = true }
-                if offered { BigButton("Done") { model.closePinOffer() } }
+                BigButton("Done") { leave() }.key(.cancelAction)
             }
-        }
-        .navigationTitle("Access PIN")
-        .navigationBarTitleDisplayMode(.inline)
-        .alert("Turn off the Access PIN?",isPresented:$asksOff) {
-            Button("Turn Off") { Task { await model.turnOffPin() } }
-            Button("Keep It",role:.cancel) {}.takesReturn()
-        } message: {
-            Text("Then only \(model.unlockName) opens TouchOTP on this \(Device.name). You can set a new PIN at any time.")
         }
         .onChange(of:model.pin.problem) { _,problem in if let problem { AccessibilityNotification.Announcement(problem).post() } }
         // The app switcher would show how many digits were typed.
@@ -152,9 +130,15 @@ struct AccessPinView: View {
         .onDisappear { if offered { model.pin.offering = false } }
         .task { await model.refreshPin() }
     }
+    // Turning it off asks Face ID or Touch ID after this question, see AppModel.turnOffPin.
+    private func askOff() {
+        model.question = Question("Turn off the Access PIN?","Then only \(model.unlockName) opens TouchOTP on this \(Device.name). You can set a new PIN at any time.",
+                                  stay:"Keep It",.init(title:"Turn Off") { [model] in Task { await model.turnOffPin() } })
+    }
     private func leave() {
         if changing { changing = false; model.pin.problem = nil; return }
-        if offered { model.closePinOffer() } else { model.pin.problem = nil; dismiss() }
+        model.pin.problem = nil
+        close()
     }
     private func save() {
         guard !first.isEmpty, !again.isEmpty else { return }
@@ -163,7 +147,7 @@ struct AccessPinView: View {
         Task {
             guard await model.setPin(one,two) else { (first,again) = ("",""); return }
             (first,again,changing) = ("","",false)
-            if offered { model.closePinOffer() }
+            if offered { close() }
         }
     }
 }

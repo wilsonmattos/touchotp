@@ -463,6 +463,25 @@ extension PhoneCloud {
     }
 }
 
+// The Devices and Daily Backups pages. The file work is the Macs' own, in Cloud.swift; a phone adds iCloud's list, which
+// also names device files that are not here yet.
+extension PhoneCloud {
+    func devices(_ state: SyncState) async -> [CloudDevice] {
+        await run { [self] in
+            guard reachable else { return [] }
+            watch()
+            return Cloud.devices(state,listed:listed)
+        }
+    }
+    func copies(_ state: SyncState) async -> [DailyCopy] { await run { [self] in reachable ? Cloud.copies(state) : [] } }
+    func accounts(in copy: DailyCopy,_ state: SyncState) async throws -> [Account] {
+        try await run { [self] in
+            guard reachable else { throw Problem(CloudWords.off) }
+            return try Cloud.accounts(in:copy,state)
+        }
+    }
+}
+
 #if !TESTING
 // iCloud's own list of files, which also names those that are not here yet.
 private final class CloudQuery: @unchecked Sendable {

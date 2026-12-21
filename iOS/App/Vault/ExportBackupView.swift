@@ -3,137 +3,139 @@ import UniformTypeIdentifiers
 
 extension UTType { static let touchOTPBackup = UTType(exportedAs:"com.rapidcrush.touchotp.backup") }
 
-// An encrypted file with a password of its own, made here so nobody has to
-// think one up or type it.
+// An encrypted file with a File Password the person chooses and types twice, as in TouchSafe. The app recommends a strong
+// one of 12 or more characters and enforces no rule (FileWords, AppModel.exportBackup).
 //
-// People leave in the middle to store the password somewhere. The app locks
-// then, and the password is hidden but not replaced: a new one would not match
-// the one that was just stored.
+// It takes the place of Settings' contents: Cancel and Export, then Cancel and Save the File, then Done. One key on an
+// iPad keyboard never throws away what was typed, and the File Password is never copied or kept after the page.
 struct ExportBackupView: View {
-    private enum Stage { case start, refused, nothing, ready }
+    private enum Stage: Equatable { case asking, working, ready(Int), saved(Int) }
+    private enum Spot { case one, two }
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.isSceneCaptured) private var captured
-    @State private var stage = Stage.start
-    @State private var password = ""
+    let close: () -> Void
+    @FocusState private var spot: Spot?
+    @State private var stage = Stage.asking
+    @State private var one = ""
+    @State private var two = ""
     @State private var shown = false
-    @State private var copied = false
-    @State private var making = false
     @State private var exporting = false
     @State private var file: BackupFile?
-    @State private var saved = false
     @State private var problem: String?
+    private var typed: Bool { !one.isEmpty || !two.isEmpty }
 
     var body: some View {
-        content
-            .navigationTitle("Export Backup")
-            .navigationBarTitleDisplayMode(.inline)
-            .task { if stage == .start { await begin() } }
-            .onChange(of:stage == .ready,initial:true) { _,ready in model.holdsWork = ready }
+        FullPage(title) { content } buttons: { buttons }
+            .onChange(of:stage,initial:true) { _,now in model.holdsWork = now != .asking }
+            .onChange(of:typed) { _,typed in if stage == .asking { model.holdsWork = typed } }
             .onDisappear { model.holdsWork = false }
-            .interactiveDismissDisabled(Device.isPad && stage == .ready)        // Escape must not throw the password away
-            // The system's save sheet can also cover the app. That is not leaving.
-            .secretScreen { if !exporting { shown = false } }
+            // The app switcher must not show a File Password in the clear.
+            .onChange(of:model.showsCover) { _,covered in if covered { shown = false } }
             .fileExporter(isPresented:$exporting,document:file,contentTypes:[.touchOTPBackup],
                           defaultFilename:"TouchOTP-\(Int(Date().timeIntervalSince1970)).touchotp",onCompletion:finish,
-                          onCancellation:{ leaveSheet() })
+                          onCancellation:{ exporting = false })
+            #if DEBUG
+            .task { if Demo.screen == .exportReady { (one,two) = (Demo.filePassword,Demo.filePassword); make() } }
+            #endif
+    }
+    private var title: String {
+        switch stage { case .asking, .working: return "Export"; case .ready: return "The File Is Ready"; case .saved: return "The File Is Saved" }
     }
     @ViewBuilder private var content: some View {
         switch stage {
-        case .start: Color.clear
-        case .nothing:
-            ScrollView { EmptyState("Nothing to export yet",symbol:"lock.doc",text:"Add an account first.") {} }
-        case .refused:
-            ScrollView {
-                EmptyState("Export your accounts",symbol:"lock.doc",text:"The file can open all your accounts, so \(model.unlockName) has to say yes first.") {
-                    BigButton("Continue",symbol:LockStep.unlock.symbol(model.unlockName)) { Task { await begin() } }
-                }
-            }
-        case .ready: ready
+        case .asking where model.accounts.isEmpty:
+            Text("Nothing to export yet. Add an account first.").pageWords()
+        case .asking:
+            Text("This makes one encrypted file with every account. What is in the Trash is not in it.").pageWords()
+            fields
+            Text(FileWords.advice).font(.title3.weight(.medium)).fixedSize(horizontal:false,vertical:true)
+            Text(FileWords.keep).pageWords()
+        case .working:
+            WorkingLabel("Making the file and checking it").font(.title3)
+        case .ready(let count):
+            Text("It holds \(accounts(count)). It was read back and checked.").pageWords()
+            Text("Choose where to keep it, best not only on this \(Device.name).").pageWords()
+        case .saved(let count):
+            Text("It holds \(accounts(count)).").pageWords()
+            Text("Keep its File Password somewhere safe. The file stays as it is today, so make a new one now and then.").pageWords()
+        }
+        if let problem { ProblemLabel(problem) }
+    }
+    @ViewBuilder private var buttons: some View {
+        switch stage {
+        case .asking where model.accounts.isEmpty: BigButton("Done",action:close).key(.cancelAction)
+        case .asking:
+            BigButton("Cancel",kind:.plain,action:close).key(.cancelAction,when:!typed)
+            BigButton("Export",symbol:"lock.doc") { make() }.disabled(one.isEmpty || two.isEmpty)
+        case .working: BigButton("Cancel",kind:.plain,action:close)
+        case .ready:
+            BigButton("Cancel",kind:.plain,action:close)
+            BigButton("Save the File",symbol:"folder") { problem = nil; exporting = true }
+        case .saved: BigButton("Done",action:close).key(.cancelAction)
         }
     }
-    private var ready: some View {
-        BackupPage {
-            if saved {
-                Label("Backup saved",systemImage:"checkmark.circle.fill").font(.title2.bold()).foregroundStyle(Theme.tint)
-                Text("Did you save the File Password? It is gone when you leave this page.")
-            } else {
-                Text("This File Password opens the file").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text("Save it in a password manager that has its own password, not in Apple Passwords on this \(Device.name). Without it nobody can open the file.")
+    // The two entries in one group, each with its name above it, and Show or Cover below them.
+    private var fields: some View {
+        VStack(spacing:0) {
+            field("New File Password",$one,.one,last:false)
+            Hairline().padding(.leading,16)
+            field("The same File Password again",$two,.two,last:true)
+            Hairline().padding(.leading,16)
+            Button { shown.toggle() } label: {
+                Label(shown ? "Cover" : "Show",systemImage:shown ? "eye.slash" : "eye").font(.title3.weight(.semibold)).foregroundStyle(Theme.tint)
+                    .frame(maxWidth:.infinity,minHeight:Metrics.button,alignment:.leading).padding(.horizontal,16).contentShape(Rectangle())
             }
-            secret
-            if let problem = problem { ProblemLabel(problem) }
-        } actions: {
-            if saved {
-                BigButton("Copy File Password Again",symbol:"doc.on.doc",kind:.plain) { Task { await copy() } }
-                BigButton("Done") { dismiss() }
-            } else {
-                BigButton("1. Copy File Password",symbol:copied ? "checkmark" : "doc.on.doc",kind:copied ? .plain : .main) { Task { await copy() } }
-                    .accessibilityValue(copied ? "Copied" : "")
-                BigButton("2. Export",symbol:"square.and.arrow.down",busy:making) { Task { await save() } }
-                    .disabled(!copied)
-                    .accessibilityHint(copied ? "" : "Copy the File Password first")
-            }
+            .buttonStyle(SlabRowStyle())
+            .accessibilityLabel(shown ? "Cover the File Password" : "Show the File Password")
         }
+        .slab()
     }
-    @ViewBuilder private var secret: some View {
-        if shown && !captured {
-            Text(password)
-                .font(.system(.title2,design:.monospaced).weight(.semibold))
-                .speechSpellsOutCharacters()
-                .frame(maxWidth:.infinity,alignment:.leading)
-                .padding(Metrics.gap)
-                .background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous))
-                .accessibilityLabel("File Password \(password)")
-        } else if captured {
-            ProblemLabel("The File Password is hidden while the screen is recorded or shared. You can still copy it.")
-        } else {
-            BigButton("Show File Password",symbol:"eye",kind:.plain) { Task { if await allowed() { shown = true } } }
+    private func field(_ name: String,_ text: Binding<String>,_ here: Spot,last: Bool) -> some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text(name).font(.subheadline).foregroundStyle(spot == here ? Theme.tint : Theme.soft).accessibilityHidden(true)
+            Group { if shown { TextField(name,text:text,prompt:Text("")) } else { SecureField(name,text:text,prompt:Text("")) } }
+                .textFieldStyle(.plain).font(.system(.title3,design:.monospaced)).foregroundStyle(Theme.ink)
+                .keyboardType(.asciiCapable).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .focused($spot,equals:here)
+                .submitLabel(last ? .go : .next)
+                .onSubmit { if last { make() } else { spot = .two } }
+                .accessibilityLabel(name)
+                .frame(minHeight:28)
         }
+        .padding(.horizontal,16).padding(.vertical,10)
+        .frame(maxWidth:.infinity,minHeight:76,alignment:.leading)
+        .contentShape(Rectangle())
+        .onTapGesture { spot = here }
     }
+    private func accounts(_ n: Int) -> String { n == 1 ? "1 account" : "\(n) accounts" }
 
-    private func begin() async {
-        guard !model.accounts.isEmpty else { stage = .nothing; return }
-        guard await model.confirm("Export your accounts") else { if stage == .start { stage = .refused }; return }
-        password = Sync.newPassword()
-        shown = true
-        stage = .ready
-    }
-    // While it is on screen, Face ID has already said yes to it.
-    private func allowed() async -> Bool {
-        if shown { return true }
-        return await model.confirm("Show the File Password of this backup")
-    }
-    private func copy() async {
-        guard await allowed() else { return }
-        if !captured { shown = true }
-        model.copy(password,saying:"File Password copied. Paste it within 30 seconds.")
-        copied = true
-    }
-    private func save() async {
-        making = true
+    // Face ID or Touch ID, then the file, read back. What was typed goes as soon as the file is made.
+    private func make() {
+        guard stage == .asking, !one.isEmpty, !two.isEmpty else { return }
+        spot = nil
         problem = nil
-        defer { making = false }
-        do {
-            let data = try await model.makeBackup(password:password)
-            guard model.isOpen else { return }
-            file = BackupFile(data:data)
-            exporting = true
-        } catch {
-            problem = model.reason(error)
+        let (first,again) = (one,two)
+        stage = .working
+        Task {
+            do {
+                let data = try await model.exportBackup(first,again)
+                (one,two,shown) = ("","",false)
+                file = BackupFile(data:data)
+                stage = .ready(model.accounts.count)
+            } catch {
+                stage = .asking
+                problem = model.reason(error)
+            }
         }
     }
     private func finish(_ result: Result<URL,Error>) {
+        exporting = false
         switch result {
-        case .success: saved = true; model.say("Backup saved")
+        case .success:
+            file = nil
+            if case .ready(let count) = stage { stage = .saved(count) }
+            model.say("Backup saved")
         case .failure(let error): problem = "The file was not saved. \(error.localizedDescription)"
         }
-        leaveSheet()
-    }
-    private func leaveSheet() {
-        exporting = false
-        file = nil
-        if !model.isOpen { shown = false }
     }
 }
 

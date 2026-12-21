@@ -119,7 +119,7 @@ enum CloudTests { @MainActor static func run() async {
         try await refuses("made a password without the answer") { _ = try await cloud.startNew(noOtherDevice:false) }
         try expect(try contents(folder).isEmpty && outside.shared.isEmpty,"something was written while looking")
         let made = try await cloud.startNew(noOtherDevice:true)
-        try Backup.checkPassword(made.password)
+        try Backup.checkRecoveryKey(made.password)
         try expect(made.key == (try Backup.derive(made.password,salt:made.salt).withUnsafeBytes { Data($0) }),"the key does not fit")
         try expect(outside.shared.isEmpty,"the password was shared before the vault was saved")
     }

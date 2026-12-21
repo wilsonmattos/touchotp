@@ -13,6 +13,8 @@ enum Sheet: Identifiable, Hashable, Sendable {
     case newKey                 // the Recovery Key that Start Over in iCloud just made, see AppModel.newKey
     var id: Self { self }
     var isSecret: Bool { switch self { case .setupQR, .newKey: return true; default: return false } }
+    // Covers the whole screen, as in TouchSafe. The others are sheets.
+    var isFull: Bool { switch self { case .settings, .connect, .pin, .newKey: return true; default: return false } }
 }
 
 enum Look: String, CaseIterable, Sendable { case system = "Match System", light = "Light", dark = "Dark" }
@@ -45,15 +47,25 @@ struct Banner: Equatable, Sendable {
     private(set) var syncing = false                // this vault shares its accounts through iCloud
     private(set) var offersCloud = false            // accounts here, iCloud off, not yet declined
     private(set) var asking = false                 // our own Face ID question is on screen
-    var newKey: String?                             // a Recovery Key that Start Over just made, until its page closes. Emptied at every lock
+    var newKey: String?                             // a Recovery Key that was just made, until its page closes. Emptied at every lock
     private var expecting = false                   // connected to other devices, and nothing has come yet
     var path: [UUID] = []                           // account pages, by ID
     var sheet: Sheet? {
         didSet {
             if sheet == .trash { untold = [] }      // they are on the screen now
+            if sheet != .settings {
+                (settingsPage,settingsBackup) = (nil,nil)
+                if data.page != nil { data.clear() }        // Devices and Daily Backups go with Settings too
+            }
             if sheet == nil, let link = waitingLink { waitingLink = nil; openSoon(link) }
         }
     }
+    var settingsPage: SettingsPage?                 // a page over Settings, see SettingsDesk.swift
+    var settingsBackup: SettingsBackup?             // Export or Import, in place of Settings' contents
+    var question: Question?                         // over the page in front. Gone at every lock
+    // A Recovery Key was made on this device and nobody said it was saved. Its page offers Later and Saved meanwhile,
+    // and the reminder comes at every unlock.
+    private(set) var keyUnsaved = false
     var notice: Notice?
     var query = ""
     var look = Look.system {                        // saved, and applied to every window
@@ -63,6 +75,7 @@ struct Banner: Equatable, Sendable {
         didSet { if Self.savedIcons != websiteIcons { UserDefaults.standard.set(websiteIcons,forKey:Self.iconsKey) } }
     }
     let pin = PinDesk()                             // the Access PIN, see PinModel.swift
+    let data = DataDesk()                           // the Devices and Daily Backups pages, see the end of this file
     var hideCodes = false {                         // saved. The list shows no codes, the account pages do
         didSet { if Self.savedHiding != hideCodes { UserDefaults.standard.set(hideCodes,forKey:Self.hidingKey) } }
     }
@@ -89,6 +102,7 @@ struct Banner: Equatable, Sendable {
         if let saved = Self.savedIcons { websiteIcons = saved }
         hideCodes = Self.savedHiding
         expecting = UserDefaults.standard.bool(forKey:Self.expectingKey)
+        keyUnsaved = UserDefaults.standard.bool(forKey:Self.adviceKey)
     }
     // Only a change is written. Reading must not save, or a launch argument would stay for good.
     private static var savedLook: Look? { UserDefaults.standard.string(forKey:lookKey).flatMap(Look.init) }
@@ -130,6 +144,9 @@ struct Banner: Equatable, Sendable {
             return
         }
         notice = nil
+        question = nil
+        // A sheet cannot come while a full page is still going away, so it waits for that.
+        if sheet?.isFull == true { waitingLink = url; sheet = nil; return }
         sheet = .add(link:url.absoluteString)
     }
     // The sheet in front is still moving away.
@@ -188,8 +205,10 @@ struct Banner: Equatable, Sendable {
         copied = nil
         banner = nil
         pin.lock()
+        data.clear()
         if sheet?.isSecret == true { sheet = nil }
         newKey = nil
+        question = nil
         // The lock screen asks, and has the button itself. The other one comes back after it.
         if notice?.wayOut != nil || notice?.opensTrash == true { notice = nil }
         let leaving = session
@@ -254,6 +273,10 @@ struct Banner: Equatable, Sendable {
         }
     }
     // False when the person canceled. Any other problem becomes a notice.
+    // When Face ID last said yes. On a real iPhone the cover of its sheet can come just after the answer, and that
+    // cover is no leaving: a secret shown right after the yes stays (the cover still hides the screen). See SecretScreen.
+    @ObservationIgnored private var yesAt: Date?
+    var justConfirmed: Bool { yesAt.map { now().timeIntervalSince($0) < 1.5 } ?? false }
     func confirm(_ reason: String) async -> Bool {
         guard !asking else { return false }
         asking = true
@@ -266,7 +289,9 @@ struct Banner: Equatable, Sendable {
             } else { explain(error,"\(unlockName) is needed") }
             return false
         }
-        return turn == visit
+        guard turn == visit else { return false }
+        yesAt = now()
+        return true
     }
     private func enter(_ opened: any VaultSession,_ list: [Account],_ deleted: [TrashItem],_ syncs: Bool) {
         session = opened
@@ -329,11 +354,6 @@ struct Banner: Equatable, Sendable {
             try? await Task.sleep(for:.seconds(2))
             if copy == copies { copied = nil }
         }
-    }
-    func copy(_ text: String,saying banner: String) {       // other passwords; same 30 seconds, this device only
-        services.phone.copy(text,.thisDevice)
-        services.phone.feel(.done)
-        say(banner)
     }
     // The Recovery Key is offered to nearby devices like a code, because a Mac of the same person needs it,
     // and is gone after the same 30 seconds.
@@ -437,7 +457,7 @@ struct Banner: Equatable, Sendable {
     }
     func startNewBackup() async throws {                    // only after "No other device"
         try await take(services.cloud.startNew(noOtherDevice:true),expects:false)
-        UserDefaults.standard.set(true,forKey:Self.adviceKey)
+        markKey(saved:false)
         advise()
     }
     // Nobody has seen the new password yet, and without it a changed Face ID locks
@@ -450,7 +470,7 @@ struct Banner: Equatable, Sendable {
         Task {
             try? await Task.sleep(for:.seconds(0.8))        // iOS ends an app whose alert is on a page that closes
             guard turn == visit, isOpen, syncing, notice == nil else { return }
-            notice = Notice(title:Self.advice,text:"TouchOTP made one for you, and asks for it if \(unlockName) on this \(Device.name) changes. Tap Settings, then Show Recovery Key. Save it in a password manager that has its own password, not in Apple Passwords on this \(Device.name).")
+            notice = Notice(title:Self.advice,text:"TouchOTP made one for you, and asks for it if \(unlockName) on this \(Device.name) changes. In Settings, tap Recovery Key, then Show Recovery Key. Save it in a password manager that has its own password, not in Apple Passwords on this \(Device.name).")
         }
     }
     // Accounts that left the list because iCloud was turned on. Nobody would look for them in
@@ -493,7 +513,7 @@ struct Banner: Equatable, Sendable {
         // confirm has already said what went wrong, so a "no" is a cancel here.
         guard await confirm("Turn off iCloud on this \(Device.name)") else { throw LockProblem.canceled }
         try await openSession().disconnect()
-        UserDefaults.standard.removeObject(forKey:Self.adviceKey)
+        markKey(saved:true)
         declineCloud()                                      // that was a no, so do not ask again
         expect(false)
         await updateOffer()
@@ -508,7 +528,8 @@ struct Banner: Equatable, Sendable {
     func changeRecoveryKey() async throws -> String {
         guard await confirm("Change the Recovery Key") else { throw LockProblem.canceled }
         let password = try await openSession().changeKey()
-        UserDefaults.standard.set(true,forKey:Self.adviceKey)
+        markKey(saved:false)
+        newKey = password
         await refreshStatus()
         return password
     }
@@ -522,10 +543,11 @@ struct Banner: Equatable, Sendable {
         try await take(state,expects:false)
         await services.cloud.shareChanged(state)
         // Shown at once, "Not saved yet", as after Change Recovery Key. The reminder comes at later unlocks until it is answered.
-        UserDefaults.standard.set(true,forKey:Self.adviceKey)
+        markKey(saved:false)
         await updateOffer()
         newKey = state.password
-        sheet = .newKey
+        // From Settings on the Recovery Key page over it; elsewhere on a page of its own.
+        if sheet == .settings { settingsPage = .recoveryKey } else { sheet = .newKey }
         return state.password
     }
     // Delete the iCloud Copy. Nothing here asks for Face ID except the erase itself.
@@ -538,7 +560,7 @@ struct Banner: Equatable, Sendable {
         guard await confirm("Delete the iCloud copy") else { throw LockProblem.canceled }
         let session = try openSession()
         let erased = rest ? try await session.eraseRest() : try await session.eraseCloud()
-        UserDefaults.standard.removeObject(forKey:Self.adviceKey)
+        markKey(saved:true)
         expect(false)
         await updateOffer()
         await refreshStatus()
@@ -551,6 +573,19 @@ struct Banner: Equatable, Sendable {
         if password != nil, Cloud.asks == "both" { Cloud.note(asks:nil); await refreshStatus() }     // seen, so it can be saved
         return turn == visit ? password : nil
     }
+    // "Saved" on the Recovery Key page. Also what OK on the reminder means.
+    func recoveryKeyIsSaved() {
+        markKey(saved:true)
+        if notice?.title == Self.advice { notice = nil }
+    }
+    #if DEBUG
+    // For the picture of a key that was just made.
+    func showMadeKey(_ key: String) { newKey = key; markKey(saved:false); settingsPage = .recoveryKey }
+    #endif
+    private func markKey(saved: Bool) {
+        if saved { UserDefaults.standard.removeObject(forKey:Self.adviceKey) } else { UserDefaults.standard.set(true,forKey:Self.adviceKey) }
+        keyUnsaved = !saved
+    }
     private func updateOffer() async {
         guard let session = session else { return }
         let turn = visit
@@ -562,7 +597,17 @@ struct Banner: Equatable, Sendable {
     }
 
     // Backups
-    func makeBackup(password: String) async throws -> Data { try await openSession().backup(password:password) }
+    // Export, with a File Password the person chose and typed twice. The two must match and say something; there is no
+    // strength rule, only the advice in FileWords. Then Face ID or Touch ID, then every account sealed and read back.
+    func exportBackup(_ password: String,_ again: String) async throws -> Data {
+        guard password == again else { throw Problem("The File Passwords do not match.") }
+        try Backup.checkFilePassword(password)
+        guard isOpen, await confirm("Export your accounts") else { throw LockProblem.canceled }
+        let turn = visit
+        let data = try await openSession().backup(password:password)
+        guard turn == visit else { throw LockProblem.canceled }
+        return data
+    }
     func readBackup(_ file: Data,password: String?) async throws -> [Account] {
         let turn = visit
         let found: [Account]
@@ -597,7 +642,7 @@ struct Banner: Equatable, Sendable {
     }
     // OK on an alert.
     func dismiss(_ shown: Notice) {
-        if shown.title == Self.advice { UserDefaults.standard.removeObject(forKey:Self.adviceKey) }
+        if shown.title == Self.advice { markKey(saved:true) }
         if shown.opensTrash { untold = [] }
         if notice == shown { notice = nil }
     }
@@ -696,7 +741,7 @@ extension AppModel {
         }
     }
     func turnOffPin() async {
-        guard isOpen else { return }
+        guard isOpen, await confirm("Turn off the Access PIN"), isOpen else { return }
         let turn = visit
         do { try await services.vault.turnOffPin() } catch {
             if turn == visit { pin.problem = reason(error) }
@@ -720,6 +765,106 @@ extension AppModel {
             guard turn == visit, isOpen, await services.vault.pinState() == .off, turn == visit, sheet == nil, notice == nil else { return }
             (pin.offering,pin.problem) = (true,nil)
             sheet = .pin
+        }
+    }
+}
+
+// The Devices and Daily Backups pages, see DataPages.swift. Settings opens them with openDevices and openDailyBackups;
+// each covers Settings until its Done. A lock closes them and forgets what they showed.
+extension AppModel {
+    func openDevices() { openData(.devices) }
+    func openDailyBackups() { openData(.dailyBackups) }
+    func closeData() { data.clear() }
+    private func openData(_ page: DataPage) {
+        guard isOpen, syncing, session != nil else { return }
+        data.clear()
+        data.page = page
+        Task { await reloadData() }
+    }
+    // Reads iCloud again for the page in front.
+    func reloadData() async {
+        guard let session = session, let page = data.page else { return }
+        let turn = visit
+        data.loading = true
+        switch page {
+        case .devices:
+            let list = await session.devices()
+            if turn == visit, data.page == page { data.devices = list }
+        case .dailyBackups:
+            let list = await session.copies()
+            if turn == visit, data.page == page { data.copies = list }
+        }
+        if turn == visit { data.loading = false }
+    }
+    // One step of a page at a time. A problem is shown on the page; a cancel says nothing.
+    private func dataWork(_ work: (any VaultSession,Int) async throws -> Void) async {
+        guard isOpen, let session = session, !data.working else { return }
+        let turn = visit
+        (data.working,data.problem) = (true,nil)
+        do { try await work(session,turn) } catch {
+            if turn == visit, let words = reason(error) { data.problem = words; services.phone.feel(.warning) }
+        }
+        if turn == visit { data.working = false }
+    }
+
+    // Devices. The name of this device goes into its own iCloud file, where the others read it. It shows and opens nothing,
+    // so it asks nothing. True when it was kept.
+    @discardableResult func renameDevice(_ typed: String) async -> Bool {
+        var kept = false
+        await dataWork { session,turn in
+            let list = try await session.rename(typed)
+            guard turn == visit else { return }
+            data.devices = list
+            kept = true
+        }
+        return kept
+    }
+    // Remove: Face ID or Touch ID first, then the question that says what happens. This device is never offered: it turns
+    // iCloud off instead. A no changes nothing.
+    func askRemove(_ device: CloudDevice) async {
+        guard isOpen, !device.isThis, !data.working, data.page == .devices else { return }
+        let turn = visit
+        guard await confirm("Remove a device from iCloud"), turn == visit, isOpen, data.page == .devices else { return }
+        data.removing = device
+    }
+    func keepDevice() { data.removing = nil }
+    // The answer Remove. The same removal as on the Delete the iCloud Copy page: its file and its daily copies go from
+    // iCloud, and the Trash and sync rules for a removed device stay as they are (see Cloud.remove).
+    func removeChosen(_ device: CloudDevice) async {
+        guard data.removing == device else { return }
+        data.removing = nil
+        guard !device.isThis else { return }
+        await dataWork { session,turn in
+            _ = try await session.removeDevice(device)
+            let list = await session.devices(), accounts = await session.accounts(), deleted = await session.trash()
+            untold += await session.taken()
+            guard turn == visit else { return }
+            show(accounts,deleted)
+            data.devices = list
+            say("Removed \(device.shownName)")
+        }
+    }
+
+    // Daily Backups. A day opens with the Recovery Key in the vault, and shows by name what it has and the list does not.
+    func openDay(_ copy: DailyCopy) async {
+        await dataWork { session,turn in
+            let all = try await session.accounts(in:copy)
+            guard turn == visit, data.page == .dailyBackups else { return }
+            (data.day,data.missing) = (copy,DailyCopy.missing(all,from:accounts))
+        }
+    }
+    func closeDay() { (data.day,data.missing,data.problem) = (nil,[],nil) }
+    // Added as an import adds an account: with its key, never twice, and out of the Trash if it was there.
+    func takeBack(_ shown: Account) async {
+        guard let copy = data.day else { return }
+        await dataWork { session,turn in
+            let all = try await session.accounts(in:copy)
+            guard let account = all.first(where:{ $0.id == shown.id }) else { throw Problem("This account is not in this backup anymore. Nothing was changed.") }
+            let before = Set(accounts.map(\.token.key))
+            try await change(session) { try await $0.importAccounts([account]) }
+            guard turn == visit else { return }
+            data.missing = DailyCopy.missing(all,from:accounts)
+            say(before.contains(account.token.key) ? "\(account.site) is already in your list" : "\(account.site) is back in your list")
         }
     }
 }

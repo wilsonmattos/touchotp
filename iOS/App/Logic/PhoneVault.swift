@@ -237,6 +237,35 @@ actor PhoneVault: VaultSession {
         return await cloud.eraseAll()
     }
 
+    // The Devices page: this phone first, with the name it sends, then every other device in iCloud.
+    func devices() async -> [CloudDevice] {
+        guard let state = body.sync else { return [] }
+        let others = await cloud.devices(state)
+        guard let now = body.sync else { return [] }
+        let this = CloudDevice(file:SyncFolder.name(now.device),changed:nil,name:now.name ?? DeviceName.standard,isThis:true)
+        return [this]+others
+    }
+    // The name goes into the vault, and with the next send into this phone's own file, where the other devices read it.
+    func rename(_ typed: String) async throws -> [CloudDevice] {
+        guard let name = DeviceName.tidy(typed) else { throw Problem(DeviceName.problem) }
+        guard let state = body.sync else { throw Problem(CloudWords.off) }
+        if state.name ?? DeviceName.standard != name {
+            var next = body
+            next.sync?.name = name
+            _ = try put(next)
+        }
+        return await devices()
+    }
+    // The Daily Backups page. A day is opened with the Recovery Key this vault holds, or one it replaced.
+    func copies() async -> [DailyCopy] {
+        guard let state = body.sync else { return [] }
+        return await cloud.copies(state)
+    }
+    func accounts(in copy: DailyCopy) async throws -> [Account] {
+        guard let state = body.sync else { throw Problem(CloudWords.off) }
+        return try await cloud.accounts(in:copy,state)
+    }
+
     // Returns when the newest change has been handed over, or has failed.
     func finishSending() async { while let now = sending { await now.value } }
     // Always the newest body, so two quick saves cannot arrive in the wrong order.

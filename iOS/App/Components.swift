@@ -96,24 +96,31 @@ struct BigButton: View {
                 else if let symbol = symbol { Image(systemName:symbol).accessibilityHidden(true) }
                 Text(title).multilineTextAlignment(.center)
             }
-            .font(.headline)
         }
         .buttonStyle(BigButtonStyle(kind:kind))
         .accessibilityValue(busy ? "Working" : "")
     }
 }
 
+extension EnvironmentValues {
+    // Settings and its pages, as TouchSafe draws them: buttons round at the ends with larger words, and fields white on the gray ground.
+    @Entry var pageLook = false
+}
+
 private struct BigButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.pageLook) private var round
     let kind: BigButton.Kind
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius:round ? Metrics.button/2 : Metrics.corner,style:.continuous)
         configuration.label
-            .padding(.horizontal,Metrics.gap)
-            .padding(.vertical,12)
+            .font(round ? .title3.weight(.semibold) : .headline)
+            .padding(.horizontal,round ? 14 : Metrics.gap)
+            .padding(.vertical,round ? 10 : 12)
             .frame(maxWidth:.infinity,minHeight:Metrics.button)
             .foregroundStyle(kind == .main ? Color.white : Theme.tint)
-            .background(kind == .main ? Theme.fill : Theme.tint.opacity(0.13),in:RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous))
-            .contentShape(RoundedRectangle(cornerRadius:Metrics.corner,style:.continuous))
+            .background(kind == .main ? Theme.fill : round ? Theme.quiet : Theme.tint.opacity(0.13),in:shape)
+            .contentShape(shape)
             .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.7 : 1)
             .hoverEffect(.highlight)        // a pointer on the iPad
     }
@@ -193,8 +200,8 @@ private struct SecretScreen: ViewModifier {
         content
             .onChange(of:captured,initial:true) { _,now in if now { hide() } }
             .onChange(of:model.isOpen) { _,open in if !open { hide() } }
-            // Our own Face ID question also covers the app. That is not leaving.
-            .onChange(of:model.covered) { _,covered in if covered && !model.asking { hide() } }
+            // Our own Face ID question also covers the app, also a moment after it answered. That is not leaving.
+            .onChange(of:model.covered) { _,covered in if covered && !model.asking && !model.justConfirmed { hide() } }
             .task {
                 guard let lifetime = lifetime else { return }
                 try? await Task.sleep(for:.seconds(lifetime))

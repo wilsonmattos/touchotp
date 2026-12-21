@@ -310,9 +310,10 @@ enum AppModelTests { @MainActor static func run() async {
         m.holdsWork = false; m.sheet = nil
         try await Task.sleep(for:.seconds(0.8))
         try expect(m.sheet == nil,"the link came twice")
-        m.sheet = .settings                 // nothing to lose, so nothing to wait for
+        m.sheet = .settings                 // nothing to lose: it covers the screen, so it goes first and the form comes right after
         m.openLink(URL(string:link)!)
-        try expect(m.sheet == .add(link:link),"waited for nothing")
+        try expect(m.notice == nil,"complained about Settings")
+        try await wait("the link after Settings") { m.sheet == .add(link:link) }
     }
     await test("T-33 a setup QR closes at the lock, also when Face ID answers later") {
         let s = Stage(), m = try await s.opened()
@@ -472,14 +473,16 @@ enum AppModelTests { @MainActor static func run() async {
         let s = Stage(), m = try await s.opened()
         m.copyCode(s.accounts[0])
         m.copyRecoveryKey("a-recovery-key")
-        m.copy("a-file-password",saying:"Copied")
-        try expect(s.reaches == [.nearbyDevices,.nearbyDevices,.thisDevice],"\(s.reaches)")
+        try expect(s.reaches == [.nearbyDevices,.nearbyDevices],"\(s.reaches)")
+        // A File Password is typed by the person, and the app never copies it.
+        let screen = try String(contentsOfFile:(ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? "")+"/iOS/App/Vault/ExportBackupView.swift",encoding:.utf8)
+        try expect(!screen.contains("model.copy") && !screen.contains("copyRecoveryKey"),"the export page copies a password")
         let repo = ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? ""
         let live = try String(contentsOfFile:repo+"/iOS/App/Live.swift",encoding:.utf8), mac = try String(contentsOfFile:repo+"/Sources/Browser.swift",encoding:.utf8)
         try expect(live.contains(".localOnly:reach == .thisDevice,.expirationDate:Date().addingTimeInterval(30)"),"the iPhone's clipboard does not follow")
         try expect(mac.contains("pb.prepareForNewContents(with:reach == .thisMac ? .currentHostOnly : [])"),"the Mac's clipboard does not follow")
-        let callers = try ["CloudWindows","Vault","Store","main"].flatMap { try String(contentsOfFile:repo+"/Sources/\($0).swift",encoding:.utf8).split(separator:"\n").filter { $0.contains("Paste.put(") } }
-        try expect(callers.count == 4 && callers.allSatisfy { $0.contains("password") == $0.contains(".thisMac") },"a Mac copy with the wrong reach: \(callers)")
+        let callers = try ["SettingsPages","Vault","Store","main"].flatMap { try String(contentsOfFile:repo+"/Sources/\($0).swift",encoding:.utf8).split(separator:"\n").filter { $0.contains("Paste.put(") } }
+        try expect(callers.count == 4 && callers.allSatisfy { $0.contains(".nearbyDevices") },"a Mac copy with the wrong reach: \(callers)")
     }
     await test("T-435 a copied Recovery Key goes to the Universal Clipboard and is gone after 30 seconds") {
         let s = Stage(), m = try await s.opened()
@@ -493,12 +496,9 @@ enum AppModelTests { @MainActor static func run() async {
         try expect(live.contains(".localOnly:reach == .thisDevice,.expirationDate:Date().addingTimeInterval(30)"),"the copy does not end after 30 seconds")
         try expect(live.contains("org.nspasteboard.ConcealedType") && live.contains("org.nspasteboard.TransientType"),"the copy lost its marks")
         // The Recovery Key screen asks for that copy, and the file password's screen never does.
-        let key = try source("iOS/App/Setup/BackupPasswordView.swift"), file = try source("iOS/App/Vault/ExportBackupView.swift")
+        let key = try source("iOS/App/Setup/RecoveryKeyView.swift"), file = try source("iOS/App/Vault/ExportBackupView.swift")
         try expect(key.contains("model.copyRecoveryKey(") && !key.contains("model.copy("),"the Recovery Key screen copies the wrong way")
-        try expect(file.contains("model.copy(password,") && !file.contains("copyRecoveryKey"),"the File Password screen copies the wrong way")
-        // A File Password stays on this device.
-        m.copy("file-password-demo",saying:"Copied")
-        try expect(s.reaches == [.nearbyDevices,.thisDevice],"\(s.reaches)")
+        try expect(!file.contains("copyRecoveryKey") && !file.contains("model.copy("),"the File Password screen copies something")
     }
     await test("T-50 the banner names the site, then goes away") {
         let s = Stage(), m = try await s.opened()
@@ -543,6 +543,27 @@ enum AppModelTests { @MainActor static func run() async {
 }
 
 @MainActor private static func changes() async {
+    await test("T-439 a secret shown right after Face ID said yes survives the cover of its sheet for a moment, never longer") {
+        let s = Stage(), m = try await s.opened()
+        var clock = Date(timeIntervalSince1970:1_000_000); m.now = { clock }
+        try expect(!m.justConfirmed,"counted a yes that never was")
+        let yes = await m.confirm("Show your Recovery Key")
+        try expect(yes && m.justConfirmed,"the yes was not noted")
+        clock += 1; try expect(m.justConfirmed,"forgot the yes after one second")
+        clock += 1; try expect(!m.justConfirmed,"a cover two seconds after the yes still counts as the sheet")
+        s.answers = [.canceled]
+        let no = await m.confirm("Show your Recovery Key")
+        try expect(!no && !m.justConfirmed,"a no counted as a yes")
+    }
+    await test("T-451 turning the Access PIN off asks Face ID first, and a no changes nothing") {
+        let s = Stage(), m = try await s.opened()
+        let before = s.confirmed
+        s.answers = [.canceled]
+        await m.turnOffPin()
+        try expect(s.confirmed == before+1 && m.banner == nil,"turned off without Face ID, or asked \(s.confirmed-before) times")
+        await m.turnOffPin()
+        try expect(s.confirmed == before+2 && m.banner?.text == "The Access PIN is turned off","said \(m.banner?.text ?? "nothing")")
+    }
     await test("T-438 importing into an open vault asks Face ID first, and a no adds nothing") {
         let s = Stage(), m = try await s.opened()
         let before = s.confirmed, count = s.accounts.count

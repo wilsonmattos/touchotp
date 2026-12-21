@@ -652,6 +652,90 @@ enum CloudToolsTests { @MainActor static func run() async {
         for _ in 0..<3 { await a.refresh(); try carry(a,b); await b.refresh(); try carry(b,a) }
         try expect(try a.state()!.earlierSalts.contains(oldSalt) && FileManager.default.fileExists(atPath:a.sky!.appendingPathComponent(double).path),"a trusted a note whose upload state iCloud does not give")
     }
+
+    await test("T-490 leaving Settings takes its page and Export or Import with it, and a setup link waits until Settings has gone") {
+        _ = try fresh()
+        let phone = try Phone("A",Shelf())
+        try await phone.open(); try await phone.add("Harbor")
+        let (model,_) = try await app(phone)
+        model.sheet = .settings
+        (model.settingsPage,model.settingsBackup) = (.trash,.export)
+        model.sheet = .settings
+        try expect(model.settingsPage == .trash && model.settingsBackup == .export,"Settings again dropped its page")
+        model.data.page = .devices
+        model.sheet = nil
+        try expect(model.settingsPage == nil && model.settingsBackup == nil && model.data.page == nil,"a page of Settings outlives Settings")
+        // A sheet cannot come while a full page goes away: Settings closes first, and the link comes after.
+        model.sheet = .settings
+        model.settingsPage = .recoveryKey
+        let link = URL(string:"otpauth://totp/Demo:alex@example.com?secret=GEZDGNBVGY3TQOJQ&issuer=Demo")!
+        model.openLink(link)
+        try expect(model.sheet == nil && model.settingsPage == nil,"the link went over Settings: \(String(describing:model.sheet))")
+        for _ in 0..<400 where model.sheet == nil { try await Task.sleep(for:.milliseconds(5)) }
+        try expect(model.sheet == .add(link:link.absoluteString),"the link never came: \(String(describing:model.sheet))")
+    }
+
+    await test("T-491 a question over a page is gone after a lock, and Start Over from Settings shows the new key on a page over Settings") {
+        _ = try fresh()
+        let shelf = Shelf(), old = try Phone("Old",shelf), phone = try Phone("New",shelf)
+        try await old.open(); try await old.add("Harbor"); try await old.connect(oldState())
+        await old.refresh()
+        try await phone.open(); try await phone.add("Maple")
+        shelf.freeze("New",to:[])
+        let (model,_) = try await app(phone)
+        model.sheet = .settings
+        model.settingsPage = .connect
+        let made = try await phone.act { try await model.startOverInCloud() }
+        try expect(model.sheet == .settings && model.settingsPage == .recoveryKey && model.newKey == made,
+                   "the new key is not on the Recovery Key page over Settings: \(String(describing:model.sheet)) \(String(describing:model.settingsPage))")
+        try expect(model.keyUnsaved,"the new key is not marked as not saved yet")
+        var answered = false
+        model.question = Question("Turn off iCloud on this iPhone?","Words.",stay:"Leave It On",.init(title:"Keep the iCloud Copy") { answered = true })
+        model.lock()
+        try expect(model.question == nil && !answered,"a question outlives a lock")
+        try expect(model.newKey == nil,"the new key outlives a lock")
+    }
+
+    await test("T-492 the Recovery Key page offers Later and Saved after a new key until Saved, which also ends the reminder") {
+        _ = try fresh()
+        let phone = try Phone("A",Shelf())
+        try await phone.open(); try await phone.add("Harbor"); try await phone.connect(oldState())
+        let (model,_) = try await app(phone)
+        try expect(!model.keyUnsaved,"a key nobody made here is not saved")
+        let made = try await phone.act { try await model.changeRecoveryKey() }
+        try expect(model.keyUnsaved && model.newKey == made,"the changed key is not shown as not saved yet")
+        await phone.act { model.recoveryKeyIsSaved() }
+        try expect(!model.keyUnsaved && phone.setting("passwordAdvice") == nil,"Saved did not end the reminder")
+        // The next opening still knows.
+        let (again,_) = try await phone.act { try await app(phone) }
+        try expect(!again.keyUnsaved,"the next opening says not saved yet")
+        _ = try await phone.act { try await again.changeRecoveryKey() }
+        let (later,_) = try await phone.act { try await app(phone) }
+        try expect(later.keyUnsaved,"Later forgot that the key is not saved yet")
+    }
+    await test("T-499 Export takes any File Password the person types twice, refuses only two different or empty ones, and asks Face ID") {
+        _ = try fresh()
+        let phone = try Phone("A",Shelf())
+        try await phone.open(); try await phone.add("Harbor"); try await phone.add("Juniper")
+        let (model,vault) = try await app(phone)
+        for (one,two,what) in [("abc","abd","two different ones"),("","","an empty one"),("   ","   ","only spaces")] {
+            try await refuses("\(what) was taken") { _ = try await model.exportBackup(one,two) }
+        }
+        try expect(vault.asked.isEmpty,"Face ID was asked for a File Password that was refused: \(vault.asked)")
+        vault.refuse = true
+        try await refuses("exported without Face ID") { _ = try await model.exportBackup("abc","abc") }
+        vault.refuse = false
+        let file = try await model.exportBackup("abc","abc")
+        try expect(vault.asked.last == "Export your accounts","Face ID was asked as \(vault.asked)")
+        try expect(try Backup.open(file,password:"abc").map(\.site).sorted() == ["Harbor","Juniper"],"a short File Password does not open its file")
+        // The words recommend 12 or more characters and say why, on every export page and in otp.
+        let repo = ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? ""
+        for path in ["iOS/App/Vault/ExportBackupView.swift","Sources/SettingsPages.swift","Sources/Forms.swift"] {
+            let text = try String(contentsOfFile:repo+"/"+path,encoding:.utf8)
+            try expect(text.contains("FileWords.advice") && text.contains("FileWords.keep"),"\(path) does not give the advice")
+        }
+        try expect(FileWords.advice.contains("12 or more characters") && FileWords.advice.contains("protects"),"the advice changed: \(FileWords.advice)")
+    }
 } }
 
 // What iCloud says about a key note on one device: whether the copy here is its newest, and whether it has left the device.
