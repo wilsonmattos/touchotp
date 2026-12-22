@@ -550,7 +550,8 @@ struct SyncFolder {
 
     // Change Recovery Key. The note that names the key after this one, see KeyNote.
     var keys: URL { url.appendingPathComponent("Keys",isDirectory:true) }
-    func note(_ salt: Data) -> URL { keys.appendingPathComponent(salt.map { String(format:"%02x",$0) }.joined()) }
+    func note(_ salt: Data) -> URL { keys.appendingPathComponent(Self.noteName(salt)) }
+    static func noteName(_ salt: Data) -> String { salt.map { String(format:"%02x",$0) }.joined() }
 
     // Start Over in iCloud moves everything into a folder of its own, such as "Set Aside 2026-12-20 15.30.12".
     // Nothing in there is read as anybody's iCloud again, written or erased, except by Delete the iCloud Copy.
@@ -562,6 +563,9 @@ struct SyncFolder {
         f.dateFormat = "yyyy-MM-dd HH.mm.ss"
         return asidePrefix+f.string(from:date)
     }
+    // What could not go back after a Start Over that did not finish, see Cloud.putBack.
+    static let leftPrefix = "Not Put Back "
+    func leftFolders() -> [URL] { top().filter { $0.hasPrefix(Self.leftPrefix) }.sorted().map { url.appendingPathComponent($0,isDirectory:true) } }
     func asideFolders() -> [URL] { top().filter { $0.hasPrefix(Self.asidePrefix) }.sorted().map { url.appendingPathComponent($0,isDirectory:true) } }
 
     // Written as a new file outside the folder first, read back, and then put in the place of the old one in one

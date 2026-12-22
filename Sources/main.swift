@@ -158,7 +158,7 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
         guard !reopened() else { return }
         busy = true
         WindowPlace.visit(typed:context != nil)     // only the shortcut looks at the browser
-        let previous = NSWorkspace.shared.frontmostApplication
+        let previous = NSWorkspace.shared.frontmostApplication, born = VisitLock.epoch
         Task { @MainActor in
             defer {
                 self.busy = false
@@ -172,8 +172,15 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
                 case .qr: try await showVault(adding:.file)
                 case .add: try await showVault(adding:.key)
                 case .vault: try await showVault(context:context)
-                default: try await onRunLoop { try manage(choice) }
+                // Import and Export: a lock closes their windows and drops the vault they opened.
+                default: try await onRunLoop {
+                    VisitLock.enter()
+                    defer { VisitLock.leave() }
+                    do { try manage(choice) } catch { if !VisitLock.locked { throw error } }
                 }
+                }
+                // Never over a lock screen: the names wait for the next visit.
+                if born != VisitLock.epoch { return }
                 if let visit = try await onRunLoop({ try tellMoved() }) { try await showVault(visit:visit) }
             } catch {
                 if isCancellation(error) { return }

@@ -26,7 +26,7 @@ private final class Heard: CloudService, @unchecked Sendable {
 // stand-ins of the Access PIN. A new vault gets a device key of its own, so a vault that was set aside is another vault.
 private final class PinPhone: @unchecked Sendable {
     private let lock = NSLock()
-    private var _face = "owner", _record: FaceRecord?, _time: TimeInterval = 5000, _asked = 0, _no: LockProblem?, _unread = false, _during: (@MainActor @Sendable () -> Void)?
+    private var _face = "owner", _record: FaceRecord?, _time: TimeInterval = 5000, _asked = 0, _no: LockProblem?, _unread = false, _during: (@MainActor @Sendable () -> Void)?, _reading: (@Sendable () -> Void)?
     private func locked<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
     var face: String { get { locked { _face } } set { locked { _face = newValue } } }
     var time: TimeInterval { get { locked { _time } } set { locked { _time = newValue } } }
@@ -35,6 +35,7 @@ private final class PinPhone: @unchecked Sendable {
     var no: LockProblem? { get { locked { _no } } set { locked { _no = newValue } } }      // Face ID says this instead of yes
     var unread: Bool { get { locked { _unread } } set { locked { _unread = newValue } } }   // the record of the faces cannot be read
     var during: (@MainActor @Sendable () -> Void)? { get { locked { _during } } set { locked { _during = newValue } } }     // happens while Face ID asks
+    var reading: (@Sendable () -> Void)? { get { locked { _reading } } set { locked { _reading = newValue } } }            // happens after the yes, while the vault's key is read
     let chip = DemoChip(), store = DemoPinStore(), cloud = Heard(), key = SymmetricKey(size:.bits256), folder: URL
     private(set) var service: DeviceVaultService!
     init() throws {
@@ -50,6 +51,7 @@ private final class PinPhone: @unchecked Sendable {
             await self.during?()
             if let no = self.no { throw no }
             return { file in
+                self.reading?()
                 guard FileManager.default.fileExists(atPath:file.path) else {
                     let wrapped = Data((0..<32).map { _ in UInt8.random(in:0...255) })
                     return (nil,DeviceFile(version:1,wrapped:wrapped,peer:Data(repeating:4,count:65),box:Data()),key)
@@ -137,6 +139,43 @@ enum PinTests { @MainActor static func run() async {
         await model.turnOffPin()
         phone.during = nil
         try expect(await phone.service.pinState().isOn,"the PIN was turned off after a lock")
+    }
+    await test("T-575 a lock right before the Access PIN is written keeps the one that was there, and a write that has begun ends before the lock does") {
+        let phone = try PinPhone()
+        _ = try await phone.open().add(demoAccount("Alder"))
+        let model = AppModel(Services(vault:phone.service,cloud:phone.cloud))
+        @MainActor func open() async throws { await model.unlock(); try await until("open") { model.isOpen && !model.refreshing } }
+        await model.start(); try await open()
+        // Face ID said yes, and the look at the visit is over. The lock comes before the write.
+        let lock: @Sendable () -> Void = { DispatchQueue.main.sync { MainActor.assumeIsolated { model.lock() } } }
+        phone.reading = lock
+        try expect(!(await model.setPin(pinRight,pinRight)) && !model.isOpen,"set, or never locked")
+        phone.reading = nil
+        try expect(phone.store.seal == nil,"a first PIN was kept after the lock")
+        try await open()
+        try expect(await model.setPin(pinRight,pinRight),"not set without a lock: \(model.pin.problem ?? "")")
+        let had = phone.store.seal
+        phone.reading = lock
+        _ = await model.setPin(pinWrong,pinWrong)
+        phone.reading = nil
+        try expect(phone.store.seal == had,"the PIN was changed after the lock")
+        // Turned off: a pass that a lock has ended erases nothing.
+        let pass = StepPass(); pass.end()
+        do { try await phone.service.turnOffPin(while:pass); throw Failed(message:"turned off") } catch LockProblem.canceled {}
+        try expect(phone.store.seal == had,"the PIN was turned off after the lock")
+        // The page closed, or went back, while Face ID asked.
+        try await open()
+        phone.during = { model.endPinStep() }
+        try expect(!(await model.setPin(pinWrong,pinWrong)) && model.isOpen && !model.pin.busy && model.pin.problem == nil,"changed for a page that is gone, or something is said")
+        await model.turnOffPin()
+        phone.during = nil
+        try expect(phone.store.seal == had && model.banner?.text != "The Access PIN is turned off","changed after its page closed")
+        // The write has begun: the lock waits for its end.
+        let steps = Steps(), running = StepPass(), begun = DispatchSemaphore(value:0), asked = DispatchSemaphore(value:0)
+        let write = Task.detached { try running.run { begun.signal(); asked.wait(); steps.add("written") } }
+        let end = Task.detached { begun.wait(); asked.signal(); running.end(); steps.add("locked") }
+        try await write.value; await end.value
+        try expect(steps.all == ["written","locked"] && !running.holds,"\(steps.all)")
     }
     await test("T-440 the Access PIN is offered once, when the vault is made, and needs the same PIN twice") {
         let m = await demo(.cloudOff,pin:false)
@@ -407,6 +446,12 @@ enum PinTests { @MainActor static func run() async {
     }
 }}
 
+private final class Steps: @unchecked Sendable {
+    private let lock = NSLock()
+    private var names: [String] = []
+    func add(_ name: String) { lock.withLock { names.append(name) } }
+    var all: [String] { lock.withLock { names } }
+}
 private final class Copied: @unchecked Sendable {
     private let lock = NSLock()
     private var texts: [String] = []

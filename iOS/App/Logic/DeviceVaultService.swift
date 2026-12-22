@@ -133,7 +133,7 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
         let syncs = await vault.syncing()
         return try handOut(vault,await ask({ try $0.openedByPin(syncs:syncs) }))
     }
-    func setPin(_ pin: String,for session: any VaultSession,still: @escaping @MainActor @Sendable () -> Bool = { true }) async throws {
+    func setPin(_ pin: String,for session: any VaultSession,while pass: StepPass = StepPass()) async throws {
         guard let pins else { throw Problem("An Access PIN is not available on this \(Device.name).") }
         if let problem = PinGuard.problem(pin) { throw Problem(problem) }
         guard let vault = session as? PhoneVault, lock.withLock({ latest === vault }) else { throw LockProblem.canceled }
@@ -142,16 +142,16 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
         let opener: DeviceCheck.Opener
         do { opener = try await check.face("Set your Access PIN") } catch { throw LockProblem(error) ?? error }
         guard try await ask({ try $0.stillKnown() }) else { throw LockProblem.newFace }
-        guard await still() else { throw LockProblem.canceled }        // locked while Face ID was asking
+        guard pass.holds else { throw LockProblem.canceled }        // locked while Face ID was asking: the key is not even read
         try await away {
             guard self.exists else { throw LockProblem.notNow }
             let (_,envelope,key) = try opener(self.file)
-            try pins.set(pin,key:key,header:envelope.header)
+            try pass.run { try pins.set(pin,key:key,header:envelope.header) }
         }
     }
-    func turnOffPin() async throws {
+    func turnOffPin(while pass: StepPass = StepPass()) async throws {
         guard let pins else { return }
-        try await away { try pins.turnOff() }
+        try await away { try pass.run { try pins.turnOff() } }
     }
     // Of the vault file on the disk, read without a key. nil: there is none, or it cannot be read now.
     private func header() -> Data? { (try? readLimited(file)).flatMap { try? JSONDecoder().decode(DeviceFile.self,from:$0).header } }

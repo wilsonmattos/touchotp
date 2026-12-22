@@ -8,22 +8,29 @@ import SwiftUI
 extension Cloud {
     // Files from other devices are here, and no Recovery Key in iCloud Keychain fits them. Only then is Start Over
     // offered. Reads the start of each file only, so Settings can ask without the vault.
-    // Also when every file here has a key that was set aside and no other key is known: the app ended in the middle of a
-    // Start Over, and doing it again finishes it.
+    // Also when every file here has a key that was replaced and no other key is known: the app ended in the middle of a
+    // Start Over, and doing it again finishes it. And when no file proves the key that is there, which nobody may have.
     static var lockedOut: Bool {
         guard !enabled, available else { return false }
-        let aside = setAside().salts, all = Set(folder.files().compactMap(salt)), salts = all.subtracting(aside)
-        guard !all.isEmpty else { return false }
-        return !CloudKey.all().contains { salts.isEmpty ? !aside.contains($0.salt) : salts.contains($0.salt) }
+        switch choose(CloudKey.all()).choice {
+        case .ask: return true
+        case .none: return folder.files().contains { salt($0) != nil }
+        case .take, .wait, .replaced: return false
+        }
     }
-    // The Recovery Key in iCloud Keychain that fits the files in iCloud. After a change there can be several,
-    // and one that a Start Over set aside never counts.
-    static func sharedKey() -> CloudKey? {
-        let aside = setAside().salts, keys = CloudKey.all().filter { !aside.contains($0.salt) }
-        let salts = Set(folder.files().compactMap(salt))
-        if let fits = keys.first(where:{ salts.contains($0.salt) }) { return fits }
-        if salts.isEmpty, let first = keys.first { return first }
-        return CloudKey.load().flatMap { aside.contains($0.salt) ? nil : $0 }
+    // The Recovery Key in iCloud Keychain that connects this Mac. After a change there can be several, see choose.
+    static func sharedKey() -> CloudKey? { if case .take(let key) = choose(CloudKey.all()).choice { return key }; return nil }
+    // Too early to say what iCloud holds: a set-aside file or a note is on its way, or there is no device file and this Mac has
+    // looked for a moment only. It has no list of iCloud's own, and right after signing in the folder looks empty. A first Turn
+    // On, with no Recovery Key and nothing in iCloud, waits for nothing.
+    static func early(_ looked: TimeInterval) -> Bool {
+        switch choose(CloudKey.all()).choice {
+        case .wait: return true
+        case .take: return folder.files().isEmpty && looked < 10
+        // The file of the newest key, from another device, may be on its way.
+        case .ask: return folder.files().isEmpty && looked < 60
+        case .none, .replaced: return folder.files().isEmpty && !folder.asideFolders().isEmpty && looked < 60
+        }
     }
 }
 
@@ -60,7 +67,7 @@ enum CloudAsk {
     guard Cloud.prepare() else { throw Problem(CloudText.downloading) }
     let state = try Cloud.newState(), aside = try Cloud.setAsideAll()
     // Without a new copy in its place, what was set aside goes back: no device may wait for a key that nobody has.
-    do { try session.startSync(state) } catch { if let aside { Cloud.putBack(aside) }; throw error }
+    do { try session.startSync(state) } catch { throw Cloud.undone(error,left:aside.flatMap(Cloud.putBack)) }
     CloudKey.shareChanged(state)
     KeySaved.note(false)
     try tellMoved(inside:true)

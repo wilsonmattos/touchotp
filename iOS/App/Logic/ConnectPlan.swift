@@ -5,14 +5,18 @@ struct CloudKnown: Equatable, Sendable {
     var reachable = true            // signed in, and TouchOTP's iCloud folder exists
     var files = 0                   // TouchOTP files of other devices, here or not
     var waiting = 0                 // how many of them are not on this phone yet
-    var password = false            // iCloud Keychain has a Recovery Key
+    var password = false            // iCloud Keychain has a Recovery Key that may connect, see Cloud.choose
+    var unsure = false              // it has one that no file proves, and this iCloud had another key before
+    var aside = false               // a Start Over set something aside here
     var opens = false               // and it opens at least one of the files
     var sameFace = true             // the enrolled faces are still the ones that may use it
     var gathered = false            // iCloud has finished its first list
     var looked: TimeInterval = 0    // seconds this phone has been looking
     // A list can be finished and empty because a new iPhone has not caught up.
     static let patience: TimeInterval = 10
-    var answered: Bool { gathered && looked >= Self.patience }
+    // After a Start Over on another device its new file can still be on its way.
+    static let longPatience: TimeInterval = 60
+    var answered: Bool { gathered && looked >= (aside || unsure ? Self.longPatience : Self.patience) }
 }
 
 // The one place that decides what may be said. A late file or a late password
@@ -21,8 +25,11 @@ struct CloudKnown: Equatable, Sendable {
 func cloudFinding(_ known: CloudKnown) -> CloudFinding {
     if !known.reachable { return .off }
     if known.files == 0 {
+        // Never before iCloud's whole list: it may name a file, or show that this key was replaced.
+        guard known.answered else { return .looking }
+        if known.unsure { return .needsPassword(1) }
         if known.password { return known.sameFace ? .ready(0) : .asksPassword(0) }      // the same password the other devices use
-        return known.answered ? .nothing : .looking
+        return .nothing
     }
     if known.waiting > 0 { return .downloading(known.waiting) }
     guard known.password, known.opens else { return .needsPassword(known.files) }

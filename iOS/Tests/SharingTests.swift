@@ -1370,6 +1370,83 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         for _ in 0..<400 where m.notice == nil { try await Task.sleep(for:.milliseconds(10)) }
         try expect(m.notice?.title == "This file could not be opened" && m.sheet == nil,"a large file said \(String(describing:m.notice))")
     }
+    // Settings stays through a lock. A file that waits, or is still being read, at the unlock goes before it.
+    await test("T-551 no kept page shows between the unlock and the page of a file, and one with typed work stays") {
+        defer { UserDefaults.standard.removeObject(forKey:"receive") }
+        var before: String?
+        @MainActor func until(_ what: String,_ done: () -> Bool) async throws {
+            for _ in 0..<2000 { if done() { return }; try await Task.sleep(for:.milliseconds(5)) }
+            throw Failed(message:"never happened: \(what)")
+        }
+        // From the unlock to the page of the file: only the plain screen, with no alert over it.
+        @MainActor func onlyOpening(_ m: AppModel) async throws {
+            try await until("the unlock") { m.isOpen }
+            try await until("the page of the file") {
+                if m.sheet == .received { return true }
+                before = before ?? (m.sheet == nil && m.opensFile && m.noticeInFront == nil ? nil : "\(String(describing:m.sheet)), plain screen \(m.opensFile), alert \(String(describing:m.noticeInFront?.title))")
+                return false
+            }
+            try expect(before == nil,"between the unlock and the page there was \(before ?? "")")
+            try expect(!m.opensFile && m.people.received?.account.site == "Maple Library","the page is not the one of the file")
+        }
+        let files = URL(fileURLWithPath:"/usr/Share.touchotp-share")        // as from Files: read where it is, never erased
+        // Waiting: Settings with People over it, a lock, then a file. The page goes behind the lock screen, before Face ID.
+        for page in [Sheet.settings,.add(link:nil),.trash] {                // Add account may have its camera or the photo picker up
+            before = nil
+            let m = try await model("share")
+            m.sheet = page
+            if page == .settings { m.settingsPage = .people }
+            m.notice = Notice(title:"Kept",text:"An alert that a lock keeps.")
+            m.moved(to:.background)
+            try expect(m.sheet == page,"the lock alone closed \(page)")
+            m.receive(DemoSharing.incoming!)
+            try expect(!m.isOpen && m.sheet == nil && m.settingsPage == nil,"\(String(describing:m.sheet)) is still there behind the lock screen")
+            m.moved(to:.active)
+            try await onlyOpening(m)
+            try expect(m.noticeInFront?.title == "Kept","the alert that waited is gone")
+        }
+        // Still being read, from before the lock and from after it, and long after the unlock.
+        for early in [true,false] {
+            before = nil
+            let m = try await model("share"), bytes = try Data(contentsOf:DemoSharing.incoming!), hold = DispatchSemaphore(value:0)
+            m.readFile = { _ in hold.wait(); return bytes }
+            m.sheet = .settings
+            if early { m.receive(files); try expect(m.sheet == .settings,"Settings closed in the open app before the file was there") }
+            m.moved(to:.background)
+            if !early { m.receive(files) }
+            m.moved(to:.active)
+            try await until("the unlock") { m.isOpen }
+            try expect(m.reading == 1 && m.sheet == nil && m.opensFile,"while the file is read there was \(String(describing:m.sheet)), plain screen \(m.opensFile)")
+            hold.signal()
+            try await onlyOpening(m)
+        }
+        // Typed work stays in front, says so, and the file comes after it.
+        let form = try await model("share")
+        form.sheet = .add(link:nil); form.holdsWork = true
+        form.moved(to:.background)
+        form.receive(DemoSharing.incoming!)
+        form.moved(to:.active)
+        try await until("the notice") { form.isOpen && form.notice != nil }
+        try expect(form.sheet == .add(link:nil) && !form.opensFile && form.inbox.count == 1 && form.noticeInFront?.title == "Finish this page first","the form was hidden or lost: \(String(describing:form.sheet))")
+        form.notice = nil; form.holdsWork = false; form.sheet = nil
+        try await until("the file after the form") { form.sheet == .received }
+        // Without a file Settings comes back, with its page.
+        let plain = try await model("share")
+        plain.sheet = .settings; plain.settingsPage = .people
+        plain.moved(to:.background); plain.moved(to:.active)
+        try await until("the unlock") { plain.isOpen && !plain.refreshing }
+        try expect(plain.sheet == .settings && plain.settingsPage == .people && !plain.opensFile,"Settings did not come back: \(String(describing:plain.sheet))")
+        // A setup link never had this fault: Settings goes at once, behind the lock screen, and the form comes after it.
+        plain.moved(to:.background)
+        let link = "otpauth://totp/Demo:a?secret=GEZDGNBVGY3TQOJQ"
+        plain.openLink(URL(string:link)!)
+        try expect(!plain.isOpen && plain.sheet == nil,"Settings is still there for a link")
+        plain.moved(to:.active)
+        try await until("the form of the link") { plain.isOpen && plain.sheet == .add(link:link) }
+        // The alert on the screen is this one.
+        let root = try String(contentsOfFile:(ProcessInfo.processInfo.environment["TOUCHOTP_REPO"] ?? "")+"/iOS/App/RootView.swift",encoding:.utf8)
+        try expect(root.contains("let notice = front ? model.noticeInFront : nil"),"the screens show an alert over the plain screen")
+    }
     await test("T-538 two files that arrive together while the vault is open are both handled, in order, none replacing the other") {
         defer { UserDefaults.standard.removeObject(forKey:"receive") }
         let m = try await model("stranger")

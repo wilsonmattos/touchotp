@@ -341,6 +341,8 @@ enum VaultTests { @MainActor static func run() async {
         try expect(!model.opensFile,"the plain screen stayed in front of the page")
         print("NOTE T-551 unlock to share page: \(Int(took*1000)) ms")
         try expect(model.sheet == .received && model.people.received?.account.site == "Maple Library","no share page: \(String(describing:model.sheet))")
+        // Still held, so asking late proves the same: the page was up without its answer.
+        for _ in 0..<1000 where phone.cloud.events.filter({ $0 == "others" }).count < 2 { try await Task.sleep(for:.milliseconds(5)) }
         try expect(phone.cloud.events.filter { $0 == "others" }.count >= 2,"iCloud was not even asked, so the test proves nothing")
         try expect(took < 0.5,"the share page took \(Int(took*1000)) ms after the unlock")
         phone.cloud.release("others")

@@ -20,7 +20,10 @@ import Foundation
     var answers: [LockProblem?] = []        // one for each question; nil means yes
     var opened = 0, confirmed = 0, finished = 0, iconRequests = 0, declinedNew = false
     var copied: [String] = [], reaches: [CopyReach] = [], running: [String] = [], joinError: Error?
-    let opening = Gate(), confirming = Gate(), refreshing = Gate(), adding = Gate(), icon = Gate(), reading = Gate()
+    let opening = Gate(), confirming = Gate(), refreshing = Gate(), adding = Gate(), icon = Gate(), reading = Gate(), changing = Gate(), day = Gate()
+    var refusal: Error?                     // what an edit or a deletion says instead of saving
+    var iconFor: [Account] = []             // what each icon request was told about its account
+    var daily: [Account] = []               // what the one daily backup holds
     var remote: [Account] = [], remoteTrash: [Account] = []
     var takes: [Account] = [], taken: [Account] = []        // what the next connection moves to the trash
     var news = false, waiting = 0, settings = 0, devices = 1
@@ -32,13 +35,13 @@ import Foundation
         var phone = PhoneActions()
         phone.copy = { self.copied.append($0); self.reaches.append($1) }
         phone.keepRunning = { name in self.running.append(name); return { self.running.removeAll { $0 == name } } }
-        phone.fetchIcon = { _ in await self.iconAnswer() }
+        phone.fetchIcon = { await self.iconAnswer($0) }
         phone.openSettings = { self.settings += 1 }
         let m = AppModel(Services(vault:StageVault(stage:self),cloud:StageCloud(stage:self),phone:phone))
         m.now = { self.now }
         return m
     }
-    private func iconAnswer() async -> Data? { iconRequests += 1; await icon.pass(); return Data([1,2,3]) }
+    private func iconAnswer(_ entry: Account) async -> Data? { iconFor.append(entry); iconRequests += 1; await icon.pass(); return Data([1,2,3]) }
     // Open and settled, as after a normal launch.
     func opened() async throws -> AppModel {
         let m = model()
@@ -51,6 +54,12 @@ import Foundation
 @MainActor private func wait(_ what: String,_ done: () -> Bool) async throws {
     for _ in 0..<400 { if done() { return }; try await Task.sleep(for:.milliseconds(5)) }
     throw Failed(message:"never happened: \(what)")
+}
+// Everything the model still has, its pages included, as text. Not the pretend phone behind it.
+@MainActor private func kept(_ m: AppModel) -> String {
+    var all = ""
+    for part in Mirror(reflecting:m).children where part.label != "services" { dump(part.value,to:&all,name:part.label) }
+    return all
 }
 // Long enough for anything wrong to show itself.
 private func settle() async throws { try await Task.sleep(for:.milliseconds(60)) }
@@ -85,11 +94,13 @@ private final class StageSession: VaultSession, @unchecked Sendable {
         return stage.accounts
     }
     @MainActor func replace(_ old: Account,with new: Account) async throws -> [Account] {
+        await stage.changing.pass(); if let no = stage.refusal { throw no }
         guard let i = stage.accounts.firstIndex(of:old) else { throw Problem("changed") }
         stage.accounts[i] = new
         return stage.accounts
     }
     @MainActor func remove(_ account: Account) async throws -> [Account] {
+        await stage.changing.pass(); if let no = stage.refusal { throw no }
         stage.accounts.removeAll { $0 == account }
         stage.trash.insert(account,at:0)
         return stage.accounts
@@ -107,6 +118,8 @@ private final class StageSession: VaultSession, @unchecked Sendable {
     }
     @MainActor func importAccounts(_ incoming: [Account]) async throws -> [Account] { stage.accounts = try merge(incoming,into:stage.accounts); return stage.accounts }
     func backup(password: String) async throws -> Data { Data(password.utf8) }
+    func copies() async -> [DailyCopy] { [DailyCopy(file:"TouchOTP-00000000-2026-12-20.touchotp",day:"2026-12-20")] }
+    @MainActor func accounts(in copy: DailyCopy) async throws -> [Account] { await stage.day.pass(); return stage.daily }
     @MainActor func openBackup(_ file: Data,password: String?) async throws -> [Account] { await stage.reading.pass(); return [demoAccount("From a file")] }
     @MainActor func syncing() async -> Bool { stage.syncs }
     @MainActor func refresh() async -> [Account] {
@@ -259,6 +272,80 @@ enum AppModelTests { @MainActor static func run() async {
         m.lock()
         s.reading.release()
         try await refuses("a locked app returned accounts") { _ = try await read.value }
+    }
+    await test("T-573 an account from a daily backup that is still being read at the lock is not brought back, and fills no list") {
+        let s = Stage(), m = try await s.opened()
+        let day = DailyCopy(file:"TouchOTP-00000000-2026-12-20.touchotp",day:"2026-12-20")
+        s.daily = [demoAccount("Willow")]
+        m.openDailyBackups()
+        await m.openDay(day)
+        try expect(m.data.missing.map(\.site) == ["Willow"],"nothing to bring back, so this proves nothing")
+        s.day.close()
+        let before = s.day.arrived, missing = m.data.missing[0]
+        let back = Task { await m.takeBack(missing) }
+        try await wait("the reading of the day") { s.day.arrived > before }
+        m.lock()
+        s.day.release()
+        await back.value
+        try expect(!m.isOpen && m.accounts.isEmpty && m.trash.isEmpty,"behind the lock screen: \(m.accounts.map(\.site))")
+        try expect(!s.accounts.contains { $0.site == "Willow" },"added after the lock")
+        try expect(!kept(m).contains("Willow"),"the locked app still has the name")
+        // The next visit goes on as ever.
+        await m.unlock()
+        try await wait("the refresh") { !m.refreshing }
+        m.openDailyBackups()
+        await m.openDay(day)
+        await m.takeBack(m.data.missing[0])
+        try expect(m.accounts.contains { $0.site == "Willow" },"it can no longer be brought back: \(m.data.problem ?? "")")
+    }
+    await test("T-573 a change that ends after the lock is saved, and the locked app has no name of it") {
+        for what in ["add","edit","delete"] {
+            let s = Stage(), m = try await s.opened(), old = s.accounts[0], gate = what == "add" ? s.adding : s.changing
+            gate.close()
+            let before = gate.arrived
+            var new = old; new.site = "Willow"
+            let step = Task { [new] in switch what { case "add": try await m.add(demoAccount("Willow")); case "edit": try await m.replace(old,with:new); default: try await m.remove(old) } }
+            try await wait("the save") { gate.arrived > before }
+            m.lock()
+            gate.release()
+            try await step.value
+            try expect(what == "delete" ? !s.accounts.contains(old) : s.accounts.contains { $0.site == "Willow" },"\(what): the save was lost")
+            try expect(m.banner == nil,"\(what): the lock screen says \(m.banner?.text ?? "")")
+            let left = kept(m)
+            for name in ["Harbor","Juniper","Willow"] { try expect(!left.contains(name),"\(what): the locked app still has \(name)") }
+        }
+    }
+    await test("T-573 a change that fails after the lock says so without the account, and a failure in an open app says why") {
+        let s = Stage(), m = try await s.opened(), old = s.accounts[0]
+        s.refusal = Problem("The disk is full.")
+        do { try await m.remove(old); throw Failed(message:"it did not fail") } catch let no as Problem { try expect(no.localizedDescription == "The disk is full.","said \(no)") }
+        try expect(m.notice == nil,"said twice")
+        s.changing.close()
+        let before = s.changing.arrived
+        let step = Task { try await m.remove(old) }
+        try await wait("the save") { s.changing.arrived > before }
+        m.lock()
+        s.changing.release()
+        do { try await step.value; throw Failed(message:"it did not fail") } catch LockProblem.canceled {}
+        try expect(m.notice?.title == "Your last change was not saved" && !kept(m).contains("Harbor"),"said \(String(describing:m.notice))")
+    }
+    await test("T-573 the message about accounts that went to the Trash waits for the next unlock without their names") {
+        let s = Stage()
+        s.syncs = false
+        s.takes = [s.accounts[0]]
+        let m = try await s.opened()
+        try await m.connect(password:nil)
+        m.lock()
+        try expect(!kept(m).contains("Harbor"),"the locked app still has the name")
+        await m.unlock()
+        try await wait("the message") { m.notice?.title == "Harbor went to TouchOTP's Trash" }
+    }
+    await test("T-573 the website is asked for an icon without the setup key") {
+        let s = Stage(), m = try await s.opened()
+        var entry = demoAccount("Quiet Site"); entry.url = "quiet.example.com"
+        try await m.add(entry)
+        try await wait("the icon") { m.account(entry.id)?.icon != nil }
+        try expect(s.iconFor.map(\.site) == ["Quiet Site"] && s.iconFor[0].token.key.isEmpty,"the key waits with the request")
     }
     await test("T-28 the Face ID sheet covers the app and does not lock it") {
         let s = Stage(), m = try await s.opened()

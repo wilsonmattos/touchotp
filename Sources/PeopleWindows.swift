@@ -128,9 +128,10 @@ enum PeopleStep: Equatable {
         // Never the words of an earlier card: none, and no Send Again, until this card's own have been found.
         cardWords = []
         let mine = turn
-        Task {
+        Task { @MainActor [weak self] in
+            // Finding them takes about a second. A page that goes meanwhile, as at a lock, takes its open vault with it.
             let words = await Self.words(card)
-            guard mine == turn else { return }
+            guard let self = self, mine == turn else { return }
             switch words {
             case .success(let found):
                 cardWords = found
@@ -195,11 +196,15 @@ enum PeopleStep: Equatable {
         guard !working else { return }
         (working,problem) = (true,nil)
         let mine = turn
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            // Choosing the area can take a minute. A page that goes meanwhile, as at a lock, takes its open vault with it.
+            let read: Result<[String?]?,Error>
+            do { read = .success(try await Self.read()) } catch { read = .failure(error) }
+            guard let self = self else { return }
             // Whatever page comes next. A newer scan cannot be running: go() ended this one's page first.
             defer { if mine == turn || step != .scan { working = false } }
             do {
-                guard let codes = try await Self.read(), mine == turn else { return }
+                guard let codes = try read.get(), mine == turn else { return }
                 guard let card = Card.found(codes) else { throw Problem("Select exactly one TouchOTP code, with its white border.") }
                 arrived(card)
             } catch { if mine == turn { problem = error.localizedDescription } }
@@ -226,9 +231,9 @@ enum PeopleStep: Equatable {
             let mine = turn
             // A reply to one of the owner's cards: the words come from both cards.
             let answered = book.answered(card)
-            Task {
+            Task { @MainActor [weak self] in
                 let words = await Self.words(card,answered:answered)
-                guard mine == turn else { return }
+                guard let self = self, mine == turn else { return }
                 switch words { case .success(let found): checkWords = found; case .failure(let error): (checkWords,wordsFailed,problem) = ([],true,error.localizedDescription) }
             }
         }
@@ -250,10 +255,10 @@ enum PeopleStep: Equatable {
         // set the words from here on.
         turn += 1
         let mine = turn
-        Task {
+        Task { @MainActor [weak self] in
             // The words of this screen: from the reply and the card it answers, the same as on the other screen.
             let words = await Self.words(made,answered:card.digest)
-            guard mine == turn else { return }
+            guard let self = self, mine == turn else { return }
             switch words {
             case .success(let found):
                 checkWords = found

@@ -112,7 +112,7 @@ private func message(_ body: () async throws -> Void) async -> String? {
     do { try await body(); return nil } catch { return (error as? LockProblem).map { "\($0)" } ?? error.localizedDescription }
 }
 private func finding(_ cloud: PhoneCloud) async -> CloudFinding? {
-    for await each in cloud.search() { return each }
+    for await each in cloud.search() where each != .looking { return each }
     return nil
 }
 // Everything a person could try without the password.

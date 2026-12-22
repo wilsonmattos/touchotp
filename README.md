@@ -345,14 +345,14 @@ If the new Mac asks for the Recovery Key, enter the one that **Settings → Reco
 Choose **Recovery Key** in the **iCloud** group of Settings, then **Change Recovery Key** at the bottom of that page, on the Mac, the iPhone or the iPad. Do it for example when somebody may have seen the old one.
 
 1. **A warning** says that a new key is made and that the old one stops working once your devices have the new one. Then Touch ID or Face ID, asked again even if Settings is already open. Without it nothing changes.
-2. **The new key is shown at once** on the same page, marked **Not saved yet**, with **Later** and **Saved**. Save it in your password manager, then choose **Saved**. It goes into iCloud Keychain beside the old one, which stays until no file in iCloud needs it.
+2. **The new key is shown at once** on the same page, marked **Not saved yet**, with **Later** and **Saved**. Save it in your password manager, then choose **Saved**. It goes into iCloud Keychain beside the old one, which stays there but no longer connects a new device.
 3. **This device seals its files in iCloud again**: its own file and its daily copies, each written as a new file, checked, and only then put in place. A small note, locked with the old key, tells your other devices that a new key exists. It never holds the key itself.
 
 **What your other devices do.** At their next visit each one reads the note. When the new key has arrived through iCloud Keychain, it takes it by itself and seals its own files again. Otherwise it goes on with the old key, which the device that changed it can still read, and asks for the new one in the **iCloud** group of Settings: on the Mac, **Type the New Recovery Key**; on the iPhone and iPad, **Enter New Recovery Key**. The old key is refused there. If two devices change the key at about the same time, the change that reached iCloud first counts on every device, and the other one says in Settings that its key was replaced and shows the one in use. Exported backups have their own File Password and are not affected.
 
 ### If you lost your Recovery Key
 
-When no device has the Recovery Key and a device cannot open your files in iCloud, the page that asks for it also offers **Start Over in iCloud**, below the field for the key, on the Mac, the iPhone and the iPad. It is offered only while iCloud is off on that device and the files there do not open.
+When no device has the Recovery Key and a device cannot open your files in iCloud, the page that asks for it also offers **Start Over in iCloud**, below the field for the key, on the Mac, the iPhone and the iPad. It is offered only while iCloud is off on that device and the files there do not open. Update TouchOTP on every device first, because an older version may still use the old key.
 
 1. **A warning** says what happens. Then Touch ID or Face ID, asked again even if Settings is already open. Without it nothing changes.
 2. **Everything TouchOTP has in iCloud is set aside.** The device files, the daily copies and the notes are moved, unchanged, into a folder of their own, named like `Set Aside 2026-12-20 15.30.12`. Nothing is erased.
@@ -360,7 +360,7 @@ When no device has the Recovery Key and a device cannot open your files in iClou
 
 The folder that was set aside is never read as anybody's iCloud again, never changed, and never erased by TouchOTP, except by [Delete the iCloud Copy](#delete-the-icloud-copy). It takes up space in iCloud until then.
 
-If Start Over cannot finish, everything goes back where it was and your other devices keep syncing. Anything that cannot go back stays, unchanged, in a folder named **Not Put Back**. If TouchOTP quits in the middle, choose **Start Over in iCloud** again to finish, or **Turn On** if Start Over is not offered.
+If Start Over cannot finish, everything goes back where it was and your other devices keep syncing. Anything that cannot go back stays, unchanged, in a folder named **Not Put Back**: TouchOTP names the folder, and you leave it there and try Start Over again. If TouchOTP quits in the middle, choose **Start Over in iCloud** again to finish. If Start Over is not offered, wait a minute and choose **Turn On**.
 
 **What your other devices see.** A device that still has the old key notices at its next visit that its key was set aside. It then reads, writes and sends nothing in iCloud, so the two keys never mix. Its accounts and its Trash stay as they are, and it keeps working. Settings says **TouchOTP was started over** and asks for the new key. The old key is refused there. Once it has the new key, its accounts come together with the new iCloud copy, as on any new device.
 
@@ -592,7 +592,8 @@ Commands that need a form or a file open a normal window. `otp scan` asks for Sc
 | Settings says the iCloud update failed | Your accounts are safe on this Mac. TouchOTP tries again the next time you open the vault or make a change. If it says that a file is still downloading, or that iCloud has newer changes, wait a minute and open the vault again |
 | "The Recovery Key was changed on another device" | Your accounts here are kept. Choose **Enter New Recovery Key** and type the new key, which that device shows in Settings, see [Change the Recovery Key](#change-the-recovery-key) |
 | "TouchOTP was started over on another device" | Another device chose **Start Over in iCloud**. Your accounts here are kept. Enter the new key to connect, see [If you lost your Recovery Key](#if-you-lost-your-recovery-key) |
-| Nobody has the Recovery Key anymore | Choose **Start Over in iCloud** where TouchOTP asks for it. What is in iCloud is set aside, not erased, and this device starts a new iCloud copy with its own accounts |
+| "This Recovery Key was replaced by a newer one" | Enter the newer key. A device that is still connected shows it under **Settings → Recovery Key**. If no device has it, see [If you lost your Recovery Key](#if-you-lost-your-recovery-key) |
+| Nobody has the Recovery Key anymore | Choose **Start Over in iCloud** where TouchOTP asks for it. What is in iCloud is set aside, not erased, and this device starts a new iCloud copy with its own accounts. Update TouchOTP on every device first, because an older version may still use the old key. |
 | "The iCloud copy was deleted" | Another device chose **Delete the iCloud Copy**, or TouchOTP's data was deleted in your iCloud settings. Your accounts here are kept. **Turn On** begins a new iCloud copy |
 | "Deleting the iCloud copy did not finish" | Part of it could not be erased. Nothing on this device changed. Choose **Delete the Rest** in Settings |
 | **Delete** is not available in Delete the iCloud Copy | Another device still uses iCloud. The page lists it. Turn iCloud off there, or **Remove** it, then **Check Again** |
