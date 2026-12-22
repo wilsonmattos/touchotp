@@ -37,14 +37,15 @@ private final class Shelf: @unchecked Sendable {
 private final class Lister: @unchecked Sendable {
     private let lock = NSLock()
     private var names: Set<String> = [], report: (@Sendable (Set<String>,Bool) -> Void)?, queue: DispatchQueue?
-    func list(_ now: Set<String>) {
-        let (queue,report) = lock.withLock { names = now; return (self.queue,self.report) }
-        queue?.sync { report?(now,true) }
+    private var whole = true
+    func list(_ now: Set<String>,complete: Bool = true) {
+        let (queue,report) = lock.withLock { names = now; whole = complete; return (self.queue,self.report) }
+        queue?.sync { report?(now,complete) }
     }
     var sight: CloudSight {
         CloudSight(signedIn:{ true },watch:{ queue,report in
-            let now = self.lock.withLock { self.queue = queue; self.report = report; return self.names }
-            report(now,true)
+            let (now,whole) = self.lock.withLock { self.queue = queue; self.report = report; return (self.names,self.whole) }
+            report(now,whole)
             return { self.lock.withLock { self.report = nil } }
         })
     }
@@ -52,13 +53,15 @@ private final class Lister: @unchecked Sendable {
 
 // One pretend iPhone: its own vault folder, its own settings, and the shared iCloud folder and Keychain.
 @MainActor private final class Phone {
-    let name: String, folder: URL, key = SymmetricKey(size:.bits256), lister = Lister(), cloud: PhoneCloud
+    let name: String, folder: URL, key = SymmetricKey(size:.bits256), lister = Lister(), cloud: PhoneCloud, keys: CloudKeys
+    func forget(_ setting: String) { settings[setting] = nil }
     private(set) var vault: PhoneVault!
     private var settings: [String:Any] = [:]
     init(_ name: String,_ shelf: Shelf) throws {
         self.name = name
         folder = try scratchFolder().appendingPathComponent(name,isDirectory:true)
-        cloud = PhoneCloud(keys:shelf.view(name),sight:lister.sight,pace:0.005,limit:0.3)
+        keys = shelf.view(name)
+        cloud = PhoneCloud(keys:keys,sight:lister.sight,pace:0.005,limit:0.3)
     }
     var file: URL { folder.appendingPathComponent("vault.v1") }
     // Every step runs with this phone's own settings, as on its own device.
@@ -146,6 +149,33 @@ private func opens(_ url: URL,_ password: String) -> [String]? {
 @MainActor private func earlierCopy(_ phone: Phone) throws {
     let state = try phone.state()!, body = try phone.saved().shared!
     try Cloud.folder.keepDaily(try Backup.sealShared(body,key:SymmetricKey(data:state.key!),salt:state.salt),state.device,day:"2026-12-01")
+}
+
+// One device whose Recovery Key K0 (oldPassword) was changed to K1. iCloud Keychain has both, K0 first. Returns K1.
+@MainActor private func changed(_ phone: Phone) async throws -> String {
+    try await phone.open(); try await phone.add("Harbor"); try await phone.connect(oldState())
+    let made = try await phone.act { try await phone.vault.changeKey() }
+    await phone.act { await phone.vault.finishSending() }
+    try expect(FileManager.default.fileExists(atPath:Cloud.folder.note(oldSalt).path),"no note names K1, so this proves nothing")
+    return made
+}
+// What Connect says in the end: each look at the clock is a second later, so minutes pass at once.
+@MainActor private func settledFinding(_ phone: Phone) async -> CloudFinding? {
+    let clock = Ticks(), cloud = PhoneCloud(keys:phone.keys,sight:phone.lister.sight,clock:{ clock.next() },pace:0.001,limit:0.3)
+    let reader = Task { () -> CloudFinding? in
+        var last: CloudFinding?
+        for await each in cloud.search() { last = each }
+        return last
+    }
+    for _ in 0..<2000 where clock.count < 300 { try? await Task.sleep(for:.milliseconds(5)) }
+    reader.cancel()
+    return await reader.value
+}
+private final class Ticks: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func next() -> TimeInterval { lock.withLock { n += 1; return TimeInterval(n) } }
+    var count: Int { lock.withLock { n } }
 }
 
 enum CloudToolsTests { @MainActor static func run() async {
@@ -336,6 +366,45 @@ enum CloudToolsTests { @MainActor static func run() async {
         try expect(opens(try phone.own(),made) == ["Maple"],"the next Start Over did not work")
     }
 
+    await test("T-574 a Start Over that cannot put everything back says where the files are and what to do, and the device files go back last") {
+        for how in ["a file does not move","the new key is not taken","a lock"] {
+            let folder = try fresh(), files = FileManager.default
+            let shelf = Shelf(), old = try Phone("Old",shelf), phone = try Phone("New",shelf)
+            try await old.open(); try await old.add("Harbor"); try await old.connect(oldState()); try earlierCopy(old)
+            try files.createDirectory(at:Cloud.folder.keys,withIntermediateDirectories:true)
+            try Data("a note".utf8).write(to:Cloud.folder.keys.appendingPathComponent("00"))
+            let cloud = LockingCloud(phone.cloud)
+            try await phone.open(via:cloud); try await phone.add("Maple")
+            shelf.freeze("New",to:[])
+            let model = AppModel(Services(vault:OneVault(phone.vault),cloud:cloud))
+            await model.start(); await model.unlock()
+            for _ in 0..<400 where !model.isOpen || model.refreshing { try await Task.sleep(for:.milliseconds(5)) }
+            let own = try old.own(), name = own.lastPathComponent, first = try Data(contentsOf:own)
+            // The file of the old device comes to the top again meanwhile, so the older one cannot go back.
+            let again = { try! Data("came meanwhile".utf8).write(to:own) }
+            defer { Cloud.movedAside = nil; Cloud.movedBack = nil; try? files.setAttributes([.immutable:false],ofItemAtPath:Cloud.folder.history.path) }
+            var back: [String] = []
+            Cloud.movedBack = { back.append($0) }
+            switch how {
+            case "a file does not move":
+                try files.setAttributes([.immutable:true],ofItemAtPath:Cloud.folder.history.path)
+                Cloud.movedAside = { if $0 == name { again() } }
+            case "a lock": cloud.lockWhenOver = { again(); model.lock() }
+            default: cloud.lockWhenOver = { again(); try! files.setAttributes([.posixPermissions:0o500],ofItemAtPath:phone.folder.path) }
+            }
+            var said = ""
+            do { _ = try await phone.act { try await model.startOverInCloud() } } catch { said = model.reason(error) ?? "" }
+            try? files.setAttributes([.posixPermissions:0o700],ofItemAtPath:phone.folder.path)
+            let left = try files.contentsOfDirectory(atPath:folder.path).filter { $0.hasPrefix("Not Put Back ") }
+            try expect(left.count == 1 && (try Data(contentsOf:folder.appendingPathComponent(left[0]+"/"+name))) == first,"\(how): nothing stayed, so this proves nothing: \(left)")
+            try expect(said.hasSuffix(CloudText.notPutBack(left[0])) && said.contains(left[0]),"\(how): said '\(said)'")
+            try expect(how == "a lock" ? said == CloudText.notPutBack(left[0]) : said.count > CloudText.notPutBack(left[0]).count,"\(how): the reason is lost, or one is made up: '\(said)'")
+            try expect(back.last == name && Set(back) == (how == "a file does not move" ? [name] : [name,"History","Keys"]),"\(how): went back in this order: \(back)")
+        }
+        // Everything went back: the reason alone.
+        try expect(Cloud.undone(Problem("No."),left:nil).localizedDescription == "No.","something is added")
+    }
+
     // The app ended in the middle of the moves: nothing runs that could put them back.
     await test("T-571 after an end in the middle of a Start Over it is offered again, and doing it again finishes it") {
         let folder = try fresh()
@@ -366,6 +435,200 @@ enum CloudToolsTests { @MainActor static func run() async {
         try await phone.open()
         for each in [phone,old,late] { await each.refresh() }
         for each in [phone,old,late] { try expect(await each.sites() == ["Harbor","Juniper","Maple"],"\(each.name): \(await each.sites())") }
+    }
+
+    // K0 was changed to K1, and a Start Over made K2.
+    await test("T-576 with no device file at the top a Recovery Key that was replaced is never chosen: a Start Over that ended early, its new file on the way, files removed by hand") {
+        for how in ["ended early","the new file is on its way","removed by hand"] {
+            _ = try fresh()
+            let shelf = Shelf(), a = try Phone("A",shelf), x = try Phone("X",shelf), new = try Phone("New",shelf)
+            let k1 = try await changed(a)
+            var k2: String?
+            switch how {
+            case "ended early": try Cloud.setAsideAll()
+            case "removed by hand": try FileManager.default.removeItem(at:a.own())
+            default:
+                try await x.open(); try await x.add("Maple"); shelf.freeze("X",to:[])
+                let (model,_) = try await app(x)
+                k2 = try await x.act { try await model.startOverInCloud() }
+                await x.act { await x.vault.finishSending() }
+                try FileManager.default.moveItem(at:x.own(),to:try scratchFolder().appendingPathComponent("later"))
+            }
+            try expect(shelf.keys.first?.password == oldPassword && shelf.keys.contains { $0.password == k1 },"this proves nothing: \(shelf.keys.count) keys")
+            try expect(Cloud.folder.files().isEmpty,"a device file is at the top, so this proves nothing")
+            let got = try? await new.act { try await new.cloud.join(password:nil) }
+            try expect(got == nil,"\(how): Connect took \(got?.password == oldPassword ? "K0, which was changed" : got?.password == k1 ? "K1" : "K2, which no file proves")")
+            let finding = await settledFinding(new)
+            try expect(finding == (how == "ended early" ? .nothing : .needsPassword(1)),"\(how): the page says \(String(describing:finding))")
+            // Typed, a replaced key is refused with plain words, and the newest one connects.
+            for (name,old) in how == "removed by hand" ? [("K0",oldPassword)] : [("K0",oldPassword),("K1",k1)] {
+                var said = ""
+                do { _ = try await new.act { try await new.cloud.join(password:old) } } catch { said = error.localizedDescription }
+                try expect(said == CloudText.replaced,"\(how): \(name), typed: \(said.isEmpty ? "connected" : said)")
+            }
+            if let good = k2 ?? (how == "removed by hand" ? k1 : nil) {
+                let typed = try await new.act { try await new.cloud.join(password:good) }
+                try expect(typed.password == good,"\(how): the newest key is refused")
+            } else {
+                // Turn On begins a new copy with a new key, and iCloud Keychain gets it beside the old ones.
+                let clock = Ticks(), cloud = PhoneCloud(keys:new.keys,sight:new.lister.sight,clock:{ clock.next() },pace:0.001,limit:0.3)
+                let page = Task { for await _ in cloud.search() {} }         // the page keeps looking
+                defer { page.cancel() }
+                try await new.open(via:cloud); try await new.add("Willow")
+                let model = AppModel(Services(vault:OneVault(new.vault),cloud:cloud))
+                await model.start(); await model.unlock()
+                for _ in 0..<2000 where !model.isOpen || model.refreshing || clock.count < 100 { try await Task.sleep(for:.milliseconds(5)) }
+                try await new.act { try await model.startNewBackup(); await new.vault.finishSending() }
+                let made = try new.state()!.password
+                try expect(![oldPassword,k1].contains(made) && shelf.keys.contains { $0.password == made } && opens(try new.own(),made) == ["Willow"],"Turn On did not begin a new copy")
+                let next = try Phone("Next",shelf), joined = try await next.act { try await next.cloud.join(password:nil) }
+                try expect(joined.password == made,"the next device does not connect to the new copy")
+            }
+        }
+    }
+    await test("T-576 a device file at the top that only a replaced key opens connects nobody, and Start Over is offered") {
+        _ = try fresh()
+        let shelf = Shelf(), a = try Phone("A",shelf), new = try Phone("New",shelf)
+        _ = try await changed(a)
+        try Cloud.setAsideAll()
+        // A device that was offline since before the change writes its file with K0.
+        let cedar = [demoAccount("Cedar")], late = VaultBody(accounts:cedar,sync:Sync.record(cedar,over:[],in:oldState()))
+        try Backup.sealShared(late.shared!,key:SymmetricKey(data:oldKey),salt:oldSalt).write(to:Cloud.folder.file(late.sync!.device))
+        let got = try? await new.act { try await new.cloud.join(password:nil) }
+        try expect(got == nil,"Connect took \(got?.password == oldPassword ? "K0" : "another key")")
+        let finding = await settledFinding(new)
+        try expect(finding == .needsPassword(1),"the page says \(String(describing:finding))")
+        var said = ""
+        do { _ = try await new.act { try await new.cloud.join(password:oldPassword) } } catch { said = error.localizedDescription }
+        try expect(said == CloudText.replaced,"K0, typed: \(said.isEmpty ? "connected" : said)")
+    }
+    await test("T-576 a connected device that still has K0 after a Start Over stops and asks, and no other device is asked to take K0") {
+        _ = try fresh()
+        let shelf = Shelf(), a = try Phone("A",shelf), c = try Phone("C",shelf), x = try Phone("X",shelf)
+        // C is connected with K0 and has no file in iCloud, so nothing of it is set aside.
+        try await c.open(); try await c.add("Juniper"); try await c.connect(oldState())
+        try FileManager.default.removeItem(at:c.own()); c.forget("cloudLast")
+        _ = try await changed(a)
+        try await x.open(); try await x.add("Maple"); shelf.freeze("X",to:[])
+        try await x.connect(try await x.act { try await x.cloud.startOver() })
+        let k2 = try x.state()!
+        await x.act { await x.cloud.shareChanged(k2) }
+        shelf.freeze("C",to:[oldSalt])
+        await c.refresh()
+        let status = await c.status(), file = try c.own()
+        try expect(!FileManager.default.fileExists(atPath:file.path),"C went on with K0 and wrote a file with it")
+        try expect(status.asks == "over" && status.problem == CloudText.startedOver,"C is not asked for the new key: \(status)")
+        let kept = await c.sites(); try expect(kept == ["Juniper"],"C lost an account")
+        // The same device with 2.7.6 writes that file. X must not be led to K0.
+        try Backup.sealShared(try c.saved().shared!,key:SymmetricKey(data:oldKey),salt:oldSalt).write(to:file)
+        await x.refresh(); shelf.thaw("X")
+        let seen = await x.status()
+        try expect(seen.strangers == 0 && seen.stillOld == 1 && seen.problem == CloudText.stillOld,"X is asked to reconnect: \(seen)")
+        let got = try? await x.act { try await x.cloud.join(password:nil) }
+        try expect(got?.password != oldPassword,"X took K0")
+        // C enters the new key, and both come together.
+        try await c.connect(try await c.act { try await c.cloud.join(password:k2.password) })
+        for each in [c,x,c] { await each.refresh() }
+        let (one,two) = (await c.sites(),await x.sites())
+        try expect(one == ["Juniper","Maple"] && two == one,"not together: \(one) \(two)")
+    }
+    await test("T-576 a changed key whose successor nobody has seen still connects, and stops once the new one is known") {
+        _ = try fresh()
+        let shelf = Shelf(), a = try Phone("A",shelf), b = try Phone("B",shelf), new = try Phone("New",shelf)
+        for (phone,site) in [(a,"Harbor"),(b,"Juniper")] { try await phone.open(); try await phone.add(site); try await phone.connect(oldState()) }
+        func join(_ typed: String?) async -> String? { try? await new.act { try await new.cloud.join(password:typed) }.password }
+        // A wrote its note and was lost before anything else: K1 is nowhere.
+        let k1 = "NEWA2-NEWB3-NEWC4-NEWD5-NEWE6-NEWF7", s1 = Sync.newSalt()
+        try FileManager.default.createDirectory(at:Cloud.folder.keys,withIntermediateDirectories:true)
+        try KeyNote.seal(next:s1,key:SymmetricKey(data:oldKey),salt:oldSalt).write(to:Cloud.folder.note(oldSalt))
+        let first = await settledFinding(new), (taken,typed) = (await join(nil),await join(oldPassword))
+        try expect(first == .ready(2) && taken == oldPassword && typed == oldPassword,"the good key is refused: \(String(describing:first)), \(taken ?? "none"), typed \(typed ?? "none")")
+        // K1 arrives after all, first in iCloud Keychain, then with a file.
+        _ = shelf.view("A").shareChanged(SyncState(password:k1,salt:s1))
+        let early = await join(nil), (then,given) = (await settledFinding(new),await join(k1))
+        try expect(early == nil,"connected with \(early == oldPassword ? "K0" : "K1") before K1 has a file")
+        try expect(then == .needsPassword(1) && given == k1,"the page says \(String(describing:then)), and K1, typed, gives \(given ?? "nothing")")
+        await b.refresh(); await b.act { await b.vault.finishSending() }
+        try expect(try b.state()!.password == k1,"B did not follow the note")
+        let last = await join(nil)
+        try expect(last == k1,"K1 does not connect once a file has it")
+    }
+    await test("T-576 nothing is chosen from iCloud Keychain before iCloud's list is complete, or while a set-aside file is on its way") {
+        let folder = try fresh()
+        let shelf = Shelf(), a = try Phone("A",shelf), new = try Phone("New",shelf)
+        let k1 = try await changed(a)
+        func join() async -> String? { try? await new.act { try await new.cloud.join(password:nil) }.password }
+        // Nothing of iCloud is on this new device yet, and iCloud Keychain has brought only the first key.
+        Cloud.scratch = try scratchFolder()
+        shelf.freeze("New",to:[oldSalt])
+        new.lister.list([],complete:false)
+        let early = await join()
+        try expect(early == nil,"connected with \(early == oldPassword ? "K0" : "K1") before the list was complete")
+        let finding = await settledFinding(new)
+        try expect(finding == .looking,"the page says \(String(describing:finding)) before the list was complete")
+        shelf.thaw("New")
+        // The list names a set-aside device file that is not here.
+        Cloud.scratch = folder
+        new.lister.list(["Set Aside 2026-12-01 10.00.00/TouchOTP-1A2B3C4D.touchotp"])
+        let waits = await join()
+        try expect(waits == nil,"chose a key while a set-aside file was on its way")
+        // It never comes: the page asks for the key, which still connects when it is typed.
+        let asked = await settledFinding(new), typed = try? await new.act { try await new.cloud.join(password:k1) }
+        try expect(asked == .needsPassword(1) && typed?.password == k1,"after a long wait the page says \(String(describing:asked)), and the typed key gives \(typed == nil ? "nothing" : "a connection")")
+        // The same for a note that iCloud names and has not brought: the key at the top may be the one it is about.
+        new.lister.list(["Set Aside 2026-12-01 10.00.00/Keys/"+SyncFolder.noteName(try a.state()!.salt)])
+        let unread = await join()
+        try expect(unread == nil,"chose a key while a note about it was on its way")
+        new.lister.list([])
+        let last = await join()
+        try expect(last == k1,"the current key does not connect")
+    }
+    await test("T-576 after a Start Over that could not put everything back, Start Over is offered again and no old key connects, and a device follows a note that stayed in that folder") {
+        let folder = try fresh(), files = FileManager.default
+        let shelf = Shelf(), a = try Phone("A",shelf), b = try Phone("B",shelf), new = try Phone("New",shelf)
+        try await b.open(); try await b.add("Juniper"); try await b.connect(oldState())
+        let k1 = try await changed(a)
+        let left = folder.appendingPathComponent(SyncFolder.leftPrefix+"2026-12-22 10.00.00")
+        try files.createDirectory(at:left,withIntermediateDirectories:false)
+        try files.moveItem(at:Cloud.folder.keys,to:left.appendingPathComponent("Keys"))
+        await b.refresh(); await b.act { await b.vault.finishSending() }
+        try expect(try b.state()!.password == k1,"B did not follow the note")
+        // Every device file stayed there too, and this device has only K0.
+        for each in Cloud.folder.files() { try files.moveItem(at:each,to:left.appendingPathComponent(each.lastPathComponent)) }
+        shelf.freeze("New",to:[oldSalt])
+        let got = try? await new.act { try await new.cloud.join(password:nil) }, finding = await settledFinding(new)
+        try expect(got == nil && finding == .needsPassword(1),"connected with \(got?.password == oldPassword ? "K0" : "nothing"), and the page says \(String(describing:finding))")
+        var said = ""
+        do { _ = try await new.act { try await new.cloud.join(password:oldPassword) } } catch { said = error.localizedDescription }
+        try expect(said == CloudText.replaced,"K0, typed: \(said.isEmpty ? "connected" : said)")
+        let state = try await new.act { try await new.cloud.startOver() }
+        try expect(![oldPassword,k1].contains(state.password),"Start Over gave an old key")
+    }
+    await test("T-576 two devices that changed the key at the same moment, and then a Start Over that ended early: they end on one key") {
+        _ = try fresh()
+        let shelf = Shelf(), a = try Phone("A",shelf), b = try Phone("B",shelf), new = try Phone("New",shelf)
+        for (phone,site) in [(a,"Harbor"),(b,"Juniper")] { try await phone.open(); try await phone.add(site); try await phone.connect(oldState()) }
+        for each in [a,b,a] { await each.refresh() }
+        shelf.freeze("A"); shelf.freeze("B")
+        let k1 = try await a.act { try await a.vault.changeKey() }, k1b = try await b.act { try await b.vault.changeKey() }
+        for each in [a,b] { await each.act { await each.vault.finishSending() } }
+        shelf.thaw("A"); shelf.thaw("B")
+        for each in [a,b,a,b] { await each.refresh() }
+        let won = try a.state()!.password
+        try expect(try b.state()!.password == won && [k1,k1b].contains(won),"two keys before the Start Over, so this proves nothing")
+        try Cloud.setAsideAll()
+        for each in [a,b] { await each.refresh(); let asks = await each.status().asks; try expect(asks == "over","\(each.name) does not stop") }
+        // The key that lost has no note and no file. It is not chosen, and typing it is still possible.
+        let lost = won == k1 ? k1b : k1, got = try? await new.act { try await new.cloud.join(password:nil) }
+        try expect(got == nil,"chose \(got?.password == lost ? "the key that lost" : "a replaced key")")
+        try await new.open(); try await new.add("Maple")
+        try await new.connect(try await new.act { try await new.cloud.join(password:lost) })
+        for each in [a,b] { try await each.connect(try await each.act { try await each.cloud.join(password:lost) }) }
+        for each in [new,a,b,new,a,b] { await each.refresh() }
+        for each in [new,a,b] {
+            let sites = await each.sites()
+            try expect(try each.state()!.password == lost && sites == ["Harbor","Juniper","Maple"],"\(each.name): \(sites)")
+        }
     }
 
     await test("T-464 after Start Over the new key is shown, this device's accounts are the new iCloud copy, and a device with the old key stops and asks") {
@@ -435,7 +698,7 @@ enum CloudToolsTests { @MainActor static func run() async {
         try Cloud.folder.keepDaily(Data("noise".utf8),odd.device)
         let third = await a.act { await a.vault.eraseCheck() }
         try expect(third.devices.map(\.short) == [String(odd.device.uuidString.prefix(8))],"a file of another key does not count: \(third)")
-        let fourth = try await a.act { try await a.vault.removeDevice(third.devices[0]) }
+        let fourth = try await a.act { try await a.vault.removeDevice(third.devices[0]); return await a.vault.eraseCheck() }
         try expect(fourth.mayErase && !FileManager.default.fileExists(atPath:Cloud.folder.file(odd.device).path) && Cloud.folder.copies(odd.device).isEmpty,"Remove left something: \(fourth)")
         // Face ID first. A no changes nothing.
         let (model,vault) = try await app(a)
@@ -918,7 +1181,7 @@ private final class LockingCloud: CloudService, @unchecked Sendable {
     func eraseAll() async -> Erased { await inner.eraseAll() }
     var lockWhenOver: (@MainActor () -> Void)?          // locks right after everything was set aside
     func startOver() async throws -> SyncState { let state = try await inner.startOver(); await lockWhenOver?(); return state }
-    func undoStartOver() async { await inner.undoStartOver() }
+    func undoStartOver() async -> String? { await inner.undoStartOver() }
 }
 
 // The real iCloud of a test phone, whose first answer to settled waits until the test lets it go.

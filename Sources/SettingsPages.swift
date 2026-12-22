@@ -25,14 +25,16 @@ extension SettingsModel {
     private func lookStep() {
         lookTimer = nil
         guard Cloud.available else { finding = .driveOff; return }
-        if Cloud.prepare() {
+        let looked = Date().timeIntervalSince(lookingSince)
+        // After 90 seconds with a set-aside file still on its way, the page asks for the key instead of choosing one.
+        if Cloud.prepare(), looked >= 90 || !Cloud.early(looked) {
             do {
                 finding = try Cloud.finding()
                 if finding == .choose { typedKey = Sync.newPassword() }
             } catch { finding = .needsKey; problem = error.localizedDescription }
             return
         }
-        if Date().timeIntervalSince(lookingSince) >= 90 { finding = .slow; return }
+        if looked >= 90 { finding = .slow; return }
         let timer = Timer(timeInterval:0.3,repeats:false) { [weak self] _ in MainActor.assumeIsolated { if self?.page == .connect { self?.lookStep() } } }
         RunLoop.main.add(timer,forMode:.common)
         lookTimer = timer
@@ -51,6 +53,7 @@ extension SettingsModel {
             try self.vault(for:.turnOnCloud).startSync(state)
             // A key made here is offered at once, covered, until the person says it is saved.
             let made = found == .fresh || found == .choose
+            if made { CloudKey.shareChanged(state) }       // beside one that was replaced
             KeySaved.note(!made)
             self.page = made ? .recoveryKey(new:false) : nil
             try tellMoved(inside:true)

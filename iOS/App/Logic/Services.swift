@@ -31,6 +31,22 @@ protocol VaultGate: Sendable {
     func enter(_ password: String) async throws -> any VaultSession
 }
 
+// Allows one step to change something after Face ID or Touch ID said yes. Taken before the question, and ended by a lock.
+final class StepPass: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ended = false
+    var holds: Bool { lock.withLock { !ended } }
+    // Waits for a write that has begun in run, so it falls before the whole of it or after it, never in between.
+    func end() { lock.withLock { ended = true } }
+    // For a write away from the main thread. Nothing in it may wait for the main thread.
+    func run<T>(_ write: () throws -> T) throws -> T {
+        try lock.withLock {
+            guard !ended else { throw LockProblem.canceled }
+            return try write()
+        }
+    }
+}
+
 protocol VaultService: Sendable {
     // True when this phone has a vault. Never asks, never waits.
     var exists: Bool { get }
@@ -51,9 +67,9 @@ protocol VaultService: Sendable {
     // Opens with the PIN alone. Throws PinProblem, LockProblem or FaceChanged.
     func open(pin: String) async throws -> any VaultSession
     // Asks Face ID or Touch ID once more before the PIN is kept.
-    // `still`: whether the visit that asked is still open, looked at after Face ID and before anything is kept.
-    func setPin(_ pin: String,for session: any VaultSession,still: @escaping @MainActor @Sendable () -> Bool) async throws
-    func turnOffPin() async throws
+    // `pass`: of the step that asked. Once it has ended, nothing is kept or turned off.
+    func setPin(_ pin: String,for session: any VaultSession,while pass: StepPass) async throws
+    func turnOffPin(while pass: StepPass) async throws
     // Sharing (Sources/Sharing.swift): this device has its sharing keys, or can make them.
     var canShare: Bool { get }
 }
@@ -61,8 +77,8 @@ extension VaultService {
     var hasPin: Bool { false }
     func pinState() async -> PinState { .off }
     func open(pin: String) async throws -> any VaultSession { throw PinProblem.off }
-    func setPin(_ pin: String,for session: any VaultSession,still: @escaping @MainActor @Sendable () -> Bool) async throws { throw Problem("An Access PIN is not available here.") }
-    func turnOffPin() async throws {}
+    func setPin(_ pin: String,for session: any VaultSession,while pass: StepPass) async throws { throw Problem("An Access PIN is not available here.") }
+    func turnOffPin(while pass: StepPass) async throws {}
     var canShare: Bool { false }
 }
 
@@ -97,7 +113,7 @@ protocol VaultSession: Sendable {
     func backupPassword() async -> String?
     func changeKey() async throws -> String
     func eraseCheck() async -> EraseCheck
-    func removeDevice(_ device: CloudDevice) async throws -> EraseCheck
+    func removeDevice(_ device: CloudDevice) async throws
     func eraseCloud() async throws -> Erased
     func eraseRest() async throws -> Erased
     // The Devices and Daily Backups pages, see DataPages.swift
@@ -117,7 +133,7 @@ extension VaultSession {
     func changeKey() async throws -> String { throw Problem("iCloud is not available here.") }
     // Reads iCloud once more, then says what still needs the iCloud copy.
     func eraseCheck() async -> EraseCheck { EraseCheck(problem:"iCloud is not available here.") }
-    func removeDevice(_ device: CloudDevice) async throws -> EraseCheck { throw Problem("iCloud is not available here.") }
+    func removeDevice(_ device: CloudDevice) async throws { throw Problem("iCloud is not available here.") }
     // Checks again, turns iCloud off here as Turn Off does, then erases. Throws only before anything changed.
     func eraseCloud() async throws -> Erased { throw Problem("iCloud is not available here.") }
     // With iCloud off, after an erase that did not finish.
@@ -180,7 +196,7 @@ protocol CloudService: Sendable {
     func remove(_ device: CloudDevice) async throws
     func eraseAll() async -> Erased
     func startOver() async throws -> SyncState
-    func undoStartOver() async
+    func undoStartOver() async -> String?
     func devices(_ state: SyncState) async -> [CloudDevice]
     func copies(_ state: SyncState) async -> [DailyCopy]
     func accounts(in copy: DailyCopy,_ state: SyncState) async throws -> [Account]
@@ -204,8 +220,8 @@ extension CloudService {
     func eraseAll() async -> Erased { Erased(left:1) }
     // For somebody who lost the Recovery Key: what is in iCloud is set aside, and a new key is made.
     func startOver() async throws -> SyncState { throw Problem("iCloud is not available here.") }
-    // The new key was not taken, so what startOver set aside goes back. See Cloud.putBack.
-    func undoStartOver() async {}
+    // The new key was not taken, so what startOver set aside goes back. The folder that something stayed in, see Cloud.putBack.
+    func undoStartOver() async -> String? { nil }
     // The other devices in iCloud, with the names in their files. See Cloud.devices.
     func devices(_ state: SyncState) async -> [CloudDevice] { [] }
     func copies(_ state: SyncState) async -> [DailyCopy] { [] }

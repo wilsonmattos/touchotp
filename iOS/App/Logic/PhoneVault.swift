@@ -225,10 +225,9 @@ actor PhoneVault: VaultSession {
         guard let state = body.sync else { return EraseCheck(problem:CloudWords.off) }
         return await cloud.eraseCheck(state)
     }
-    func removeDevice(_ device: CloudDevice) async throws -> EraseCheck {
+    func removeDevice(_ device: CloudDevice) async throws {
         guard body.sync != nil else { throw Problem(CloudWords.off) }
         try await cloud.remove(device)
-        return await eraseCheck()
     }
     // Checks once more, leaves iCloud as Turn Off does, and only then erases. A refusal changes nothing. From then
     // on this vault is never touched, and an end at any moment leaves iCloud partly erased with the Recovery Key

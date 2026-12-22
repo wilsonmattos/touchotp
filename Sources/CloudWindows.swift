@@ -26,13 +26,13 @@ private struct WaitingView: View {
 }
 // Shows a small window while iCloud catches up. False if the user closed it.
 @MainActor func waitForCloud() throws -> Bool {
-    if Cloud.prepare() { return true }
+    if Cloud.prepare() && !Cloud.early(0) { return true }
     var done = false
+    let start = Date()
     let poll = Timer(timeInterval:0.3,repeats:true) { _ in
-        MainActor.assumeIsolated { if Cloud.prepare() { done = true; NSApp.stopModal() } }
+        MainActor.assumeIsolated { if Cloud.prepare() && !Cloud.early(Date().timeIntervalSince(start)) { done = true; NSApp.stopModal() } }
     }
     RunLoop.main.add(poll,forMode:.modalPanel)
-    let start = Date()
     runWindow(WaitingView(),NSSize(width:420,height:130),title:"iCloud",lifetime:90,secret:false,resizable:false) { event in
         if event.keyCode == 53 { NSApp.stopModal(); return nil }
         return event
@@ -59,7 +59,11 @@ extension Cloud {
     static func finding() throws -> CloudFinding {
         guard available else { return .driveOff }
         let empty = folder.files().isEmpty
-        if let found = sharedKey(), try empty || matches(found.password) { return .shared }
+        switch choose(CloudKey.all()).choice {
+        case .take(let found): if try empty || matches(found.password) { return .shared }
+        case .wait, .ask: return .needsKey      // after waiting long enough, see early
+        case .none, .replaced: break
+        }
         if empty { return CloudKey.supported ? .fresh : .choose }
         return .needsKey
     }
@@ -81,7 +85,14 @@ extension Cloud {
     }
     // The Recovery Key typed on this Mac, checked against the files in iCloud.
     static func typedState(_ typed: String) throws -> SyncState {
-        let password = typed.trimmed, match = try unlock(password)
+        let password = typed.trimmed
+        // No file proves this key yet, and the person says it is the one.
+        if folder.files().isEmpty, let known = choose(CloudKey.all()).good.first(where:{ $0.password == password }) {
+            var state = SyncState(password:password,salt:known.salt)
+            state.key = try Backup.derive(password,salt:known.salt).withUnsafeBytes { Data($0) }
+            return state
+        }
+        let match = try unlock(password)
         var state = SyncState(password:password,salt:match.salt)
         state.key = match.key
         return state
@@ -118,6 +129,7 @@ extension Cloud {
     }
     guard let ready = state else { return }
     try Session(create:true,reason:"turn on iCloud").startSync(ready)
+    if finding == .fresh || finding == .choose { CloudKey.shareChanged(ready) }        // beside one that was replaced
     // A key made here has not been saved anywhere yet. Settings says so until the person says it is.
     KeySaved.note(finding != .fresh && finding != .choose)
     try tellMoved(inside:true)

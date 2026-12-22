@@ -182,8 +182,11 @@ enum CloudTests { @MainActor static func run() async {
         let cloud = outside.phone()
         outside.list([],gathered:false)
         outside.key = CloudKey(password:macPassword,salt:salt)
-        let found = await first(cloud)
-        try expect(found == .ready(0),"said \(String(describing:found))")
+        // Not before iCloud's whole list: it may show that this key was replaced (T-576).
+        let found = await first(cloud), said = await message { _ = try await cloud.join(password:nil) }
+        try expect(found == .looking && said == CloudWords.slow,"said \(String(describing:found)) and \(said ?? "connected") before the list was complete")
+        outside.list([])
+        try await reaches(cloud,.ready(0))
         try expect(CloudFinding.ready(0).title != CloudFinding.ready(1).title && CloudFinding.ready(0).text != CloudFinding.ready(1).text,"says the accounts are here")
         let state = try await cloud.join(password:nil)
         try expect(state.password == macPassword && state.salt == salt && state.key == macKey,"not the Macs' password")
@@ -539,8 +542,7 @@ enum CloudTests { @MainActor static func run() async {
         await cloud.send(VaultBody(accounts:[demoAccount("Maple")],sync:ours))
         let split = await cloud.status()
         try expect(split.problem == CloudWords.split,"\(split)")
-        let found = await first(cloud)
-        try expect(found == .ready(0),"said \(String(describing:found))")
+        try await reaches(cloud,.ready(0))
         var next = try await cloud.join(password:nil)
         try expect(next.password == macPassword,"still our own password")
         next.device = ours.device

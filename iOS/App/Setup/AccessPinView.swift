@@ -136,6 +136,7 @@ struct AccessPinView: View {
                                   stay:"Keep It",.init(title:"Turn Off") { [model] in Task { await model.turnOffPin() } })
     }
     private func leave() {
+        model.endPinStep()
         if changing { changing = false; model.pin.problem = nil; return }
         model.pin.problem = nil
         close()

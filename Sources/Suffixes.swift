@@ -3,10 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // The Public Suffix List from https://publicsuffix.org/list/public_suffix_list.dat
-// VERSION: 2026-12-18_13-31-53_UTC
-// COMMIT: 12c041cdee5e0c1f58bbb79e9b5bb8866d556023
+// VERSION: 2026-12-22_12-08-17_UTC
+// COMMIT: c3fc87ac38bd6b421d5d767147f99f87e15e1fcc
 // Made by Design/suffixes.swift. Do not edit by hand. Comments are removed and names
-// are in A-label form. 10607 rules are text, 4 are kept as hashes (see the script).
+// are in A-label form. 10628 rules are text, 4 are kept as hashes (see the script).
 // This is the only file in TouchOTP under this license.
 
 let suffixRules = #"""
@@ -7938,6 +7938,7 @@ fn.amba.host
 go.amba.host
 withamp.app
 onamp.dev
+amp.pr
 opentunnel.xyz
 antagonist.cloud
 apigee.io
@@ -8167,6 +8168,7 @@ lpg.objectstorage.ch
 rma.objectstorage.ch
 cloudzyro.app
 wnext.app
+clusterz.app
 cnpy.gdn
 *.otap.co
 co.ca
@@ -8217,6 +8219,7 @@ dynamic-dns.info
 feste-ip.net
 knx-server.net
 static-access.net
+merka.space
 craft.me
 realm.cz
 hosting.agentlab.run
@@ -8653,6 +8656,7 @@ v6.navy
 dynv6.net
 v6.rocks
 e4.cz
+apps.arraylake.app
 easypanel.app
 easypanel.host
 *.ewp.live
@@ -8894,7 +8898,9 @@ freedesktop.org
 pvf.cc
 kz.ci
 xyz.ci
+nl0.net
 freemyip.com
+tz.kg
 freshasite.com
 *.frusky.de
 wien.funkfeuer.at
@@ -8949,6 +8955,7 @@ githubusercontent.com
 githubpreview.dev
 github.io
 gitlab.io
+gitmoap.page
 gitpage.si
 glideos.app
 nog.community
@@ -9152,6 +9159,7 @@ gen.ng
 ltd.ng
 ngo.ng
 plc.ng
+hostilo.page
 hstgr.cloud
 hostney.app
 hostney.cloud
@@ -9233,6 +9241,12 @@ iopsys.se
 *.dweb.link
 *.inbrowser.link
 ipifony.net
+preview.xmit.co
+xmit.dev
+madethis.site
+srv.us
+gh.srv.us
+gl.srv.us
 home64.de
 ipv64.de
 ipv64.net
@@ -9345,12 +9359,14 @@ keenetic.io
 keenetic.link
 keenetic.name
 keenetic.pro
+runkeg.dev
 ae.kg
 keymachine.de
 kiloapps.ai
 kiloapps.io
 kinghost.net
 uni5.net
+kleap.io
 kliv.site
 koobin.events
 webthings.io
@@ -9418,6 +9434,8 @@ loginline.services
 loginline.site
 lohmus.me
 *.loop32.app
+louped.dev
+louped.page
 lovable.app
 auth.lovable.app
 lovableproject.com
@@ -9473,6 +9491,7 @@ magicpatternsapp.com
 hb.cldmail.ru
 mailerpage.io
 subscribepage.io
+onmajoriso.com
 matlab.cloud
 modelscape.com
 mwcloudnonprod.com
@@ -9503,6 +9522,7 @@ atoms.world
 pub.atoms.world
 meteorapp.com
 eu.meteorapp.com
+meticulous-preview.app
 co.pl
 *.azurecontainer.io
 azure-api.net
@@ -9616,6 +9636,7 @@ routingthecloud.org
 same-app.com
 same-preview.com
 csx.cc
+miovisionusercontent.com
 miren.app
 miren.systems
 apps.mistral.run
@@ -9655,6 +9676,7 @@ x.mythic-beasts.com
 yali.mythic-beasts.com
 cust.retrosnub.co.uk
 ui.nabu.casa
+ndjp.net
 nanou.page
 kr.object.fin-ncloudstorage.com
 s3-website.kr.object.fin-ncloudstorage.com
@@ -9900,9 +9922,11 @@ is-local.org
 opensocial.site
 *.oaiusercontent.com
 opencraft.hosting
+co.cv
 16-b.it
 32-b.it
 64-b.it
+pride.moe
 orsites.com
 operaunite.com
 *.customer-oci.com
@@ -9932,15 +9956,10 @@ gotpantheon.com
 pantheonsite.io
 path.build
 *.paywhirl.com
-*.xmit.co
-xmit.dev
-madethis.site
-srv.us
-gh.srv.us
-gl.srv.us
 pdaspace.cz
 mypep.link
 pplx.app
+phronsandbox.com
 phronusercontent.com
 forgeblocks.com
 id.forgerock.io
@@ -10215,7 +10234,6 @@ schokokeks.net
 gov.scot
 service.gov.scot
 mygov.scot
-scrysec.com
 client.scrypted.io
 firewall-gateway.com
 firewall-gateway.de
@@ -10252,6 +10270,7 @@ com.fo
 wz.io
 wz.org
 mo-siemens.io
+simularbox.app
 siteleaf.net
 skyscribe.site
 sliplane.app
@@ -10325,6 +10344,7 @@ stackit.run
 stackit.zone
 sryze.cc
 indevs.in
+onstacks.site
 musician.io
 novecore.site
 staticrun.app
@@ -10448,6 +10468,7 @@ clan.rip
 lima-city.rocks
 webspace.rocks
 lima.zone
+furry.biz
 xwx.me
 *.transurl.be
 *.transurl.eu

@@ -192,8 +192,13 @@ enum TrashStep { case putBack(UUID), erase(Set<UUID>) }
 @MainActor @discardableResult func tellMoved(inside: Bool = false) throws -> Visit? {
     let items = Session.moved, one = items.count == 1
     guard let first = items.first else { return nil }
+    // A lock closes the question, which names an account. It then comes after the next visit.
+    VisitLock.enter()
+    defer { VisitLock.leave() }
     Session.moved = []
     let title = one ? "\(first.account.site) went to the Trash in TouchOTP" : "\(items.count) accounts went to the Trash in TouchOTP"
     let detail = "\(one ? "It" : "They") had been deleted from your accounts in iCloud. You can put \(one ? "it" : "them") back for 30 days."
-    return confirm(title,detail,"Open Trash",no:"Not Now") ? try trashWindow(leadsOn:!inside) : nil
+    let yes = confirm(title,detail,"Open Trash",no:"Not Now")
+    if VisitLock.locked { Session.moved = items; return nil }
+    return yes ? try trashWindow(leadsOn:!inside) : nil
 }

@@ -385,8 +385,10 @@ private struct RowWidth: PreferenceKey {
         guard let host = account.host, !loading else { return }
         loading = true
         issue = ""
-        Task { @MainActor in
+        // The website can take long. The page and its account do not wait for it.
+        Task { @MainActor [weak self] in
             let icon = await SiteIcon.fetch(host)
+            guard let self = self else { return }
             loading = false
             if let icon = icon { account.icon = icon } else { issue = "No icon found at \(host)." }
         }

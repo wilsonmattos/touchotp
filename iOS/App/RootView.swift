@@ -125,7 +125,7 @@ private struct Messages: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var still
     let front: Bool
     func body(content: Content) -> some View {
-        let notice = front ? model.notice : nil
+        let notice = front ? model.noticeInFront : nil
         content
             .overlay(alignment:.top) {
                 if front, let banner = model.banner {

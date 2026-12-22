@@ -187,6 +187,14 @@ On a real Mac, with demo accounts only.
 6. Choose **Send My Card**, close the share menu and leave the page open for 5 minutes. The page stays, and **Send Again** opens the share menu with a new file.
 7. With iCloud on, open **Settings → Recovery Key** and choose **Show Recovery Key**. While Touch ID asks, close Settings, then approve: nothing opens. Open Settings again: no key is shown.
 
+## Locks in 2.7.7
+
+On real devices, with demo accounts only. No step here uses Start Over or Change Recovery Key.
+
+1. iPhone, iCloud on: delete a demo account that an earlier day's backup has. Open **Settings → Daily Backups**, choose that day and the account, confirm, and lock the iPhone at once. The lock screen names no account. Unlock and open TouchOTP: the account is either back, whole, or still missing.
+2. Mac: choose **Import encrypted backup** from the shield and, with its window open, lock the screen (Control-Command-Q). Unlock: the window is gone, nothing was imported, and opening the vault asks for Touch ID. Do the same with **Export encrypted backup**: no file was written.
+3. iPhone: in **Settings → Access PIN**, set a PIN and lock the iPhone while Face ID asks. Unlock and open the page again: no PIN was set. With a PIN already set, do the same with **Change Access PIN**: the old PIN still works.
+
 ## iCloud key tools in 2.5
 
 Use a throwaway Apple Account with demo accounts only; these steps change or erase everything TouchOTP keeps in that iCloud.

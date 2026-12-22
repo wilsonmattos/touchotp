@@ -58,6 +58,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
     private var readers = 0, round = 0, stop: (() -> Void)?
     private var listed: Set<String> = [], gathered = false
     private var notes: Set<String> = []          // what iCloud's list names in Keys: key notes, and doubles of them
+    private var past: Set<String> = []           // and the same, with the device files, in the folders of a Start Over
     private var looked: TimeInterval = 0, last: TimeInterval?
     // What the last visit learned. File names only, never a password or a key.
     private var mine: String?
@@ -68,7 +69,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
     // Password and file pairs that were tried, so a wrong one costs its second only once.
     private var tried: [Data:Bool] = [:]
     // Change Recovery Key and Start Over, see Design/SYNC.md. Salts only, never a password.
-    private var aside: Set<Data> = []           // keys that a Start Over set aside
+    private var aside: Set<Data> = []           // keys that were replaced: set aside by a Start Over, or changed
     private var startedOver: String?            // the folder of this phone's own Start Over
     private var next: Data?                     // the key another device changed ours to, while it is not here
     private var holding: String?                // why this phone does not read or write in iCloud now
@@ -99,24 +100,31 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
     }
     // The files a password has to open. Our own proves nothing, and once some
     // refuse our password, only those matter: the others are connected already.
-    // A late file with a key that a Start Over set aside is never one to connect to.
+    // A late file with a key that was replaced is never one to connect to.
     private func wanted() -> [String] {
-        aside = Cloud.setAside().salts
+        aside = replaced()
         let all = everyone().filter { name in Cloud.salt(url(name)).map { !aside.contains($0) } ?? true }, closed = all.intersection(strangers)
         return (closed.isEmpty ? all.filter { $0 != mine } : closed).sorted()
     }
-    // The Recovery Key in iCloud Keychain that fits the files. After a change there can be several.
-    private func sharedKey(_ files: [String]) -> CloudKey? {
-        let salts = Set(files.compactMap { Cloud.salt(url($0)) }), every = keys.all().filter { !aside.contains($0.salt) }
-        return every.first { salts.contains($0.salt) } ?? every.first.flatMap { salts.isEmpty ? $0 : nil } ?? keys.load()
+    private func shared() -> [CloudKey] {
+        let all = keys.all()
+        return all.isEmpty ? keys.load().map { [$0] } ?? [] : all
     }
+    // The keys that were replaced, as far as this phone can tell: those a Start Over set aside, and those that a note says so of.
+    private func replaced() -> Set<Data> {
+        let shared = shared(), good = Set(Cloud.choose(shared,top:[],listed:past.union(notes)).good.map(\.salt))
+        return Cloud.setAside().salts.union(shared.map(\.salt).filter { !good.contains($0) })
+    }
+    // The Recovery Key in iCloud Keychain that connects this phone to these files, see Cloud.choose.
+    private func choose(_ files: [String]) -> (choice: Cloud.KeyChoice,good: [CloudKey]) { Cloud.choose(shared(),top:files.map(url),listed:past.union(notes)) }
     private func watch() {
         guard stop == nil, reachable else { return }
         round += 1
         let now = round
         stop = sight.watch(queue) { [weak self] names,done in
             guard let self = self, self.round == now else { return }
-            self.listed = names.filter { !$0.hasPrefix("Keys/") }
+            self.past = names.filter { $0.hasPrefix(SyncFolder.asidePrefix) || $0.hasPrefix(SyncFolder.leftPrefix) }
+            self.listed = names.filter { !$0.contains("/") }
             self.notes = names.filter { $0.hasPrefix("Keys/") }
             self.gathered = done
             if self.mine != nil { self.ask(names.filter { $0 != self.mine }) }      // here before the next unlock
@@ -127,7 +135,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
         stop()
         self.stop = nil
         round += 1
-        (listed,notes,gathered,looked,last) = ([],[],false,0,nil)
+        (listed,notes,past,gathered,looked,last) = ([],[],[],false,0,nil)
     }
     private func ask(_ names: some Sequence<String>) {
         for url in names.map(url) where sight.copy(url) != .newest { sight.fetch(url) }
@@ -142,13 +150,19 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
         let files = wanted()
         ask(files)
         var known = CloudKnown(files:files.count,waiting:files.filter { sight.copy(url($0)) == .missing }.count,gathered:gathered,looked:looked)
-        if let shared = sharedKey(files) {
+        known.aside = !past.isEmpty || !Cloud.folder.asideFolders().isEmpty
+        let key = choose(files).choice
+        // A set-aside file or a note is on its way: it may show that a key was replaced. After two minutes the page asks for the
+        // key, and never takes one by itself because the time is up.
+        if key == .wait { return !gathered ? .looking : looked < 120 ? .downloading(max(known.waiting,1)) : .needsPassword(max(files.count,1)) }
+        known.unsure = key == .ask
+        if case .take(let shared) = key {
             known.password = true
             known.opens = known.waiting == 0 && files.contains { opens($0,shared.password) }
             // When Face ID cannot be asked, Connect says why. That is another problem.
             known.sameFace = (try? faces.mayTake(shared.password)) ?? true
         }
-        // Only files whose key was set aside, and no new key: the app ended in the middle of a Start Over. The page that
+        // Only files whose key was replaced, and no new key: the app ended in the middle of a Start Over. The page that
         // asks for the key offers it again, and doing it again finishes it.
         let finding = cloudFinding(known), left = finding == .nothing ? everyone().count : 0
         return left > 0 ? .needsPassword(left) : finding
@@ -216,11 +230,20 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
     func join(password: String?) async throws -> SyncState {
         try await run { [self] in
             guard reachable else { throw Problem(CloudWords.off) }
-            let shared = sharedKey(wanted()), typed = password?.trimmed
+            watch()
+            defer { rest() }
+            let files = wanted(), (choice,good) = choose(files), typed = password?.trimmed
+            var shared: CloudKey?
+            if case .take(let key) = choice { shared = key }
+            // A typed one is the person's word for a key that no file proves yet, but never for one that was replaced.
+            if let typed { shared = good.first { samePassword(typed,$0.password) } ?? shared }
+            else if choice == .wait { throw Problem(CloudWords.downloading) }
+            else if shared != nil, files.isEmpty, !gathered { throw Problem(CloudWords.slow) }
             guard let secret = typed ?? shared?.password else { throw Problem(CloudWords.late) }
             if typed == nil { try untyped(secret) }
-            let files = wanted()
+            func old(_ password: String) throws -> Bool { try Cloud.wasReplaced(password,Cloud.past(self.shared(),listed:past.union(notes))) }
             guard !files.isEmpty else {
+                if let typed, !good.contains(where:{ samePassword(typed,$0.password) }), try old(madePassword(typed) ?? typed) { throw Problem(CloudText.replaced) }
                 // Before the files, only the password the other devices use is safe.
                 guard let shared = shared else { throw Problem(CloudWords.nothing) }
                 guard samePassword(secret,shared.password) else { throw Problem(CloudWords.wrong) }
@@ -233,8 +256,11 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
             guard let salt = found.salt, let key = found.key else {
                 ask(files)
                 if files.contains(where:{ sight.copy(url($0)) == .missing }) { throw Problem(CloudWords.downloading) }
+                if let typed, try old(madePassword(typed) ?? typed) { throw Problem(CloudText.replaced) }
                 throw Problem(typed == nil ? CloudWords.late : CloudWords.wrong)
             }
+            // A key that iCloud Keychain does not have, so only the file and its note tell.
+            if Cloud.replaced(salt,Cloud.past(self.shared(),listed:past.union(notes)),key:{ SymmetricKey(data:key) }) == true { throw Problem(CloudText.replaced) }
             if typed != nil { faces.typed(opened) }
             return SyncState(password:opened,salt:salt,key:key)
         }
@@ -258,7 +284,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
             let made = try await run { [self] () -> SyncState? in
                 let finding = look()
                 if finding == .off { throw Problem(CloudWords.off) }
-                guard everyone().isEmpty, keys.load() == nil else { throw Problem(CloudWords.taken) }
+                guard everyone().isEmpty, [.none,.replaced].contains(choose([]).choice) else { throw Problem(CloudWords.taken) }
                 guard finding == .nothing else { return nil }
                 let password = Sync.newPassword(), salt = Sync.newSalt()
                 return SyncState(password:password,salt:salt,key:try derive(password,salt))
@@ -288,15 +314,15 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
     // A different password in the Keychain, and no device that uses ours, means
     // that the other devices' files are only late.
     private func share(_ state: SyncState) {
-        split = !keys.share(state) && heard == 0 && !keys.all().contains { $0.password == state.password } && keys.load().map { $0.password != state.password } ?? false
+        split = !keys.share(state) && heard == 0 && !keys.all().contains { $0.password == state.password } && keys.load().map { $0.password != state.password && !aside.contains($0.salt) } ?? false
     }
 
     // MARK: Syncing
 
     func others(_ state: SyncState) async -> [SharedBody] {
         let end = clock()+limit
-        // Give a late file a few seconds. The accounts on this phone are already showing.
-        while await !run({ self.upToDate(state) }) && clock() < end { try? await Task.sleep(for:.seconds(min(pace,0.2))) }
+        // Give a late file a few seconds. The accounts on this phone are already showing. A lock waits for none.
+        while await !run({ self.upToDate(state) }) && clock() < end && !Task.isCancelled { try? await Task.sleep(for:.seconds(min(pace,0.2))) }
         return await run { [self] in
             guard reachable else {
                 if Cloud.enabled { Cloud.note(problem:CloudWords.off) }
@@ -306,9 +332,11 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
             let files = everyone().filter { $0 != mine }.sorted().filter { sight.copy(url($0)) != .missing }
             read = Dictionary(uniqueKeysWithValues:files.map { ($0,stamp($0)) })       // before reading: a newer one must show
             let found = open(files,state.password,salt:state.salt,key:state.key,earlier:state.earlier ?? [])
-            // A late file of a device whose key a Start Over set aside is no other password to reconnect with.
-            aside = Cloud.setAside().salts
-            let old = found.closed.filter { Cloud.salt(url($0)).map(aside.contains) ?? false }
+            // A late file of a device whose key was replaced is no other password to reconnect with. The note of a key that
+            // this phone does not have cannot be opened, but its name tells.
+            aside = replaced()
+            let noted = Set((Cloud.folder.asideFolders()+[Cloud.folder.url]).flatMap { (try? FileManager.default.contentsOfDirectory(atPath:$0.appendingPathComponent("Keys").path)) ?? [] })
+            let old = found.closed.filter { Cloud.salt(url($0)).map { aside.contains($0) || noted.contains(SyncFolder.noteName($0)) } ?? false }
             (strangers,stillOld) = (found.closed.subtracting(old),old.count)
             heard = found.bodies.count
             if Cloud.enabled { share(state) }       // tried again at each visit, as on the Mac
@@ -388,7 +416,7 @@ extension PhoneCloud {
     func copyGone(_ state: SyncState) async -> Bool {
         // Only after iCloud's whole list, which may still name files that were just erased.
         let end = clock()+limit
-        while await !run({ self.reachable && self.listedOnce() }) && clock() < end { try? await Task.sleep(for:.seconds(min(pace,0.2))) }
+        while await !run({ self.reachable && self.listedOnce() }) && clock() < end && !Task.isCancelled { try? await Task.sleep(for:.seconds(min(pace,0.2))) }
         return await run { [self] in reachable && Cloud.copyGone(listed:listed,complete:gathered) }
     }
     private func listedOnce() -> Bool { watch(); return gathered }
@@ -428,7 +456,7 @@ extension PhoneCloud {
     }
     func eraseCheck(_ state: SyncState) async -> EraseCheck {
         let end = clock()+limit
-        while await !run({ self.upToDate(state) }) && clock() < end { try? await Task.sleep(for:.seconds(min(pace,0.2))) }
+        while await !run({ self.upToDate(state) }) && clock() < end && !Task.isCancelled { try? await Task.sleep(for:.seconds(min(pace,0.2))) }
         return await run { [self] in
             guard reachable else { return EraseCheck(problem:CloudText.unreachable) }
             guard gathered else { return EraseCheck(problem:CloudWords.slow) }
@@ -465,10 +493,10 @@ extension PhoneCloud {
         }
         throw Problem(CloudText.downloading)
     }
-    func undoStartOver() async {
+    func undoStartOver() async -> String? {
         await run { [self] in
-            if let name = startedOver { Cloud.putBack(name) }
-            startedOver = nil
+            defer { startedOver = nil }
+            return startedOver.flatMap(Cloud.putBack)
         }
     }
 }
@@ -504,7 +532,7 @@ private final class CloudQuery: @unchecked Sendable {
         query.operationQueue = line
         query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
         // Device files, and the key notes in Keys with any doubles that iCloud made of them.
-        query.predicate = NSPredicate(format:"%K LIKE %@ OR %K LIKE %@ OR %K CONTAINS %@",NSMetadataItemFSNameKey,"TouchOTP-*",NSMetadataItemFSNameKey,".TouchOTP-*",NSMetadataItemPathKey,"/Documents/Keys/")
+        query.predicate = NSPredicate(format:"%K LIKE %@ OR %K LIKE %@ OR %K CONTAINS %@",NSMetadataItemFSNameKey,"TouchOTP-*",NSMetadataItemFSNameKey,".TouchOTP-*",NSMetadataItemPathKey,"/Keys/")
         for name in [Notification.Name.NSMetadataQueryDidFinishGathering,.NSMetadataQueryDidUpdate,.NSMetadataQueryGatheringProgress] {
             listeners.append(NotificationCenter.default.addObserver(forName:name,object:query,queue:nil) { [weak self] note in
                 guard let self = self else { return }
@@ -517,17 +545,22 @@ private final class CloudQuery: @unchecked Sendable {
     private func names() -> Set<String> {
         var found: Set<String> = []
         query.enumerateResults { item,_,_ in
-            // The search goes into History too. Only the top folder has device files.
+            // The search goes into History too, which has no device files.
             guard let url = (item as? NSMetadataItem)?.value(forAttribute:NSMetadataItemURLKey) as? URL else { return }
             let parent = url.deletingLastPathComponent()
-            if parent.lastPathComponent == "Keys", parent.deletingLastPathComponent().lastPathComponent == "Documents" {
+            // A folder of a Start Over, by its name in front of what is in it.
+            func from(_ folder: URL) -> String? {
+                let name = folder.lastPathComponent
+                return name == "Documents" ? "" : name.hasPrefix(SyncFolder.asidePrefix) || name.hasPrefix(SyncFolder.leftPrefix) ? name+"/" : nil
+            }
+            if parent.lastPathComponent == "Keys", let place = from(parent.deletingLastPathComponent()) {
                 var name = url.lastPathComponent[...]
                 if name.hasPrefix("."), name.hasSuffix(".icloud") { name = name.dropFirst().dropLast(7) }
-                if !name.hasPrefix(".") { found.insert("Keys/"+name) }
+                if !name.hasPrefix(".") { found.insert(place+"Keys/"+name) }
                 return
             }
-            guard parent.lastPathComponent == "Documents", let name = deviceFileName(url.lastPathComponent) else { return }
-            found.insert(name)
+            guard let place = from(parent), let name = deviceFileName(url.lastPathComponent) else { return }
+            found.insert(place+name)
         }
         return found
     }

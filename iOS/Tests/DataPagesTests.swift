@@ -62,6 +62,14 @@ private final class Lister: @unchecked Sendable {
             await vault.finishSending()
         }
     }
+    // A new visit that looks at iCloud through another service.
+    func visit(_ cloud: PhoneCloud) -> @Sendable () async throws -> PhoneVault {
+        let (file,key) = (file,key)
+        return { try await Task.detached {
+            let raw = try readLimited(file)
+            return try PhoneVault(file:file,envelope:JSONDecoder().decode(DeviceFile.self,from:raw),key:key,disk:raw,cloud:cloud)
+        }.value }
+    }
     func refresh() async { await act { _ = await vault.refresh(); await vault.finishSending() } }
     func saved() throws -> VaultBody { try DeviceVault.read(file,envelope:JSONDecoder().decode(DeviceFile.self,from:Data(contentsOf:file)),key:key) }
     func device() throws -> UUID { try saved().sync!.device }
@@ -96,6 +104,18 @@ private final class OneVault: VaultService, @unchecked Sendable {
 @MainActor private func settle(_ model: AppModel) async throws {
     try await Task.sleep(for:.milliseconds(20))         // the page reads in a task of its own
     for _ in 0..<400 where model.data.loading || model.data.working { try await Task.sleep(for:.milliseconds(5)) }
+}
+// Makes a new visit for every unlock and keeps none, as the app's own service does.
+private final class FreshVault: VaultService, @unchecked Sendable {
+    let make: @Sendable () async throws -> PhoneVault
+    private(set) weak var last: PhoneVault?
+    init(_ make: @escaping @Sendable () async throws -> PhoneVault) { self.make = make }
+    var exists: Bool { true }
+    var unlockName: String { "Face ID" }
+    func open(_ reason: String) async throws -> any VaultSession { let made = try await make(); last = made; return made }
+    func confirm(_ reason: String) async throws {}
+    func clearLockout() async throws {}
+    func setAside() async throws {}
 }
 private func fresh() throws {
     Cloud.scratch = try scratchFolder()
@@ -297,6 +317,50 @@ enum DataPagesTests { @MainActor static func run() async {
         // A lock forgets the page.
         model.lock()
         try expect(model.data.page == nil && model.data.missing.isEmpty && model.data.copies.isEmpty,"the page survived a lock")
+    }
+
+    await test("T-573 a lock lets go of the opened vault at once while iCloud is still being read, and what was saved is still sent") {
+        try fresh()
+        let a = try Phone("A")
+        try await a.ready(["Harbor"])
+        // iCloud never gives its whole list, and a look at it may take a minute.
+        let slow = PhoneCloud(keys:CloudKeys(load:{ nil },share:{ _ in true }),sight:CloudSight(signedIn:{ true },watch:{ _,_ in {} }),pace:0.005,limit:60)
+        let service = FreshVault(a.visit(slow)), model = AppModel(Services(vault:service,cloud:slow))
+        @MainActor func open() async throws {
+            await model.unlock()
+            for _ in 0..<2000 where !model.refreshing { try await Task.sleep(for:.milliseconds(5)) }
+            try expect(model.isOpen && model.refreshing && service.last != nil,"no look at iCloud is running, so this proves nothing")
+        }
+        @MainActor func gone(_ what: String) async throws {
+            for _ in 0..<2000 where service.last != nil { try await Task.sleep(for:.milliseconds(5)) }
+            try expect(service.last == nil,"\(what): the vault is still open 10 seconds after the lock")
+        }
+        try await a.act {
+            await model.start(); try await open()
+            model.lock()
+            try await gone("the look after an unlock")
+            try await open()
+            let check = Task { await model.eraseCheck() }
+            for _ in 0..<20 { await Task.yield() }
+            model.lock()
+            try await gone("Delete the iCloud Copy")
+            _ = await check.value
+            // Removing a device is finished also after a lock. Only the look after it ends.
+            let other = CloudDevice(file:"TouchOTP-1A2B3C4D.touchotp",changed:nil), file = Cloud.folder.url.appendingPathComponent(other.file)
+            try Data("a device".utf8).write(to:file)
+            try await open()
+            let removal = Task { _ = try? await model.removeDevice(other) }
+            for _ in 0..<2000 where FileManager.default.fileExists(atPath:file.path) { try await Task.sleep(for:.milliseconds(5)) }
+            model.lock()
+            try await gone("Remove a device")
+            await removal.value
+            try expect(!FileManager.default.fileExists(atPath:file.path),"the device was not removed")
+            try await open()
+            try await model.add(demoAccount("Juniper"))
+            model.lock()
+            try await gone("a new account")
+            try expect(try Backup.openShared(Data(contentsOf:a.own()),key:SymmetricKey(data:key)).accounts.map(\.site).sorted() == ["Harbor","Juniper"],"the new account never reached iCloud")
+        }
     }
 
     await test("T-438 bringing an account back from a daily backup asks Face ID first, and a no adds nothing") {

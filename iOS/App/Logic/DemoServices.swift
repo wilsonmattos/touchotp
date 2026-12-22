@@ -243,11 +243,11 @@ final class DemoVault: VaultService, @unchecked Sendable {
         _ = try pins.open(pin,header:Self.header)
         return visit()
     }
-    func setPin(_ pin: String,for session: any VaultSession,still: @escaping @MainActor @Sendable () -> Bool) async throws {
+    func setPin(_ pin: String,for session: any VaultSession,while pass: StepPass) async throws {
         try? await Task.sleep(for:.seconds(0.3))
-        try pins.set(pin,key:SymmetricKey(size:.bits256),header:Self.header)
+        try pass.run { try pins.set(pin,key:SymmetricKey(size:.bits256),header:Self.header) }
     }
-    func turnOffPin() async throws { try pins.turnOff() }
+    func turnOffPin(while pass: StepPass) async throws { try pass.run { try pins.turnOff() } }
 }
 
 private struct DemoGate: VaultGate {
@@ -504,10 +504,7 @@ extension DemoSession {
         store(changed)
         return await devices()
     }
-    func removeDevice(_ device: CloudDevice) async throws -> EraseCheck {
-        try await cloud.remove(device)
-        return EraseCheck()
-    }
+    func removeDevice(_ device: CloudDevice) async throws { try await cloud.remove(device) }
     func copies() async -> [DailyCopy] {
         guard let state = body.sync else { return [] }
         return await cloud.copies(state)

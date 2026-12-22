@@ -35,14 +35,60 @@ func refuses(_ message: String,_ body: () async throws -> Void) async throws {
     throw Failed(message:message)
 }
 
+// Fails the run when no test has finished for the given time. It has its own thread, so it also works while
+// the main actor is blocked. The lock guards what that thread shares with the tests.
+final class Watchdog: @unchecked Sendable {
+    static let shared = Watchdog()
+    private let lock = NSLock()
+    private var since = DispatchTime.now()
+    private var running: String?, last: String?
+    func began(_ name: String) {
+        lock.lock()
+        running = name
+        lock.unlock()
+    }
+    func finished() {
+        lock.lock()
+        last = running
+        running = nil
+        since = DispatchTime.now()
+        lock.unlock()
+    }
+    func start(minutes: Int) {
+        lock.lock()
+        since = DispatchTime.now()
+        lock.unlock()
+        Thread.detachNewThread { [self] in
+            let limit: DispatchTimeInterval = DispatchTimeInterval.seconds(minutes * 60)
+            while true {
+                Thread.sleep(forTimeInterval:1)
+                lock.lock()
+                let began: DispatchTime = since
+                let current: String? = running
+                let previous: String? = last
+                lock.unlock()
+                let due: DispatchTime = began + limit
+                if DispatchTime.now() < due { continue }
+                var test: String = "none had started"
+                if let name: String = current { test = "running: \(name)" }
+                else if let name: String = previous { test = "last finished: \(name)" }
+                print("FAILED no test finished in \(minutes) minutes,",test)
+                exit(1)
+            }
+        }
+    }
+}
+
 @MainActor enum Checks {
     static let wanted = CommandLine.arguments.dropFirst().first
     static var passed = 0, failed = 0
 }
 @MainActor func test(_ name: String,_ body: @MainActor () async throws -> Void) async {
     if let wanted = Checks.wanted, name != wanted, !name.hasPrefix(wanted+" ") { return }
+    Watchdog.shared.began(name)
     do { try await body(); Checks.passed += 1; print("ok    ",name) }
     catch { Checks.failed += 1; print("FAILED",name,"-",(error as? Failed)?.message ?? error.localizedDescription) }
+    Watchdog.shared.finished()
 }
 // A new empty folder inside this run's scratch home.
 func scratchFolder() throws -> URL {
