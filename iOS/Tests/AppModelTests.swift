@@ -610,13 +610,14 @@ enum AppModelTests { @MainActor static func run() async {
         m.copyCode(s.accounts[0])
         try expect(m.banner?.text == "Copied the code for Harbor","banner: \(m.banner?.text ?? "none")")
         try await Task.sleep(for:.seconds(1.5))
-        let second = ContinuousClock.now
+        let second: ContinuousClock.Instant = ContinuousClock.now
         m.copyCode(s.accounts[0])       // a second copy starts the time again
         // Times on purpose. The first mark and banner would end 0.5 s and 1 s from now, and the second mark stays 2 s.
         // Only a look taken inside those 2 s counts, so a slow Mac cannot fail this.
         while true {
-            let shown = m.banner != nil && m.copied != nil
-            if ContinuousClock.now - second >= .seconds(2) { break }
+            let shown: Bool = m.banner != nil && m.copied != nil
+            let passed: Duration = second.duration(to:ContinuousClock.now)
+            if passed >= Duration.seconds(2) { break }
             try expect(shown,"the first copy ended the second")
             try await Task.sleep(for:.milliseconds(20))
         }

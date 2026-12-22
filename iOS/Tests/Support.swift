@@ -42,16 +42,36 @@ final class Watchdog: @unchecked Sendable {
     private let lock = NSLock()
     private var since = DispatchTime.now()
     private var running: String?, last: String?
-    func began(_ name: String) { lock.withLock { running = name } }
-    func finished() { lock.withLock { (last,running,since) = (running,nil,DispatchTime.now()) } }
+    func began(_ name: String) {
+        lock.lock()
+        running = name
+        lock.unlock()
+    }
+    func finished() {
+        lock.lock()
+        last = running
+        running = nil
+        since = DispatchTime.now()
+        lock.unlock()
+    }
     func start(minutes: Int) {
-        lock.withLock { since = DispatchTime.now() }
+        lock.lock()
+        since = DispatchTime.now()
+        lock.unlock()
         Thread.detachNewThread { [self] in
+            let limit: DispatchTimeInterval = DispatchTimeInterval.seconds(minutes * 60)
             while true {
                 Thread.sleep(forTimeInterval:1)
-                let (due,running,last) = lock.withLock { (since + .seconds(minutes*60),running,last) }
+                lock.lock()
+                let began: DispatchTime = since
+                let current: String? = running
+                let previous: String? = last
+                lock.unlock()
+                let due: DispatchTime = began + limit
                 if DispatchTime.now() < due { continue }
-                let test = running.map { "running: "+$0 } ?? last.map { "last finished: "+$0 } ?? "none had started"
+                var test: String = "none had started"
+                if let name: String = current { test = "running: \(name)" }
+                else if let name: String = previous { test = "last finished: \(name)" }
                 print("FAILED no test finished in \(minutes) minutes,",test)
                 exit(1)
             }
