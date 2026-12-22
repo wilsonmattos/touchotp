@@ -3,7 +3,7 @@ import Foundation
 // The words of sharing on the Mac: the iPhone's (iOS/App/Logic/People.swift), with the Mac's own ways to click and scan.
 enum MacPeopleWords {
     static let unavailable = "Sharing is not available on this Mac. It needs TouchOTP as downloaded from GitHub."
-    static let note = "Share an account with someone in People. Only they can open it, and only for 5 minutes."
+    static let note = "Share an account with someone in People. Only they can open it, and only for 24 hours."
     static let nameNote = "People see this name when you show them your code or send them your card."
     static let addNote = "Together: show your code, or scan theirs. Apart: send your card, then read the 6 words to each other on a call."
     static let showNote = "Ask them to open TouchOTP on their iPhone, go to Settings, People, Add Person, then Scan Their Code, and hold it over this screen."
@@ -19,9 +19,9 @@ enum MacPeopleWords {
     static let labelNote = "Only you see this name. Change it so you know who it is."
     static func callsThemselves(_ person: Person) -> String? { person.cardName != person.name ? "Calls themselves: \(person.cardName)" : nil }
     static func shareNote(_ name: String) -> String {
-        "Send this file to \(name) any way you like. Only \(name) can open it, and only in the next 5 minutes. Then it is erased here."
+        "Send this file to \(name) any way you like. Only \(name) can open it, and only in the next 24 hours. The copy here is erased once it is sent, or after 5 minutes."
     }
-    static let pickNote = "Choose who gets this account. Only they can open what you send, and only for 5 minutes."
+    static let pickNote = "Choose who gets this account. Only they can open what you send, and only for 24 hours."
     static let nobody = "Nobody is in People yet. Add a person in Settings, People."
     static let receivedNote = "The code shows once you add it. The account is new in your list; nothing else changes."
     // The sender's line already says what they call themselves and their key (Sharing.swift): never a bare name here.
@@ -34,6 +34,14 @@ enum MacPeopleWords {
     static let sendAgainTitle = "Send Your Card Again"
     static let answersNote = "This card answers yours. The 6 words come from both cards, so one call checks both of you."
     static let sentBackNote = "Your card is on its way. When they open it, these 6 words are on their screen too. Add them only if every word is the same."
+    // Save as File…, in the share menu. A card opens at any time; a share only for its 24 hours, also from a saved file.
+    static let saveAsFile = "Save as File…"
+    static let saveCardNote = "Save your card, then send the file any way you like."
+    static let cardSaved = "Your card is saved as a file. Now send it to them."
+    static let savedBackNote = "When they open your card, these 6 words are on their screen too. Add them only if every word is the same."
+    static func saveShareNote(_ name: String) -> String {
+        "Send this file to \(name) any way you like. Only \(name) can open it, and only for 24 hours from now. After that you can delete it."
+    }
     static func updatedByShare(_ name: String) -> String { "\(name) sent a new card with this share. It updated them in People." }
     static let unreadableFile = "TouchOTP could not read this file. Nothing was changed."
 }

@@ -1,5 +1,6 @@
 import Foundation
 #if os(macOS)
+import AppKit
 import CryptoKit
 import CoreImage
 #else
@@ -1328,6 +1329,7 @@ func runTests() throws {
     try runTrashTests()
     try runSiteTests()
     try runSettingsTests()
+    try runSaveTests()
     print("PASS \(checks) checks")
 }
 
@@ -1418,6 +1420,107 @@ func runSettingsTests() throws {
         expect(ten.allSatisfy { !$0.reason.contains("\u{2014}") },"no em dash")
         expect(SettingsStep.allCases.filter(\.creates) == [.turnOnCloud,.startOver,.importFile],"only these may make a vault")
     }
+}
+
+// Save as File… in the Mac's share menu (SaveFile.swift), with a stand-in for the save panel: nothing opens.
+func runSaveTests() throws {
+    #if os(macOS)
+    try MainActor.assumeIsolated {
+        NSApplication.shared.setActivationPolicy(.prohibited)      // no Dock icon, never in front
+        let real = FileSave.ask, files = FileManager.default
+        let place = files.temporaryDirectory.appendingPathComponent("TouchOTP save test "+UUID().uuidString,isDirectory:true)
+        try files.createDirectory(at:place,withIntermediateDirectories:true)
+        defer { FileSave.ask = real; try? files.removeItem(at:place) }
+        // The panel that is open: what it was asked, its answer, and how often it was told to close.
+        final class Panel { var file: URL?; var note = ""; var answer: (@MainActor (URL?) -> Void)?; var closed = 0; var asked = 0 }
+        let panel = Panel()
+        FileSave.ask = { file,note,_,chosen in
+            (panel.file,panel.note,panel.answer) = (file,note,chosen)
+            panel.asked += 1
+            return { panel.closed += 1; chosen(nil) }       // as the real one: closing it answers "nothing"
+        }
+        let sealed = Data((0..<4000).map { UInt8(truncatingIfNeeded:$0 &* 31) })
+        func outbox(_ name: String = ShareRules.shareFileName) throws -> URL { try Outbox.keep(sealed,named:name) }
+        func there(_ url: URL) -> Bool { files.fileExists(atPath:url.path) }
+        @MainActor func save(_ file: URL) -> () -> [SendEnd] {
+            var ends: [SendEnd] = []
+            FileSave.start(file,note:"note",over:nil) { ends.append($0) }
+            return { ends }
+        }
+        try group("T-560 Save as File… writes the sealed file, byte for byte, where the person chose, and says what is true for a save") {
+            for name in [ShareRules.shareFileName,"Alex Morgan."+ShareRules.cardExtension] {
+                let file = try outbox(name), copy = place.appendingPathComponent(name), ends = save(file)
+                expect(panel.file?.lastPathComponent == name && panel.note == "note" && FileSave.choosing,"the panel gets the plain name of \(name)")
+                expect(ends().isEmpty,"nothing is reported while the panel is open")
+                panel.answer?(copy)
+                expect(ends() == [.saved] && !FileSave.choosing,"saved, once: \(ends())")
+                expect(try Data(contentsOf:copy) == sealed,"the same bytes")
+                Outbox.erase(file)
+                expect(!there(file) && there(copy),"the outbox copy goes, the saved one stays")
+                // Saved again over it: the panel asked first, so it is replaced.
+                try Data("older".utf8).write(to:copy)
+                let next = try outbox(name), again = save(next)
+                panel.answer?(copy)
+                expect(try again() == [.saved] && Data(contentsOf:copy) == sealed,"an existing file is replaced")
+                Outbox.erase(next)
+            }
+            let canceled = try outbox(), ends = save(canceled)
+            panel.answer?(nil)
+            expect(ends() == [.closed] && !FileSave.choosing,"Cancel is as closing the share menu without a choice")
+            // A save that fails says so, and leaves a file already there as it was.
+            let nowhere = save(canceled)
+            panel.answer?(place.appendingPathComponent("no such folder/"+ShareRules.shareFileName))
+            guard case .failed(let why)? = nowhere().first else { fatalError("FAILED a save into a missing folder: \(nowhere())") }
+            expect(why.hasPrefix("The file was not saved.") && nowhere().count == 1,"a plain message: \(why)")
+            let other = place.appendingPathComponent("Notes.txt"), wrong = save(canceled)
+            try Data("mine".utf8).write(to:other)
+            panel.answer?(other)
+            expect(try wrong() == [.failed("The file was not saved. Its name must end in .touchotp-share.")] && Data(contentsOf:other) == Data("mine".utf8),"never without the ending that opens it")
+            Outbox.erase(canceled)
+            // The words.
+            let share = MacPeopleWords.saveShareNote("Dana")
+            expect(ShareRules.life == 24*3600 && share.contains("Only Dana can open it, and only for 24 hours"),"a share says how long it opens: \(share)")
+            for words in [MacPeopleWords.saveCardNote,MacPeopleWords.cardSaved,MacPeopleWords.savedBackNote] { expect(!words.contains("hour") && !words.contains("minute"),"a card has no limit: \(words)") }
+            for words in [share,MacPeopleWords.saveAsFile,MacPeopleWords.saveCardNote,MacPeopleWords.cardSaved,MacPeopleWords.savedBackNote] { expect(!words.contains("\u{2014}"),"no em dash") }
+        }
+        try group("T-561 a save panel closes and writes nothing once the outbox file is erased or the screen goes away") {
+            // `ending`: one way the sending ends while the panel is open.
+            @MainActor func ends(_ what: String,_ ending: @MainActor (URL) -> Void) throws {
+                let file = try outbox(), copy = place.appendingPathComponent(UUID().uuidString+".touchotp-share"), said = save(file)
+                let (answer,closed) = (panel.answer,panel.closed)
+                ending(file)
+                expect(panel.closed == closed+1 && !FileSave.choosing,"\(what): the panel closes")
+                expect(said() == [.closed],"\(what): reported once, as closed: \(said())")
+                answer?(copy)
+                expect(!there(copy) && said() == [.closed],"\(what): a late answer writes nothing")
+                Outbox.erase(file)
+            }
+            try ends("the outbox file is erased") { Outbox.erase($0) }
+            try ends("Settings closes after another app came to the front") { Outbox.keepUntilSent($0); Outbox.dropKeptUntilSent() }
+            for moment in ScreenLock.workspace { try ends(moment.rawValue) { _ in NSWorkspace.shared.notificationCenter.post(name:moment,object:nil) } }
+            // Another app in front only: the file is kept for the panel, and the save still works.
+            let kept = try outbox(), copy = place.appendingPathComponent("kept.touchotp-share"), said = save(kept), closed = panel.closed
+            Outbox.keepUntilSent(kept)
+            expect(FileSave.choosing && panel.closed == closed,"another app in front leaves the panel open")
+            panel.answer?(copy)
+            expect(try said() == [.saved] && Data(contentsOf:copy) == sealed && Outbox.sendingOver(kept) && !there(kept),"saved, and then the outbox file goes")
+            // The menu was still open when the sending ended: no panel at all. A second one for the same file neither.
+            let asked = panel.asked, gone = save(kept)
+            expect(gone() == [.closed] && panel.asked == asked,"no panel for an erased file")
+            let file = try outbox(), first = save(file), second = save(file)
+            expect(second() == [.closed] && first().isEmpty && panel.asked == asked+1,"one panel for each file")
+            Outbox.erase(file)
+            // The screen went away during a vault visit that has not unwound yet.
+            let late = try outbox()
+            VisitLock.enter()
+            NSWorkspace.shared.notificationCenter.post(name:NSWorkspace.willSleepNotification,object:nil)
+            let locked = save(late)
+            VisitLock.leave()
+            expect(locked() == [.closed] && panel.asked == asked+1,"no panel opens after the lock")
+            Outbox.erase(late)
+        }
+    }
+    #endif
 }
 
 func runSiteTests() throws {
@@ -1631,5 +1734,6 @@ if let wanted = wanted {
     try runTrashTests()
     try runSiteTests()
     try runSettingsTests()
+    try runSaveTests()
     if checks == 0 { print("FAILED no check is called \(wanted)"); exit(1) }
 } else { try runTests() }

@@ -39,6 +39,7 @@ enum PeopleStep: Equatable {
     @Published private(set) var checkWords: [String] = []
     @Published private(set) var received: ReceivedShare?
     @Published private(set) var reply: Card?            // the owner's own card, made to answer `checking`
+    @Published private(set) var cardSaved = false       // the last card went into a file, so it is not on its way yet
     @Published private(set) var wordsFailed = false     // the words of this card could not be made: none are shown
     @Published private(set) var working = false
     @Published var problem: String?
@@ -46,7 +47,6 @@ enum PeopleStep: Equatable {
     private var then: PeopleStep?                       // where to go once the owner has chosen a name
     private var turn = 0                                // a step that finishes late finds the page moved on
     private(set) var session: Session
-    let anchor = Anchor()
     private weak var settings: SettingsModel?
     init(_ session: Session,settings: SettingsModel) {
         self.session = session
@@ -79,7 +79,7 @@ enum PeopleStep: Equatable {
         endCardFile()
         reply = nil
         // A scan still running belongs to the page that was left: the next page takes clicks at once.
-        (problem,note,renaming,wordsFailed,working) = (nil,nil,false,false,false)
+        (problem,note,renaming,cardSaved,wordsFailed,working) = (nil,nil,false,false,false,false)
         turn += 1
         // Without the owner's name there is no card: that comes first.
         if [.add,.showCode,.sendCard,.scan].contains(next), book.me == nil { (step,then,typed) = (.name,next,""); return }
@@ -156,15 +156,24 @@ enum PeopleStep: Equatable {
     // The share menu for a card file. When it is done, the file goes, also after its page went (Outbox.keepUntilSent).
     private func present(_ file: URL) {
         sending = file
-        SendOut.show(file,anchor.view) { [weak self] _ in
+        note = nil
+        SendOut.show(file,MacPeopleWords.saveCardNote,MenuAnchor.view(in:SettingsWindow.window)) { [weak self,weak settings] end in
             if self?.sending == file { self?.sending = nil }
+            switch end {
+            case .sent: self?.cardSaved = false
+            case .saved: self?.cardSaved = true; self?.note = MacPeopleWords.cardSaved
+            case .closed: break
+            // Over Settings, because the page may have gone (another app in front).
+            case .failed(let why): settings?.question = .message(title:"Your card was not saved",text:why)
+            }
             if Outbox.sendingOver(file) { return }
             if self?.cardFile == file { self?.endCardFile() }
         }
     }
     func endCardFile() {
-        if let file = cardFile { Outbox.erase(file) }
+        let file = cardFile
         cardFile = nil
+        if let file = file { Outbox.erase(file) }
     }
 
     // Scan Their Code: a code on this screen. A Mac screen can show a picture from anywhere, so it is checked with the
@@ -329,7 +338,6 @@ enum PeopleStep: Equatable {
             }
         }
         .disabled(people.working && people.step != .scan)
-        .background(AnchorView(anchor:people.anchor).frame(width:1,height:1))
     }
     @ViewBuilder private var said: some View {
         if let problem = people.problem { ProblemLabel(problem) }
@@ -448,7 +456,7 @@ enum PeopleStep: Equatable {
 
     private var check: some View {
         SettingsPage(title:"Check the 6 Words",
-                     text:people.reply != nil ? MacPeopleWords.sentBackNote : people.checking.flatMap(people.book.answered) != nil ? MacPeopleWords.answersNote : MacPeopleWords.wordsNote) {
+                     text:people.reply != nil ? (people.cardSaved ? MacPeopleWords.savedBackNote : MacPeopleWords.sentBackNote) : people.checking.flatMap(people.book.answered) != nil ? MacPeopleWords.answersNote : MacPeopleWords.wordsNote) {
             if let card = people.checking {
                 Text("The card of \(card.name)").font(.system(size:22,weight:.bold)).foregroundColor(Paper.ink).fixedSize(horizontal:false,vertical:true)
             }

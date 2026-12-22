@@ -21,6 +21,18 @@ enum ScreenLock {
     }
 }
 
+// The moments the screen goes away, for what is not part of a vault visit, or must end at once.
+@MainActor final class ScreenWatch: NSObject {
+    private let gone: @MainActor () -> Void
+    init(_ gone: @escaping @MainActor () -> Void) {
+        self.gone = gone
+        super.init()
+        ScreenLock.observe(self,#selector(went(_:)))
+    }
+    func stop() { ScreenLock.stopObserving(self) }
+    @objc func went(_ note: Notification) { MainActor.assumeIsolated { gone() } }
+}
+
 // A vault visit lasts from the Touch ID check until its last window closes. When the screen goes
 // away during one, every window of the visit closes and the visit's unlocked vault is dropped.
 // locked stays true until the whole visit has unwound, so nothing in it opens a window or asks

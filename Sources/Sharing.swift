@@ -24,8 +24,9 @@ import Security
 //     merged across the owner's devices, so a reply to a card made on the iPhone is known on the Mac too.
 //   - A share file (ShareFile): one account, sealed for every device of one person. Per device an ephemeral P-256 key,
 //     ECDH with the device's KeyAgreement key, HKDF-SHA256, and AES-GCM over one content key that all of them share. The
-//     header binds the version, the share ID, the sender's name, the time made and the deadline (made + 5 minutes), and
+//     header binds the version, the share ID, the sender's name, the time made and the deadline (made + 24 hours), and
 //     the sending device signs the whole file. It opens until the deadline, with 2 minutes of slack for clocks, once.
+//     A share from 2.7.4 or earlier has a deadline of 5 minutes, which is kept. Those versions refuse a longer one.
 //     Since 2.7.1 the sealed content also holds the sender's card, so only the receiver sees it; a file whose card is not
 //     signed by the device that signed the share is refused (.changed). 2.7.0 skips the card; a 2.7.0 share has none.
 //
@@ -69,7 +70,7 @@ import Security
 //                                         changes People (Sharing.open); a share never offers to add its sender, because
 //                                         the sender has no screen with the 6 words. Nothing is added by taking the share
 //   Sharing.take(received,into:,now:)     adds the account and remembers the share ID, so no device of the owner takes it twice
-//   ShareRules                            the 5 minutes, the slack, the file names and type identifiers
+//   ShareRules                            the 24 hours, the 5 minutes of the sender's copy, the slack, the file names and type identifiers
 //
 // Mutual adding, from a distance (ISA F23):
 //   1. Ann sends her card (Sharing.myCard, or the card inside a share). Her devices remember it.
@@ -78,7 +79,8 @@ import Security
 //   4. On one call both read the words; each confirms, and each calls Sharing.add(theOtherCard,proven:true).
 
 enum ShareRules {
-    static let life = 300                   // a share opens until 5 minutes after it was made
+    static let life = 86_400                // a share opens until 24 hours after it was made
+    static let copyKept = 300               // the sender's own copy of the file is erased after 5 minutes at the latest
     static let slack = 120                  // the clocks of two devices may differ by this much
     static let remembered = 30*86_400       // a share ID that was used is kept this long, also on a device with a slow clock
     static let iconLimit = 32_000           // a larger picture stays at home; the receiver fetches it again
@@ -473,7 +475,7 @@ struct ShareHead: Codable, Equatable, Sendable {
     var id: UUID
     var from: String            // the sender's own name
     var made: Int
-    var until: Int              // made + 5 minutes
+    var until: Int              // made + 24 hours. Up to 2.7.4: made + 5 minutes
     var signer: Data            // the sending device's Signing key
     var to: [Slot]
     // Binds the version, the share ID, the sender's name, the time made and the deadline into each sealed content key.
@@ -570,8 +572,9 @@ enum ShareFile {
     static func head(_ file: Data) throws -> (head: ShareHead,outer: (head: Data,box: Data)) {
         guard file.count <= ShareRules.fileLimit, file.starts(with:magic),
               let outer = try? JSONDecoder().decode(Outer.self,from:file.dropFirst(magic.count)) else { throw ShareRefusal.notShare }
+        // Any limit up to the 24 hours, such as the 5 minutes of 2.7.4 and earlier. Never none, and never a longer one.
         guard let head = try? JSONDecoder().decode(ShareHead.self,from:outer.head), head.version == 1,
-              ShareRules.sensible(head.made), ShareRules.sensible(head.until), head.until &- head.made == ShareRules.life,
+              ShareRules.sensible(head.made), ShareRules.sensible(head.until), (1...ShareRules.life).contains(head.until &- head.made),
               let key = try? P256.Signing.PublicKey(x963Representation:head.signer),
               let mark = try? P256.Signing.ECDSASignature(rawRepresentation:outer.sig),
               key.isValidSignature(mark,for:magic+outer.head+outer.box) else { throw ShareRefusal.changed }

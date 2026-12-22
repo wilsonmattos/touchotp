@@ -394,17 +394,6 @@ enum SettingsQuestion: Equatable {
     }
 }
 
-// The moments the screen goes away, for a window that is not part of a vault visit.
-@MainActor private final class ScreenWatch: NSObject {
-    private let gone: @MainActor () -> Void
-    init(_ gone: @escaping @MainActor () -> Void) {
-        self.gone = gone
-        super.init()
-        ScreenLock.observe(self,#selector(went(_:)))
-    }
-    @objc func went(_ note: Notification) { MainActor.assumeIsolated { gone() } }
-}
-
 @MainActor struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     var body: some View {
@@ -674,7 +663,7 @@ enum SettingsQuestion: Equatable {
     private static var use: Any?
     private static func idleTick() {
         guard let shown = window, shown.isVisible else { return }
-        if model?.working == true { lastUse = SettingsModel.uptime; return }
+        if model?.working == true || FileSave.choosing { lastUse = SettingsModel.uptime; return }
         if SettingsIdle.closes(lastUse:lastUse,now:SettingsModel.uptime,working:false,limit:idleLimit) { shown.close() }
     }
     static func show() {
