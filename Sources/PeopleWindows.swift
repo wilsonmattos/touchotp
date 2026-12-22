@@ -33,13 +33,13 @@ enum PeopleStep: Equatable {
     @Published private(set) var card: Card?             // the owner's card, for My Code and Send My Card
     @Published private(set) var code: CGImage?          // its QR code
     @Published private(set) var cardWords: [String] = []
-    @Published private(set) var cardFile: URL?          // the owner's card as a file, while the share menu has it
+    @Published private(set) var cardFile: URL?          // the owner's card as a file, while the share menu has it, 5 minutes at most
     private var sending: URL?                           // the card the share menu has now, until it says it is done
     @Published private(set) var checking: Card?         // a card that waits for the 6 words
     @Published private(set) var checkWords: [String] = []
     @Published private(set) var received: ReceivedShare?
     @Published private(set) var reply: Card?            // the owner's own card, made to answer `checking`
-    @Published private(set) var cardSaved = false       // the last card went into a file, so it is not on its way yet
+    @Published private(set) var cardSent = false        // the share menu said the last card file was sent
     @Published private(set) var wordsFailed = false     // the words of this card could not be made: none are shown
     @Published private(set) var working = false
     @Published var problem: String?
@@ -79,7 +79,7 @@ enum PeopleStep: Equatable {
         endCardFile()
         reply = nil
         // A scan still running belongs to the page that was left: the next page takes clicks at once.
-        (problem,note,renaming,cardSaved,wordsFailed,working) = (nil,nil,false,false,false,false)
+        (problem,note,renaming,cardSent,wordsFailed,working) = (nil,nil,false,false,false,false)
         turn += 1
         // Without the owner's name there is no card: that comes first.
         if [.add,.showCode,.sendCard,.scan].contains(next), book.me == nil { (step,then,typed) = (.name,next,""); return }
@@ -141,27 +141,38 @@ enum PeopleStep: Equatable {
         }
     }
     // Opens the share menu again with a new copy of the card.
-    func send() {
-        guard let card = card else { return }
-        endCardFile()
-        do { cardFile = try Outbox.keep(card.file,named:"\(card.name).\(ShareRules.cardExtension)") }
+    func send() { if let card = card { sendOut(card) } }
+    // A new file of this card for the share menu, for 5 minutes at most. After them the page stays, and Send Again makes
+    // another one.
+    private func sendOut(_ card: Card) {
+        newSending()
+        let file: URL
+        do { file = try Outbox.keepCard(card) { [weak self] old in if self?.cardFile == old { self?.cardFile = nil } } }
         catch { problem = error.localizedDescription; return }
-        let file = cardFile!, mine = turn
+        cardFile = file
+        let mine = turn
         // Once on the screen, so the menu has a place to open from.
         DispatchQueue.main.async { [weak self] in
             guard let self = self, mine == self.turn else { return }
             self.present(file)
         }
     }
+    // The last file goes, and nothing is said to be on its way until the share menu says so about the next one.
+    private func newSending() {
+        endCardFile()
+        (sending,cardSent) = (nil,false)
+    }
     // The share menu for a card file. When it is done, the file goes, also after its page went (Outbox.keepUntilSent).
     private func present(_ file: URL) {
         sending = file
         note = nil
         SendOut.show(file,MacPeopleWords.saveCardNote,MenuAnchor.view(in:SettingsWindow.window)) { [weak self,weak settings] end in
-            if self?.sending == file { self?.sending = nil }
+            // A late word about an earlier file changes nothing on the page.
+            let current = self?.sending == file
+            if current { self?.sending = nil }
             switch end {
-            case .sent: self?.cardSaved = false
-            case .saved: self?.cardSaved = true; self?.note = MacPeopleWords.cardSaved
+            case .sent: if current { self?.cardSent = true }
+            case .saved: if current { self?.note = MacPeopleWords.cardSaved }
             case .closed: break
             // Over Settings, because the page may have gone (another app in front).
             case .failed(let why): settings?.question = .message(title:"Your card was not saved",text:why)
@@ -233,7 +244,7 @@ enum PeopleStep: Equatable {
             guard let new = change({ body,now,me in let r = try Sharing.reply(to:card,in:body,me:me,now:now); return (r.card,r.body) }) else { return }
             made = new
         }
-        endCardFile()
+        newSending()
         (reply,checkWords,wordsFailed,problem) = (made,[],false,nil)
         // The words of the card alone may still be on their way: they are no longer wanted, so only this derivation may
         // set the words from here on.
@@ -246,16 +257,15 @@ enum PeopleStep: Equatable {
             switch words {
             case .success(let found):
                 checkWords = found
-                do { cardFile = try Outbox.keep(made.file,named:"\(made.name).\(ShareRules.cardExtension)") }
-                catch { problem = error.localizedDescription; return }
-                let file = cardFile!
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self, mine == self.turn else { return }
-                    self.present(file)
-                }
+                sendOut(made)
             case .failure(let error): (checkWords,wordsFailed,problem) = ([],true,error.localizedDescription)
             }
         }
+    }
+    // What the 6-word page says about the card on it.
+    var checkNote: String {
+        if reply != nil { return cardSent ? MacPeopleWords.sentBackNote : MacPeopleWords.savedBackNote }
+        return checking.flatMap(book.answered) != nil ? MacPeopleWords.answersNote : MacPeopleWords.wordsNote
     }
     // The answer on the 4-word page. `name`: the owner's label, prefilled from the card.
     func answer(match: Bool) {
@@ -455,8 +465,7 @@ enum PeopleStep: Equatable {
     }
 
     private var check: some View {
-        SettingsPage(title:"Check the 6 Words",
-                     text:people.reply != nil ? (people.cardSaved ? MacPeopleWords.savedBackNote : MacPeopleWords.sentBackNote) : people.checking.flatMap(people.book.answered) != nil ? MacPeopleWords.answersNote : MacPeopleWords.wordsNote) {
+        SettingsPage(title:"Check the 6 Words",text:people.checkNote) {
             if let card = people.checking {
                 Text("The card of \(card.name)").font(.system(size:22,weight:.bold)).foregroundColor(Paper.ink).fixedSize(horizontal:false,vertical:true)
             }

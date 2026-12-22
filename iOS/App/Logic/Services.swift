@@ -51,7 +51,8 @@ protocol VaultService: Sendable {
     // Opens with the PIN alone. Throws PinProblem, LockProblem or FaceChanged.
     func open(pin: String) async throws -> any VaultSession
     // Asks Face ID or Touch ID once more before the PIN is kept.
-    func setPin(_ pin: String,for session: any VaultSession) async throws
+    // `still`: whether the visit that asked is still open, looked at after Face ID and before anything is kept.
+    func setPin(_ pin: String,for session: any VaultSession,still: @escaping @MainActor @Sendable () -> Bool) async throws
     func turnOffPin() async throws
     // Sharing (Sources/Sharing.swift): this device has its sharing keys, or can make them.
     var canShare: Bool { get }
@@ -60,7 +61,7 @@ extension VaultService {
     var hasPin: Bool { false }
     func pinState() async -> PinState { .off }
     func open(pin: String) async throws -> any VaultSession { throw PinProblem.off }
-    func setPin(_ pin: String,for session: any VaultSession) async throws { throw Problem("An Access PIN is not available here.") }
+    func setPin(_ pin: String,for session: any VaultSession,still: @escaping @MainActor @Sendable () -> Bool) async throws { throw Problem("An Access PIN is not available here.") }
     func turnOffPin() async throws {}
     var canShare: Bool { false }
 }
@@ -179,6 +180,7 @@ protocol CloudService: Sendable {
     func remove(_ device: CloudDevice) async throws
     func eraseAll() async -> Erased
     func startOver() async throws -> SyncState
+    func undoStartOver() async
     func devices(_ state: SyncState) async -> [CloudDevice]
     func copies(_ state: SyncState) async -> [DailyCopy]
     func accounts(in copy: DailyCopy,_ state: SyncState) async throws -> [Account]
@@ -202,6 +204,8 @@ extension CloudService {
     func eraseAll() async -> Erased { Erased(left:1) }
     // For somebody who lost the Recovery Key: what is in iCloud is set aside, and a new key is made.
     func startOver() async throws -> SyncState { throw Problem("iCloud is not available here.") }
+    // The new key was not taken, so what startOver set aside goes back. See Cloud.putBack.
+    func undoStartOver() async {}
     // The other devices in iCloud, with the names in their files. See Cloud.devices.
     func devices(_ state: SyncState) async -> [CloudDevice] { [] }
     func copies(_ state: SyncState) async -> [DailyCopy] { [] }

@@ -1330,6 +1330,7 @@ func runTests() throws {
     try runSiteTests()
     try runSettingsTests()
     try runSaveTests()
+    try runPlacementTests()
     print("PASS \(checks) checks")
 }
 
@@ -1430,7 +1431,10 @@ func runSaveTests() throws {
         let real = FileSave.ask, files = FileManager.default
         let place = files.temporaryDirectory.appendingPathComponent("TouchOTP save test "+UUID().uuidString,isDirectory:true)
         try files.createDirectory(at:place,withIntermediateDirectories:true)
-        defer { FileSave.ask = real; try? files.removeItem(at:place) }
+        // Never the outbox of a TouchOTP that runs on this Mac.
+        let outboxFolder = Outbox.folder
+        Outbox.folder = place.appendingPathComponent("Sharing",isDirectory:true)
+        defer { FileSave.ask = real; Outbox.folder = outboxFolder; try? files.removeItem(at:place) }
         // The panel that is open: what it was asked, its answer, and how often it was told to close.
         final class Panel { var file: URL?; var note = ""; var answer: (@MainActor (URL?) -> Void)?; var closed = 0; var asked = 0 }
         let panel = Panel()
@@ -1519,6 +1523,129 @@ func runSaveTests() throws {
             expect(locked() == [.closed] && panel.asked == asked+1,"no panel opens after the lock")
             Outbox.erase(late)
         }
+        try group("T-566 a card file is erased 5 minutes after it was made at the latest, and an old timer never erases a newer one") {
+            expect(ShareRules.copyKept == 300 && Outbox.cardLife == 300,"a card file is kept \(Outbox.cardLife) s")
+            let life = Outbox.cardLife, me = ShareDevice(chip:.software(seed:Data("card".utf8)),store:.memory())
+            Outbox.cardLife = 2
+            defer { Outbox.cardLife = life }
+            guard let keys = try me.handles(create:true).map({ DeviceKeys(agree:$0.agreeKey,sign:$0.signKey) }) else { fatalError("FAILED no keys") }
+            let card = try Card.make(name:"Alex Morgan",devices:[keys],signer:keys,made:Int(Date().timeIntervalSince1970)) { try me.sign($0) }
+            var over: [URL] = []
+            let began = Date()
+            func at(_ seconds: Double) { while Date() < began+seconds { RunLoop.main.run(until:min(began+seconds,Date()+0.05)) } }
+            // Kept after its page went (another app in front), one with its save panel open, and one made later (Send Again).
+            let kept = try Outbox.keepCard(card) { over.append($0) }
+            Outbox.keepUntilSent(kept)
+            let saving = try Outbox.keepCard(card) { over.append($0) }, said = save(saving), (answer,closed) = (panel.answer,panel.closed)
+            expect(try saving.lastPathComponent == "Alex Morgan.touchotp-card" && Data(contentsOf:saving) == card.file,"the file holds the card")
+            at(1)
+            let next = try Outbox.keepCard(card) { over.append($0) }
+            expect(there(kept) && there(saving) && there(next) && over.isEmpty,"none goes before its time")
+            at(2.3)
+            expect(!there(kept) && !Outbox.keptUntilSent.contains(kept),"also one that waits for its sending goes")
+            expect(!there(saving) && said() == [.closed] && panel.closed == closed+1 && !FileSave.choosing,"its save panel closes: \(said())")
+            let copy = place.appendingPathComponent("late.touchotp-card")
+            answer?(copy)
+            expect(!there(copy),"a late answer writes nothing")
+            expect(there(next) && over == [kept,saving],"the newer file stays, and each is reported once: \(over.count)")
+            at(3.3)
+            expect(!there(next) && over == [kept,saving,next],"the newer one goes at its own time")
+        }
+        try group("T-567 the words about the 24 hours count from when the share was made, never from when they are read") {
+            for words in [MacPeopleWords.saveShareNote("Dana"),MacPeopleWords.shareNote("Dana")] {
+                expect(words.contains("Only Dana can open it, and only for 24 hours after it was made."),"the words are: \(words)")
+                expect(!words.contains("from now") && !words.contains("next 24"),"counted from now: \(words)")
+            }
+        }
+        try group("T-568 only the words for a card that was sent say it is on its way") {
+            expect(MacPeopleWords.sentBackNote.contains("on its way"),"the words after sending")
+            for words in [MacPeopleWords.savedBackNote,MacPeopleWords.cardSaved,MacPeopleWords.saveCardNote,MacPeopleWords.sendNote,MacPeopleWords.answersNote] { expect(!words.contains("on its way"),"said too early: \(words)") }
+        }
+    }
+    #endif
+}
+
+// Where windows open (Placement.swift), on made-up displays. No window is made.
+func runPlacementTests() throws {
+    #if os(macOS)
+    let settings = CGSize(width:560,height:720), vault = CGSize(width:640,height:500)
+    // A display, and what a menu bar on top and a Dock on one side leave of it.
+    func display(_ x: CGFloat,_ y: CGFloat,_ w: CGFloat,_ h: CGFloat,bar: CGFloat = 25,left: CGFloat = 0,right: CGFloat = 0,dock: CGFloat = 0) -> ScreenArea {
+        ScreenArea(frame:CGRect(x:x,y:y,width:w,height:h),visible:CGRect(x:x+left,y:y+dock,width:w-left-right,height:h-dock-bar))
+    }
+    let main = display(0,0,1512,982,bar:33,dock:53), left = display(-2560,100,2560,1440), above = display(-538,982,2560,1440)
+    let all: [(String,ScreenArea)] = [
+        ("the main display, Dock at the bottom",main),("left of the main display",left),("above it",above),("below it",display(200,-1080,1920,1080,dock:80)),
+        ("Dock on the left",display(0,0,1512,982,left:70)),("Dock on the right",display(0,0,1512,982,right:70)),
+        ("menu bar and Dock hidden",display(0,0,1512,982,bar:0)),("turned on its side",display(1512,-300,1080,1920)),
+        ("an odd width",display(3,7,1367,769,left:61)),("a short screen",display(0,0,1024,640,bar:30,dock:130))]
+    try group("T-564 a window opens in the middle, right under the menu bar, on every shape of display") {
+        for (name,area) in all { for size in [settings,vault,CGSize(width:420,height:130)] {
+            let f = Placement.frame(size,in:area.visible)
+            expect(abs(f.midX-area.visible.midX) <= 0.5 && f.maxY == area.visible.maxY,"middle and top, (name): (f)")
+            expect(f.width == size.width && f.height == min(size.height,area.visible.height),"its own size, or as tall as fits, (name): (f)")
+        } }
+        expect(Placement.frame(settings,in:main.visible) == CGRect(x:476,y:229,width:560,height:720),"Settings on a 14-inch MacBook Pro")
+        // The next window of a visit: the same middle and top edge as the one before it, whatever the two sizes.
+        let before = CGRect(x:200,y:300,width:640,height:500)
+        expect(Placement.frame(CGSize(width:440,height:400),in:main.visible,top:CGPoint(x:before.midX,y:before.maxY)) == CGRect(x:300,y:400,width:440,height:400),"in the place of the last one")
+        // Which display: the one under the point. The very top row of a screen is still that screen, not the one above it.
+        let areas = [main,left,above]
+        expect(Placement.area(at:CGPoint(x:700,y:500),of:areas) == main && Placement.area(at:CGPoint(x:-1000,y:500),of:areas) == left,"main and left")
+        expect(Placement.area(at:CGPoint(x:700,y:1500),of:areas) == above && Placement.area(at:CGPoint(x:700,y:982),of:areas) == main,"above, and the top row of the main one")
+        expect(Placement.area(at:CGPoint(x:700,y:1500),of:[main,left]) == main && Placement.area(at:CGPoint(x:-4000,y:0),of:areas) == left,"unplugged: the nearest")
+        expect(Placement.area(at:.zero,of:[]) == nil,"no display at all")
+    }
+    try group("T-565 a window is never off the screen, and one that is open does not jump") {
+        for (name,area) in all { for size in [settings,vault] {
+            expect(area.visible.contains(Placement.frame(size,in:area.visible)),"clear of the menu bar and the Dock, (name)")
+            // From every place that the person can have moved a window to, also past an edge.
+            for x in stride(from:area.frame.minX-900,through:area.frame.maxX+900,by:150) { for y in stride(from:area.frame.minY-900,through:area.frame.maxY+900,by:150) {
+                let f = Placement.frame(size,in:area.visible,top:CGPoint(x:x,y:y))
+                expect(area.visible.contains(f) && f.width == size.width,"next window from (x) (y), (name): (f)")
+                let kept = Placement.kept(CGRect(origin:CGPoint(x:x,y:y),size:size),full:size,in:[main,area])
+                expect(main.visible.contains(kept) || area.visible.contains(kept),"displays changed, from (x) (y), (name): (kept)")
+            } }
+        } }
+        let mine = CGRect(x:40,y:90,width:560,height:720), big = CGRect(x:100,y:80,width:1000,height:800)
+        expect(Placement.kept(mine,full:settings,in:[main]) == mine && Placement.kept(big,full:vault,in:[main]) == big,"on the screen: it stays, at the size the person gave it")
+        let short = display(0,0,1024,640,bar:30,dock:130), less = Placement.kept(mine,full:settings,in:[short])
+        expect(less == CGRect(x:40,y:130,width:560,height:480) && Placement.kept(less,full:settings,in:[short]) == less,"a short screen: as tall as fits, once")
+        expect(Placement.kept(less,full:settings,in:[main]).size == settings,"and its own size again when there is room")
+        expect(Placement.kept(mine,full:settings,in:[]) == mine,"no display at all")
+    }
+    try group("T-569 the size the person gives the vault is remembered, and nothing else") {
+        // Preferences of their own, in a file of a scratch folder: never those of the app.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("TouchOTP size test "+UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let suite = folder.appendingPathComponent("sizes").path, real = WindowSize.store
+        WindowSize.store = UserDefaults(suiteName:suite)!
+        defer { WindowSize.store.removePersistentDomain(forName:suite); WindowSize.store = real; try? FileManager.default.removeItem(at:folder) }
+        let mine = CGSize(width:900,height:640)
+        expect(WindowSize.vault.kept(least:vault) == nil,"nothing yet: the built-in size")
+        WindowSize.vault.keep(mine)
+        WindowSize.store = UserDefaults(suiteName:suite)!
+        expect(WindowSize.vault.kept(least:vault) == mine && WindowSize.picker.kept(least:vault) == nil,"kept for the vault, not for the picker")
+        expect((WindowSize.store.persistentDomain(forName:suite) ?? [:]).mapValues { $0 as? [Double] } == ["windowSize.vault":[900,640]],"two numbers, and nothing else")
+        let wrong: [Any] = [[Double.nan,640],[900,Double.infinity],[-900.0,640],[0.0,640],[639.0,640],[900.0,499],[900.0],[900.0,640,1],"900 640",[String]()]
+        for value in wrong {
+            WindowSize.store.set(value,forKey:"windowSize.vault")
+            expect(WindowSize.vault.kept(least:vault) == nil,"not a size: \(value)")
+        }
+        // Dragged: an edge, a corner, both sides at once with Option.
+        let at = CGRect(x:400,y:300,width:640,height:500)
+        func drag(_ from: CGRect,_ to: CGRect,_ full: CGSize) -> CGSize? { Placement.chosen(from:from,to:to,full:full,least:vault) }
+        expect(drag(at,CGRect(x:400,y:200,width:800,height:600),vault) == CGSize(width:800,height:600),"the lower right corner")
+        expect(drag(at,CGRect(x:300,y:300,width:740,height:500),vault) == CGSize(width:740,height:500),"the left edge")
+        expect(drag(at,at.insetBy(dx:-50,dy:0),vault) == CGSize(width:740,height:500),"both sides")
+        expect(drag(at,at,vault) == nil && drag(at,at.offsetBy(dx:90,dy:-40),vault) == nil,"clicked or moved: nothing to remember")
+        expect(drag(at,CGRect(x:900,y:20,width:800,height:600),vault) == nil,"moved and resized at once: not by hand")
+        // On a short screen: the height it forced is not the person's, the width they dragged is.
+        let forced = Placement.frame(mine,in:display(0,0,1024,640,bar:30,dock:130).visible)
+        expect(forced.size == CGSize(width:900,height:480),"smaller there")
+        expect(drag(forced,CGRect(x:forced.minX,y:forced.minY,width:950,height:480),mine) == CGSize(width:950,height:640),"only the width changes")
+        expect(Placement.kept(forced,full:mine,in:[main]).size == mine && Placement.frame(mine,in:main.visible).size == mine,"and its size comes back on a larger screen")
+        expect(Placement.frame(mine,in:main.visible).maxY == main.visible.maxY && Placement.frame(mine,in:main.visible).midX == main.visible.midX,"still in the middle, under the menu bar")
     }
     #endif
 }
@@ -1735,5 +1862,6 @@ if let wanted = wanted {
     try runSiteTests()
     try runSettingsTests()
     try runSaveTests()
+    try runPlacementTests()
     if checks == 0 { print("FAILED no check is called \(wanted)"); exit(1) }
 } else { try runTests() }

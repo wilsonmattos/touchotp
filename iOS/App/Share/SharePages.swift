@@ -57,15 +57,9 @@ struct CardCheckView: View {
     @Environment(AppModel.self) private var model
     @State private var name = ""
     private var desk: PeopleDesk { model.people }
-    private var note: String {
-        guard let card = desk.checking else { return PeopleWords.wordsNote }
-        if desk.isReply { return PeopleWords.replyNote(card.name) }
-        if desk.replyCard != nil { return PeopleWords.sentBackNote(card.name) }
-        return PeopleWords.wordsNote
-    }
     var body: some View {
         FullPage("Check the 6 Words") {
-            Text(note).pageWords()
+            Text(desk.checkNote).pageWords()
             if let card = desk.checking {
                 Text("The card of \(card.name)").font(.title2.bold()).fixedSize(horizontal:false,vertical:true)
                 Text(PeopleWords.fingerprint(ShareFile.fingerprint(card.signerKeys.sign))).font(.body).foregroundStyle(Theme.soft).fixedSize(horizontal:false,vertical:true)
@@ -104,7 +98,7 @@ struct CardCheckView: View {
             BigButton("They Match",symbol:"checkmark",busy:desk.working) { Task { await model.cardWordsMatch(true,name:name) } }
                 .disabled(desk.checkWords.isEmpty || ShareRules.tidy(name) == nil)
         }
-        .background { FileSheet(file:desk.cardFile) { activity,completed in if completed || !activity { model.endCardFile() } } }
+        .background { FileSheet(file:desk.cardFile) { model.cardSheetReported(activity:$0,completed:$1) } }
         .onChange(of:desk.checking?.name,initial:true) { _,given in if let given, name.isEmpty { name = given } }
     }
 }

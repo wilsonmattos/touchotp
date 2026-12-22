@@ -153,11 +153,10 @@ extension SettingsModel {
     }
     func exportSave() {
         guard let data = sealed, case .ready(let count) = exportStep else { return }
-        let mine = visit
         act {
             let panel = backupSavePanel()
-            // The screen went away or Settings closed while the panel was open: nothing is written.
-            guard panel.runModal() == .OK, let target = panel.url, self.visit == mine else { return }
+            guard panel.runModal() == .OK, let target = panel.url else { return }
+            try self.stillHere()        // or nothing is written
             try writeBackup(data,to:target)
             self.sealed = nil
             self.exportStep = .saved(count:count)
@@ -169,6 +168,7 @@ extension SettingsModel {
         act {
             let panel = backupOpenPanel()
             guard panel.runModal() == .OK, let file = panel.url else { return }
+            try self.stillHere()
             let data = try readLimited(file)
             self.importData = data
             // Copies from iCloud open with the password already in the vault.

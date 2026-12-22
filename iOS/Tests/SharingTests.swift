@@ -1084,12 +1084,12 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
             return url
         }
         var url = try await sealed()
-        m.shareSheetReported(activity:true,completed:false)       // an activity came back, the sheet is still up
+        m.shareSheetReported(activity:"com.apple.UIKit.activity.Message",completed:false)       // an activity came back, the sheet is still up
         try expect(FileManager.default.fileExists(atPath:url.path),"an activity that came back erased the file")
-        m.shareSheetReported(activity:true,completed:true)
+        m.shareSheetReported(activity:"com.apple.UIKit.activity.Message",completed:true)
         try expect(!FileManager.default.fileExists(atPath:url.path) && m.sheet == nil,"sending did not erase it")
         url = try await sealed()
-        m.shareSheetReported(activity:false,completed:false)      // closed without sending
+        m.shareSheetReported(activity:nil,completed:false)      // closed without sending
         try expect(!FileManager.default.fileExists(atPath:url.path),"closing did not erase it")
         url = try await sealed()
         m.lock()
@@ -1101,10 +1101,31 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         try await Task.sleep(for:.seconds(0.6))
         try expect(!FileManager.default.fileExists(atPath:url.path) && m.sheet == nil,"the time limit did not erase it")
     }
+    await test("T-570 a share saved to Files is not called shared") {
+        let m = AppModel(.demo(.full))
+        await m.start(); m.moved(to:.active)
+        for _ in 0..<400 where !(m.isOpen && !m.refreshing) { try await Task.sleep(for:.milliseconds(5)) }
+        guard let account = m.accounts.first else { throw Failed(message:"the demo has no accounts") }
+        for (way,words) in [("com.apple.DocumentManagerUICore.SaveToFiles","Saved a file for "),("com.apple.UIKit.activity.Message","Shared with ")] {
+            m.startShare(account)
+            for _ in 0..<200 where m.people.book.list.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
+            guard let person = m.people.book.list.first else { throw Failed(message:"nobody to share with") }
+            await m.share(account.id,with:person)
+            guard let file = m.people.outgoing else { throw Failed(message:"nothing was sealed: \(m.people.problem ?? "")") }
+            m.shareSheetReported(activity:way,completed:true)
+            try expect(m.banner?.text == words+person.name,"after \(way) it said \(m.banner?.text ?? "nothing")")
+            try expect(!FileManager.default.fileExists(atPath:file.path) && m.people.outgoing == nil && m.sheet == nil,"the file or the page stayed after \(way)")
+        }
+    }
     await test("T-563 the sender's copy is kept 5 minutes at the most, though the share opens for 24 hours") {
         try expect(ShareRules.copyKept == 300 && AppModel(.demo(.full)).shareLife == 300,"the copy is kept \(AppModel(.demo(.full)).shareLife) s")
         let words = PeopleWords.shareNote("Dan")
         try expect(words.contains("The copy here is erased once it is sent, or after 5 minutes."),"the words are \(words)")
+    }
+    await test("T-567 the words about the 24 hours count from when the share was made, never from when they are read") {
+        let words = PeopleWords.shareNote("Dan")
+        try expect(words.contains("Only Dan can open it, and only for 24 hours after it was made."),"the words are \(words)")
+        for text in [words,PeopleWords.note,PeopleWords.pickNote] { try expect(!text.contains("from now") && !text.contains("next 24"),"counted from now: \(text)") }
     }
     await test("T-522 scanning a person's code in People saves them at once and opens their page") {
         let m = AppModel(.demo(.full))
@@ -1216,6 +1237,83 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         await m.loadPeople()
         try expect(m.people.book.list.contains { $0.name == "Riley Chen" },"the confirmed card was not saved")
     }
+    await test("T-566 a card file is erased 5 minutes after it was made at the latest, while its page stays, and an old timer never erases a newer one") {
+        defer { UserDefaults.standard.removeObject(forKey:"receive") }
+        let m = try await model("card")
+        func there(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:url.path) }
+        func until(_ time: Date) async throws { while Date() < time { try await Task.sleep(for:.milliseconds(20)) } }
+        @MainActor func sending() async throws -> URL {
+            for _ in 0..<600 where m.people.cardFile == nil { try await Task.sleep(for:.milliseconds(5)) }
+            guard let file = m.people.cardFile, there(file) else { throw Failed(message:"no card file: \(m.people.problem ?? "")") }
+            return file
+        }
+        m.shareLife = 2
+        // Send My Card, and Send Again halfway.
+        m.openPeople()
+        for _ in 0..<200 where m.people.book.list.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
+        m.go(.sendCard)
+        let first = try await sending(), began = Date()
+        try await until(began+1)
+        m.go(.sendCard)
+        let second = try await sending(), again = Date()
+        try expect(!there(first) && second != first,"Send Again did not make a new file")
+        try await until(began+2.3)
+        try expect(there(second) && m.people.cardFile == second,"the first file's timer erased the second")
+        try await until(again+2.4)
+        try expect(!there(second) && m.people.cardFile == nil,"the file is still here after its time")
+        try expect(m.people.step == .sendCard && m.people.cardWords.count == 6 && m.people.problem == nil,"the page did not stay: \(m.people.step)")
+        // Send Your Card Back takes over from a card file that is still here, and has 5 minutes of its own.
+        m.go(.sendCard)
+        let left = try await sending()
+        m.receive(DemoSharing.incoming!)
+        for _ in 0..<400 where !(m.sheet == .card && !m.people.checkWords.isEmpty) { try await Task.sleep(for:.milliseconds(5)) }
+        await m.sendCardBack()
+        let back = try await sending(), sent = Date()
+        try await until(sent+2.4)
+        try expect(!there(left),"a file whose page went with another file coming in was left behind")
+        try expect(!there(back) && m.people.cardFile == nil,"the reply is still here after its time")
+        try expect(m.sheet == .card && m.people.checkWords.count == 6 && m.people.replyCard != nil,"the words page did not stay")
+        m.sendReplyAgain()
+        let last = try await sending()
+        try expect(last != back,"Send Again did not make a new file")
+        m.lock()
+        try expect(!there(last),"the lock did not erase it")
+    }
+    await test("T-568 a card sent back is on its way only once the share sheet said it was sent") {
+        defer { UserDefaults.standard.removeObject(forKey:"receive") }
+        let m = try await model("card"), message = "com.apple.UIKit.activity.Message"
+        m.receive(DemoSharing.incoming!)
+        for _ in 0..<400 where m.people.checkWords.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
+        await m.sendCardBack()
+        guard let file = m.people.cardFile else { throw Failed(message:"no reply: \(m.people.problem ?? "")") }
+        @MainActor func says(_ sent: Bool,_ when: String) throws {
+            try expect(m.people.checkNote == (sent ? PeopleWords.sentBackNote("Riley Chen") : PeopleWords.unsentBackNote("Riley Chen")),"\(when): \(m.people.checkNote)")
+            try expect(m.people.checkNote.contains("on its way") == sent,"\(when), the words: \(m.people.checkNote)")
+        }
+        try says(false,"before a way to send was chosen")
+        m.cardSheetReported(activity:message,completed:false)       // Messages was canceled, the sheet is still up
+        try says(false,"after Messages was canceled")
+        try expect(FileManager.default.fileExists(atPath:file.path),"an activity that came back erased the file")
+        m.cardSheetReported(activity:nil,completed:false)
+        try says(false,"after the sheet was closed")
+        try expect(!FileManager.default.fileExists(atPath:file.path) && m.people.cardFile == nil,"closing did not erase the file")
+        m.sendReplyAgain()
+        try says(false,"after Send Again")
+        m.cardSheetReported(activity:message,completed:true)
+        try says(true,"after it was sent")
+        try expect(m.people.cardFile == nil,"sending did not erase the file")
+        m.sendReplyAgain()
+        try says(false,"after Send Again of a sent card")
+        m.cardSheetReported(activity:"com.apple.DocumentManagerUICore.SaveToFiles",completed:true)
+        try says(false,"after Save to Files")
+        try expect(m.people.cardFile == nil,"saving did not erase the file")
+        m.sendReplyAgain()
+        m.cardSheetReported(activity:message,completed:true)
+        await m.cardWordsMatch(true)
+        m.receive(DemoSharing.file("reply")!)
+        for _ in 0..<400 where m.people.checking == nil && m.banner == nil { try await Task.sleep(for:.milliseconds(10)) }
+        try expect(!m.people.cardSent && !m.people.checkNote.contains("on its way"),"a new page starts as sent: \(m.people.checkNote)")
+    }
     await test("T-540 the words of the card's own derivation never replace the reply's, however late they finish") {
         defer { UserDefaults.standard.removeObject(forKey:"receive") }
         let m = try await model("card")
@@ -1288,7 +1386,7 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
     await test("T-545 the words of the new texts are plain American English: no dash, no red, the name in the button") {
         let name = "Riley Chen"
         let all = [PeopleWords.fingerprint("AB12 CD34"),PeopleWords.updatedBy(name),PeopleWords.sendBack,
-                   PeopleWords.backNote,PeopleWords.needName,PeopleWords.sentBackNote(name),PeopleWords.replyNote(name)]
+                   PeopleWords.backNote,PeopleWords.needName,PeopleWords.unsentBackNote(name),PeopleWords.sentBackNote(name),PeopleWords.replyNote(name)]
         for text in all { try expect(!text.contains("\u{2014}") && !text.contains("\u{2013}") && !text.isEmpty,"a text has a dash: \(text)") }
         try expect(PeopleWords.sendBack == "Send Your Card Back","a button's words changed")
     }

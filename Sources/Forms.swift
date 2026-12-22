@@ -89,7 +89,7 @@ import UniformTypeIdentifiers
         let text = (detail as NSString).boundingRect(with:NSSize(width:width-4,height:1000),options:.usesLineFragmentOrigin,
                                                      attributes:[.font:NSFont.systemFont(ofSize:13)]).height.rounded(.up) + 4
         let size = windowSize(text:text)
-        runWindow(FormView(form:self,text:text),size,title:title,lifetime:.infinity,secret:false,resizable:false,first:fields.first) { event in
+        runWindow(FormView(form:self,text:text,height:size.height),size,title:title,lifetime:.infinity,secret:false,resizable:false,first:fields.first) { event in
             // Let an input method finish a word before Return saves.
             if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
             switch event.keyCode {
@@ -111,9 +111,9 @@ private struct FormFields: NSViewRepresentable {
 
 @MainActor private struct FormView: View {
     let form: Form
-    let text: CGFloat
+    let text: CGFloat, height: CGFloat
     var body: some View {
-        if form.wide { wide } else { compact }
+        ShortScreen(height:height) { if form.wide { wide } else { compact } }
     }
     // The same margins, divider and button row as the account page.
     private var wide: some View {

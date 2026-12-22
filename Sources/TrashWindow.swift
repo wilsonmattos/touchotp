@@ -91,7 +91,7 @@ enum TrashStep { case putBack(UUID), erase(Set<UUID>) }
             WindowHeader(name:"Trash",detail:model.items.isEmpty ? "" : model.items.count == 1 ? "1 account" : "\(model.items.count) accounts",
                          back:model.leadsOn ? ("Vault",{ model.openVault() }) : nil)
             content
-        }.frame(minWidth:640,maxWidth:.infinity,minHeight:500,maxHeight:.infinity)
+        }.frame(minWidth:640,maxWidth:.infinity,maxHeight:.infinity)
     }
     private func row(_ index: Int,_ item: TrashItem) -> some View {
         let a = item.account
@@ -179,7 +179,7 @@ enum TrashStep { case putBack(UUID), erase(Set<UUID>) }
         session = next
         return next.trash
     }
-    runWindow(TrashView(model:model),NSSize(width:640,height:500),title:"Trash",lifetime:120,secret:true) { model.key($0) }
+    runWindow(TrashView(model:model),NSSize(width:640,height:500),title:"Trash",lifetime:120,secret:true,remembers:.vault) { model.key($0) }
     model.close()
     // Closed by the screen going away: nothing is carried on and nothing is said.
     if VisitLock.locked { return nil }

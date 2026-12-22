@@ -255,6 +255,119 @@ enum CloudToolsTests { @MainActor static func run() async {
         try expect(try contents(asides[0]) == before,"the folder that was set aside changed")
     }
 
+    await test("T-571 a Start Over that cannot move everything puts it all back, says so, and the other devices go on") {
+        let folder = try fresh()
+        let shelf = Shelf(), old = try Phone("Old",shelf), late = try Phone("Late",shelf), phone = try Phone("New",shelf)
+        try await old.open(); try await old.add("Harbor"); try await old.connect(oldState()); try earlierCopy(old)
+        try await late.open(); try await late.add("Juniper"); try await late.connect(oldState())
+        for each in [old,late,old] { await each.refresh() }
+        try await phone.open(); try await phone.add("Maple")
+        shelf.freeze("New",to:[])
+        let files = FileManager.default, before = try contents(folder), top = try files.contentsOfDirectory(atPath:folder.path).sorted()
+        // Every device file moves, and then the daily copies do not.
+        try files.setAttributes([.immutable:true],ofItemAtPath:Cloud.folder.history.path)
+        defer { try? files.setAttributes([.immutable:false],ofItemAtPath:Cloud.folder.history.path) }
+        var moved: [String] = [], said = ""
+        Cloud.movedAside = { moved.append($0) }
+        defer { Cloud.movedAside = nil }
+        do { _ = try await phone.act { try await phone.cloud.startOver() } } catch { said = error.localizedDescription }
+        try expect(moved.count == 2,"this proves nothing: moved \(moved)")
+        try expect(said == CloudText.notAside,"said '\(said)'")
+        try expect(try contents(folder) == before,"not everything went back: \(try contents(folder).keys.sorted())")
+        try expect(try files.contentsOfDirectory(atPath:folder.path).sorted() == top,"left at the top: \(try files.contentsOfDirectory(atPath:folder.path).sorted())")
+        try files.setAttributes([.immutable:false],ofItemAtPath:Cloud.folder.history.path)
+        try await old.add("Cedar"); await old.refresh(); await late.refresh()
+        let status = await late.status()
+        try expect(status.asks == nil && status.problem == nil,"the other device stopped: \(status)")
+        try expect(await late.sites() == ["Cedar","Harbor","Juniper"],"sync does not go on: \(await late.sites())")
+        // Once nothing is in the way, Start Over works.
+        _ = try await phone.act { try await phone.cloud.startOver() }
+        try expect(Cloud.folder.asideFolders().count == 1,"Start Over does not work anymore")
+    }
+
+    await test("T-571 a file that came to the top meanwhile is never overwritten, and nothing that cannot go back is lost") {
+        let folder = try fresh()
+        let shelf = Shelf(), old = try Phone("Old",shelf), late = try Phone("Late",shelf)
+        try await old.open(); try await old.add("Harbor"); try await old.connect(oldState())
+        try await late.open(); try await late.add("Juniper"); try await late.connect(oldState())
+        for each in [old,late,old] { await each.refresh() }
+        let files = FileManager.default, own = try old.own(), name = own.lastPathComponent, first = try Data(contentsOf:own), before = try contents(folder)
+        let newer = try Backup.sealShared(try old.saved().shared!,key:SymmetricKey(data:oldKey),salt:oldSalt)
+        try files.setAttributes([.immutable:true],ofItemAtPath:Cloud.folder.history.path)
+        defer { try? files.setAttributes([.immutable:false],ofItemAtPath:Cloud.folder.history.path) }
+        Cloud.movedAside = { if $0 == name { try! newer.write(to:own) } }
+        defer { Cloud.movedAside = nil }
+        try await refuses("it did not fail, so this proves nothing") { _ = try Cloud.setAsideAll() }
+        try expect(newer != first && (try Data(contentsOf:own)) == newer,"the file that came meanwhile was overwritten")
+        let now = try contents(folder)
+        for (path,data) in before where path != name { try expect(now[path] == data,"\(path) did not go back") }
+        try expect(now.contains { $0.key.hasPrefix("Not Put Back ") && $0.key.hasSuffix("/"+name) && $0.value == first } && now.count == before.count+1,"the older file is lost: \(now.keys.sorted())")
+        // Its folder is no Set Aside folder anymore, so no device stops.
+        try expect(Cloud.folder.asideFolders().isEmpty,"a Set Aside folder is left: \(Cloud.folder.asideFolders())")
+        try files.setAttributes([.immutable:false],ofItemAtPath:Cloud.folder.history.path)
+        try await old.add("Cedar"); await old.refresh(); await late.refresh()
+        let (status,sites) = (await late.status(),await late.sites())
+        try expect(status.asks == nil && sites == ["Cedar","Harbor","Juniper"],"sync does not go on: \(sites) \(status)")
+    }
+
+    await test("T-571 a lock before the new key is taken puts everything back, and the next Start Over works") {
+        let folder = try fresh()
+        let shelf = Shelf(), old = try Phone("Old",shelf), phone = try Phone("New",shelf)
+        try await old.open(); try await old.add("Harbor"); try await old.connect(oldState())
+        let cloud = LockingCloud(phone.cloud)
+        try await phone.open(via:cloud); try await phone.add("Maple")
+        shelf.freeze("New",to:[])
+        let model = AppModel(Services(vault:OneVault(phone.vault),cloud:cloud))
+        await model.start(); await model.unlock()
+        for _ in 0..<400 where !model.isOpen || model.refreshing { try await Task.sleep(for:.milliseconds(5)) }
+        let before = try contents(folder)
+        var over = 0
+        cloud.lockWhenOver = { over = Cloud.folder.asideFolders().count; model.lock() }
+        try await refuses("Start Over went on after a lock") { _ = try await phone.act { try await model.startOverInCloud() } }
+        try expect(over == 1,"nothing was set aside, so this proves nothing")
+        try expect(try contents(folder) == before && Cloud.folder.asideFolders().isEmpty,"not everything went back: \(try contents(folder).keys.sorted())")
+        try expect(try phone.state() == nil && model.newKey == nil,"a new key was taken after the lock")
+        await old.refresh()
+        try expect(await old.status().asks == nil,"the other device stopped")
+        cloud.lockWhenOver = nil
+        await model.unlock()
+        for _ in 0..<400 where !model.isOpen || model.refreshing { try await Task.sleep(for:.milliseconds(5)) }
+        let made = try await phone.act { try await model.startOverInCloud() }
+        try expect(opens(try phone.own(),made) == ["Maple"],"the next Start Over did not work")
+    }
+
+    // The app ended in the middle of the moves: nothing runs that could put them back.
+    await test("T-571 after an end in the middle of a Start Over it is offered again, and doing it again finishes it") {
+        let folder = try fresh()
+        let shelf = Shelf(), old = try Phone("Old",shelf), late = try Phone("Late",shelf), phone = try Phone("New",shelf)
+        try await old.open(); try await old.add("Harbor"); try await old.connect(oldState())
+        try await late.open(); try await late.add("Juniper"); try await late.connect(oldState())
+        for each in [old,late,old] { await each.refresh() }
+        try await phone.open(); try await phone.add("Maple")
+        shelf.freeze("New",to:[])
+        let half = folder.appendingPathComponent(SyncFolder.asideName(),isDirectory:true), own = try old.own()
+        try FileManager.default.createDirectory(at:half,withIntermediateDirectories:false)
+        try FileManager.default.moveItem(at:own,to:half.appendingPathComponent(own.lastPathComponent))
+        // The devices of the old key stop, keep their accounts and write nothing.
+        let before = try contents(folder)
+        for each in [old,late] {
+            await each.refresh()
+            let (status,sites) = (await each.status(),await each.sites())
+            try expect(status.asks == "over" && sites == ["Harbor","Juniper"],"\(each.name): \(sites) \(status)")
+        }
+        try expect(try contents(folder) == before,"a device that stopped wrote in iCloud")
+        var finding: CloudFinding?
+        for await each in phone.cloud.search() { finding = each; if each != .looking { break } }
+        try expect(finding == .needsPassword(1),"Start Over is not offered: \(String(describing:finding))")
+        let (model,_) = try await app(phone)
+        let made = try await phone.act { try await model.startOverInCloud() }
+        try expect(Cloud.folder.files().allSatisfy { Cloud.salt($0) != oldSalt },"a file of the old key is still at the top")
+        for each in [old,late] { try await each.connect(try await each.act { try await each.cloud.join(password:made) }) }
+        try await phone.open()
+        for each in [phone,old,late] { await each.refresh() }
+        for each in [phone,old,late] { try expect(await each.sites() == ["Harbor","Juniper","Maple"],"\(each.name): \(await each.sites())") }
+    }
+
     await test("T-464 after Start Over the new key is shown, this device's accounts are the new iCloud copy, and a device with the old key stops and asks") {
         let folder = try fresh()
         let shelf = Shelf(), old = try Phone("Old",shelf), phone = try Phone("New",shelf), late = try Phone("Late",shelf)
@@ -803,7 +916,9 @@ private final class LockingCloud: CloudService, @unchecked Sendable {
     func eraseCheck(_ state: SyncState) async -> EraseCheck { await inner.eraseCheck(state) }
     func remove(_ device: CloudDevice) async throws { try await inner.remove(device) }
     func eraseAll() async -> Erased { await inner.eraseAll() }
-    func startOver() async throws -> SyncState { try await inner.startOver() }
+    var lockWhenOver: (@MainActor () -> Void)?          // locks right after everything was set aside
+    func startOver() async throws -> SyncState { let state = try await inner.startOver(); await lockWhenOver?(); return state }
+    func undoStartOver() async { await inner.undoStartOver() }
 }
 
 // The real iCloud of a test phone, whose first answer to settled waits until the test lets it go.

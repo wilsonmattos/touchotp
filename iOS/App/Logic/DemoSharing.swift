@@ -78,6 +78,7 @@ enum DemoSharing {
         case .cardSent:
             await wait { !model.people.checkWords.isEmpty }
             await model.sendCardBack()
+            model.cardSheetReported(activity:"demo",completed:true)       // the share sheet stays away, see quietSheet
         default: break
         }
     }
@@ -101,7 +102,7 @@ enum DemoSharing {
         case "reply": data = reply("Riley Chen",riley,to:sent).file; name = "Riley Chen.touchotp-card"
         default: return nil
         }
-        let url = URL.temporaryDirectory.appendingPathComponent("Inbox",isDirectory:true).appendingPathComponent(name)
+        let url = AppModel.temporary.appendingPathComponent("Inbox",isDirectory:true).appendingPathComponent(name)
         try? FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
         try? data.write(to:url)
         return url

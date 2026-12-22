@@ -119,7 +119,7 @@ struct Session {
                         Cloud.note(asks:lost == nil ? nil : "both")
                     }
                 } else { Cloud.note(asks:"changed") }
-            } else if Cloud.asks == "changed" { Cloud.note(asks:nil) }
+            } else if ["changed","over"].contains(Cloud.asks) { Cloud.note(asks:nil) }       // "over": a Start Over that was put back
             let merged = (try? Sync.merge(body,with:Cloud.others(state),now:today.now,opened:today.opened)) ?? Sync.tidied(body,now:today.now)
             if merged != body, let saved = try? DeviceVault.write(merged,over:body,to:file,envelope:env,key:derived,expecting:current,keepPrevious:true) {
                 Self.moved += Sync.moved(body,saved.body,now:today.now)

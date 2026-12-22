@@ -175,6 +175,18 @@ On real devices, with demo accounts only.
 7. With the save panel open, click another app, then come back. The panel is still there and **Save** still writes the file. In Settings, the page behind the panel may have gone back to the list.
 8. With the save panel open, lock the screen (Control-Command-Q), then unlock. The panel is gone and nothing was saved.
 
+## Windows and cards in 2.7.6
+
+On a real Mac, with demo accounts only.
+
+1. Open the vault with **Open vault** from the shield and with the keyboard shortcut. Open Settings with **Settings…** from the shield and with the gear in the vault. Each window is centered just below the menu bar, and all of it is on the screen.
+2. Move Settings, then choose **Settings…** again: it stays where you put it. Close it and open it again: it is centered below the menu bar.
+3. Drag a corner of the vault to make it larger, close it, quit TouchOTP and open it again: it has the same size and is centered below the menu bar. The account page and the Trash have that size too. Click the green button, close the vault and open it again: it has the size you dragged, not the zoomed one.
+4. With a second display, if you have one: choose **Open vault** and **Settings…** from the shield on each display. They open on that display. Press the shortcut while typing on each display: the vault opens there. Leave Settings open on the second display and unplug it: Settings moves to the other screen, all of it in view.
+5. Open a card someone sent you and choose **Send Your Card Back**. Close the share menu without sending: the page does not say that your card is on its way. Choose **Send Your Card Again** and send: now it does.
+6. Choose **Send My Card**, close the share menu and leave the page open for 5 minutes. The page stays, and **Send Again** opens the share menu with a new file.
+7. With iCloud on, open **Settings → Recovery Key** and choose **Show Recovery Key**. While Touch ID asks, close Settings, then approve: nothing opens. Open Settings again: no key is shown.
+
 ## iCloud key tools in 2.5
 
 Use a throwaway Apple Account with demo accounts only; these steps change or erase everything TouchOTP keeps in that iCloud.

@@ -171,8 +171,14 @@ enum SettingsQuestion: Equatable {
     private let unlock = SettingsUnlock<Session>()
     var holdsVault: Bool { unlock.holds }
     func vault(for step: SettingsStep) throws -> Session {
-        try unlock.vault(for:step,reopen:{ try $0.reopened() },open:{ try Self.touchID(step) })
+        let session = try unlock.vault(for:step,reopen:{ try $0.reopened() },open:{ try Self.touchID(step) })
+        try stillHere()
+        return session
     }
+    // For a step that waited, for Touch ID, the Access PIN or a file panel. Settings closed or the screen went away since
+    // it began: it ends here as if it was canceled, before it changes, saves, sends or erases anything.
+    func stillHere() throws { if visit != began { throw LAError(.userCancel) } }
+    private var began = 0                       // the visit in which the step at work began (act)
     func adopt(_ session: Session) { unlock.handed(session) }
     nonisolated static var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     // Touch ID, and as in the vault window the Access PIN when Touch ID said no or cannot be used. Never the PIN for a
@@ -203,6 +209,7 @@ enum SettingsQuestion: Equatable {
         problem = nil
         note = nil
         let mine = visit
+        began = mine
         Task { @MainActor in
             do {
                 try await onRunLoop {
@@ -210,6 +217,7 @@ enum SettingsQuestion: Equatable {
                     // it would show or hold (a key, a page holding an open vault, a share, the vault it opened) goes
                     // before it is ever drawn, also when the step failed after it.
                     defer { if self.visit != mine { self.dropAfterEnd() } }
+                    try self.stillHere()
                     try body()
                 }
             }
@@ -407,7 +415,8 @@ enum SettingsQuestion: Equatable {
             .disabled(model.question != nil).accessibilityHidden(model.question != nil)
             if let question = model.question { QuestionView(model:model,question:question) }
         }
-        .frame(width:SettingsWindow.size.width,height:SettingsWindow.size.height)
+        // Lower only on a screen too short for it: every page scrolls above its buttons.
+        .frame(width:SettingsWindow.size.width).frame(maxHeight:SettingsWindow.size.height)
         .tint(accent)
         .disabled(model.working)
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refresh(); model.refreshCloud(); model.refreshUpdates(); model.refreshPin() }
@@ -630,8 +639,11 @@ enum SettingsQuestion: Equatable {
     private static var wanted = false
     private static var escape: Any?
     private static var closing: NSObjectProtocol?
+    private static var displays: NSObjectProtocol?
+    // From show() until it is closed, also while the app is hidden.
+    private static var isOpen = false
     // The gear: finish the window in front, then open Settings.
-    static func showNext() { wanted = true; NSApp.stopModal() }
+    static func showNext() { wanted = true; WindowPlace.ask(from:NSApp.modalWindow); NSApp.stopModal() }
     // The vault visit that the gear ended hands its unlock over here, so Settings opens without asking again. Only while
     // Settings is wanted, and only if the screen did not go away since the visit began.
     private static var handed: (session: Session,born: Int,at: TimeInterval)?
@@ -679,7 +691,9 @@ enum SettingsQuestion: Equatable {
             let host = NSHostingController(rootView:SettingsView(model:settings).ignoresSafeArea())
             // Do not add the hidden title bar's height to the window.
             if #available(macOS 13.3, *) { host.safeAreaRegions = [] }
-            host.sizingOptions = .preferredContentSize
+            // The window has its size before it is placed. Sized by its page, it was still 1 point wide when it was
+            // centered, and then grew to the right and down, off the screen.
+            host.sizingOptions = []
             let created = NSWindow(contentViewController:host)
             created.title = screenTitle("Settings")
             created.titleVisibility = .hidden
@@ -688,7 +702,6 @@ enum SettingsQuestion: Equatable {
             created.isReleasedWhenClosed = false
             // A page can show the Recovery Key, so the window is kept out of screen recordings, as every other one.
             created.sharingType = .none
-            created.center()
             window = created
             // A click, a key or a scroll in Settings is use.
             use = NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown,.keyDown,.scrollWheel]) { event in
@@ -704,9 +717,13 @@ enum SettingsQuestion: Equatable {
                 }
             }
             closing = NotificationCenter.default.addObserver(forName:NSWindow.willCloseNotification,object:created,queue:.main) { _ in
-                MainActor.assumeIsolated { model?.closed() }
+                MainActor.assumeIsolated { isOpen = false; model?.closed() }
             }
+            displays = WindowPlace.watch { if isOpen, let window = window { WindowPlace.keep(window,size) } }
         }
+        // One that is open stays where the person has it.
+        if !isOpen, let window = window { WindowPlace.open(window,size,next:false) }
+        isOpen = true
         NSApp.activate(ignoringOtherApps:true)
         window?.makeKeyAndOrderFront(nil)
     }

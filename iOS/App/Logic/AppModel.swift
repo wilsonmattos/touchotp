@@ -90,7 +90,7 @@ struct Banner: Equatable, Sendable {
     @ObservationIgnored var readFile: @Sendable (URL) throws -> Data = { try AppModel.readInPlace($0) }       // tests bring a read that never ends
     private(set) var opensFile = false              // a file is being read or opened: a plain screen is in front of the codes, see settleOpening
     @ObservationIgnored var shareTurn = 0           // which sealed file here the 5 minutes belong to
-    @ObservationIgnored var shareLife = Double(ShareRules.copyKept) // seconds the sealed file stays here; tests set a shorter one
+    @ObservationIgnored var shareLife = Double(ShareRules.copyKept) // seconds a sealed file or the owner's card file stays here; tests set a shorter one
     var hideCodes = false {                         // saved. The list shows no codes, the account pages do
         didSet { if Self.savedHiding != hideCodes { UserDefaults.standard.set(hideCodes,forKey:Self.hidingKey) } }
     }
@@ -574,8 +574,12 @@ struct Banner: Equatable, Sendable {
         if phase == .welcome { _ = try await visitNow("Protect your accounts") }
         else { guard isOpen, await confirm("Start over in iCloud") else { throw LockProblem.canceled } }
         guard turn == visit, isOpen else { throw LockProblem.canceled }
+        // iOS gives it time to finish, or to put everything back, when the person leaves now.
+        let done = services.phone.keepRunning("Starting over in iCloud")
+        defer { done() }
         let state = try await services.cloud.startOver()
-        try await take(state,expects:false)
+        // Without a new copy in its place, what was set aside goes back: no device may wait for a key that nobody has.
+        do { try await take(state,expects:false) } catch { await services.cloud.undoStartOver(); throw error }
         await services.cloud.shareChanged(state)
         // Shown at once, "Not saved yet", as after Change Recovery Key. The reminder comes at later unlocks until it is answered.
         markKey(saved:false)
@@ -759,7 +763,7 @@ extension AppModel {
         (pin.busy,pin.problem,asking) = (true,nil,true)
         defer { if turn == visit { (pin.busy,asking) = (false,false) } }
         do {
-            try await services.vault.setPin(first,for:session)
+            try await services.vault.setPin(first,for:session) { turn == self.visit }
             guard turn == visit else { return false }
             await refreshPin()
             services.phone.feel(.done)
@@ -979,10 +983,29 @@ extension AppModel {
             let words = try await Self.words(card)
             guard turn == visit, people.step == (file ? .sendCard : .showCode) else { return }
             (people.card,people.cardWords) = (card,words)
-            if file { people.cardFile = try Self.keep(card.file,named:"\(card.name).\(ShareRules.cardExtension)") }
+            if file { try sendOut(card) }
         }
     }
-    // The card file has left through the share sheet, or the page has gone.
+    // The owner's card as a file for the share sheet, for 5 minutes at most. The page stays, and Send Again makes a new file.
+    // Each file has a folder of its own, so its time ends that very file, also one no page knows anymore, and never a newer one.
+    private func sendOut(_ card: Card) throws {
+        people.cardSent = false
+        let file = try Self.keep(card.file,named:"\(card.name).\(ShareRules.cardExtension)")
+        people.cardFile = file
+        Task {
+            try? await Task.sleep(for:.seconds(shareLife))
+            if people.cardFile == file { endCardFile() } else { Self.erase(file) }
+        }
+    }
+    // What the share sheet said about the card file, as in shareSheetReported. `activity`: the way that was chosen.
+    // A card saved to Files still has to be sent.
+    func cardSheetReported(activity: String?,completed: Bool) {
+        guard completed || activity == nil else { return }
+        people.cardSent = completed && activity != Self.saveToFiles
+        endCardFile()
+    }
+    private static let saveToFiles = "com.apple.DocumentManagerUICore.SaveToFiles"      // iOS has no public name for it
+    // The card file has left through the share sheet, its time is over, or the page has gone.
     func endCardFile() {
         if let file = people.cardFile { Self.erase(file) }
         people.cardFile = nil
@@ -1092,14 +1115,14 @@ extension AppModel {
             people.replyCard = reply
             people.checkWords = words
             people.canReply = false
-            people.cardFile = try Self.keep(reply.file,named:"\(reply.name).\(ShareRules.cardExtension)")
+            try sendOut(reply)
         }
     }
     // The same reply card once more, for the share sheet (no new card, so the words stay).
     func sendReplyAgain() {
         guard let reply = people.replyCard, !people.working else { return }
         endCardFile()
-        do { people.cardFile = try Self.keep(reply.file,named:"\(reply.name).\(ShareRules.cardExtension)") }
+        do { try sendOut(reply) }
         catch { people.problem = "Your card could not be made again. Nothing was changed." }
     }
 
@@ -1129,11 +1152,12 @@ extension AppModel {
     }
     // What the share sheet said. Over only when it was sent (completed) or closed (no activity). An activity that came
     // back while the sheet is still up ends nothing.
-    func shareSheetReported(activity: Bool,completed: Bool) {
-        guard completed || !activity else { return }
+    // `activity`: the way that was chosen. A share saved to Files still has to be sent.
+    func shareSheetReported(activity: String?,completed: Bool) {
+        guard completed || activity == nil else { return }
         let to = people.sharingFor
         endSharing()
-        if completed { sheet = nil; if let to { say("Shared with \(to)") } }
+        if completed { sheet = nil; if let to { say(activity == Self.saveToFiles ? "Saved a file for \(to)" : "Shared with \(to)") } }
     }
     func endSharing() {
         shareTurn += 1
@@ -1285,8 +1309,10 @@ extension AppModel {
         }
     }
     func closeReceived() { sheet = nil; people.clear() }
+    // This app's own temporary folder. The tests run on a Mac, where it would be the one of the Mac app, so they set their own.
+    nonisolated(unsafe) static var temporary = URL.temporaryDirectory
     // Files made here for the share sheet: in this app's own temporary folder, readable only while the device is unlocked.
-    static var outbox: URL { URL.temporaryDirectory.appendingPathComponent("Sharing",isDirectory:true) }
+    static var outbox: URL { temporary.appendingPathComponent("Sharing",isDirectory:true) }
     static func keep(_ data: Data,named name: String) throws -> URL {
         let plain = name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")
         let folder = outbox.appendingPathComponent(UUID().uuidString,isDirectory:true), url = folder.appendingPathComponent(plain)
@@ -1306,6 +1332,6 @@ extension AppModel {
     // A copy that iOS made for this app (its inbox or temporary folder), never a file of another app or of Files.
     private static func ours(_ url: URL) -> Bool {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
-        return [URL.documentsDirectory.appendingPathComponent("Inbox"),URL.temporaryDirectory].contains { path.hasPrefix($0.standardizedFileURL.resolvingSymlinksInPath().path+"/") }
+        return [URL.documentsDirectory.appendingPathComponent("Inbox"),temporary].contains { path.hasPrefix($0.standardizedFileURL.resolvingSymlinksInPath().path+"/") }
     }
 }

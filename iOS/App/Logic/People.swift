@@ -22,7 +22,8 @@ enum PeopleStep: Equatable, Sendable {
     var card: Card?                         // the owner's card, for Show My Code and Send My Card
     var cardWords: [String] = []            // its 6 words
     var checkWords: [String] = []           // the 6 words of the card being checked
-    var cardFile: URL?                      // the owner's card as a file, while the share sheet has it
+    var cardFile: URL?                      // the owner's card as a file, while the share sheet has it, 5 minutes at most
+    var cardSent = false                    // the share sheet said the last card file was sent
     var checking: Card?                     // a card that came as a file and waits for the 6 words
     var outgoing: URL?                      // a sealed share while the share sheet has it. Erased once it is sent or the sheet closes
     var sharingFor: String?                 // to whom, for the words of the page
@@ -39,8 +40,15 @@ enum PeopleStep: Equatable, Sendable {
     func startWords() -> Int { wordsTurn += 1; return wordsTurn }
     func clear() {
         (book,step,then,renameFirst,card,cardWords,checkWords,cardFile,checking,sharingFor,received,removing,working,problem) = (SharingBook(),.list,nil,false,nil,[],[],nil,nil,nil,nil,nil,false,nil)
-        (canReply,isReply,replyCard) = (false,false,nil)
+        (canReply,isReply,replyCard,cardSent) = (false,false,nil,false)
         wordsTurn += 1
+    }
+    // What the 6-word page says about the card on it.
+    var checkNote: String {
+        guard let card = checking else { return PeopleWords.wordsNote }
+        if isReply { return PeopleWords.replyNote(card.name) }
+        if replyCard != nil { return cardSent ? PeopleWords.sentBackNote(card.name) : PeopleWords.unsentBackNote(card.name) }
+        return PeopleWords.wordsNote
     }
 }
 
@@ -60,7 +68,7 @@ enum PeopleWords {
     static let labelNote = "Only you see this name. Change it so you know who it is."
     static func callsThemselves(_ person: Person) -> String? { person.cardName != person.name ? "Calls themselves: \(person.cardName)" : nil }
     static func shareNote(_ name: String) -> String {
-        "Send this file to \(name) any way you like. Only \(name) can open it, and only in the next 24 hours. The copy here is erased once it is sent, or after 5 minutes."
+        "Send this file to \(name) any way you like. Only \(name) can open it, and only for 24 hours after it was made. The copy here is erased once it is sent, or after 5 minutes."
     }
     static let pickNote = "Choose who gets this account. Only they can open what you send, and only for 24 hours."
     static let receivedNote = "The code shows once you add it. The account is new in your list; nothing else changes."
@@ -72,6 +80,11 @@ enum PeopleWords {
     static let sendBack = "Send Your Card Back"
     static let backNote = "Want them to add you too? Send your card back. Then the 6 words come from both cards, and one call checks you both."
     static let needName = "To send your card back, first choose your name: Settings, People, Your Name."
+    // Before the card was sent, and after a cancel, a failure or a save to Files.
+    static func unsentBackNote(_ name: String) -> String {
+        "When \(name) opens your card, they see the same 6 words. Call them and read these. Add them only if every word is the same."
+    }
+    // Only once the share sheet said it was sent.
     static func sentBackNote(_ name: String) -> String {
         "Your card is on its way to \(name). When they open it, they see the same 6 words. Call them and read these. Add them only if every word is the same."
     }

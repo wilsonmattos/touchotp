@@ -8,11 +8,13 @@ import SwiftUI
 extension Cloud {
     // Files from other devices are here, and no Recovery Key in iCloud Keychain fits them. Only then is Start Over
     // offered. Reads the start of each file only, so Settings can ask without the vault.
+    // Also when every file here has a key that was set aside and no other key is known: the app ended in the middle of a
+    // Start Over, and doing it again finishes it.
     static var lockedOut: Bool {
         guard !enabled, available else { return false }
-        let aside = setAside().salts, salts = Set(folder.files().compactMap(salt)).subtracting(aside)
-        guard !salts.isEmpty else { return false }
-        return !CloudKey.all().contains { salts.contains($0.salt) }
+        let aside = setAside().salts, all = Set(folder.files().compactMap(salt)), salts = all.subtracting(aside)
+        guard !all.isEmpty else { return false }
+        return !CloudKey.all().contains { salts.isEmpty ? !aside.contains($0.salt) : salts.contains($0.salt) }
     }
     // The Recovery Key in iCloud Keychain that fits the files in iCloud. After a change there can be several,
     // and one that a Start Over set aside never counts.
@@ -56,9 +58,9 @@ enum CloudAsk {
 @MainActor func startOverInCloud(_ vault: () throws -> Session) throws -> String {
     let session = try vault()
     guard Cloud.prepare() else { throw Problem(CloudText.downloading) }
-    try Cloud.setAsideAll()
-    let state = try Cloud.newState()
-    try session.startSync(state)
+    let state = try Cloud.newState(), aside = try Cloud.setAsideAll()
+    // Without a new copy in its place, what was set aside goes back: no device may wait for a key that nobody has.
+    do { try session.startSync(state) } catch { if let aside { Cloud.putBack(aside) }; throw error }
     CloudKey.shareChanged(state)
     KeySaved.note(false)
     try tellMoved(inside:true)

@@ -87,7 +87,7 @@ import SwiftUI
                 page
             }
         }
-        .frame(width:SettingsWindow.size.width,height:SettingsWindow.size.height)
+        .frame(width:SettingsWindow.size.width).frame(maxHeight:SettingsWindow.size.height)
         .tint(accent)
     }
     private var page: some View {

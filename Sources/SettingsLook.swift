@@ -208,20 +208,24 @@ struct QuestionPanel<Buttons: View>: View {
     var body: some View {
         ZStack {
             Color.black.opacity(0.35).contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
-            VStack(alignment:.leading,spacing:14) {
-                Text(title).font(.system(size:22,weight:.bold)).foregroundColor(Paper.ink).accessibilityAddTraits(.isHeader)
-                Text(text).font(.system(size:16)).foregroundColor(Paper.soft).fixedSize(horizontal:false,vertical:true)
-                Group {
-                    if stacked { VStack(spacing:10) { buttons } } else { HStack(spacing:12) { buttons } }
-                }.padding(.top,6)
-            }
-            .padding(20)
-            .frame(width:440)
-            .background(Paper.panel,in:RoundedRectangle(cornerRadius:22,style:.continuous))
-            .overlay(RoundedRectangle(cornerRadius:22,style:.continuous).strokeBorder(Paper.hairline,lineWidth:1))     // its edge, also on dark
-            .shadow(color:.black.opacity(0.3),radius:24,y:8)
+            // On a screen too short for it, the question scrolls.
+            ViewThatFits(in:.vertical) { panel; ScrollView { panel } }
         }
         .accessibilityElement(children:.contain).accessibilityAddTraits(.isModal)
+    }
+    private var panel: some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text(title).font(.system(size:22,weight:.bold)).foregroundColor(Paper.ink).accessibilityAddTraits(.isHeader)
+            Text(text).font(.system(size:16)).foregroundColor(Paper.soft).fixedSize(horizontal:false,vertical:true)
+            Group {
+                if stacked { VStack(spacing:10) { buttons } } else { HStack(spacing:12) { buttons } }
+            }.padding(.top,6)
+        }
+        .padding(20)
+        .frame(width:440)
+        .background(Paper.panel,in:RoundedRectangle(cornerRadius:22,style:.continuous))
+        .overlay(RoundedRectangle(cornerRadius:22,style:.continuous).strokeBorder(Paper.hairline,lineWidth:1))     // its edge, also on dark
+        .shadow(color:.black.opacity(0.3),radius:24,y:8)
     }
 }
 

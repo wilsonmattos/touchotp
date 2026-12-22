@@ -73,7 +73,7 @@ enum Action: String, CaseIterable {
         VStack(spacing:0) {
             WindowHeader(name:model.action.rawValue)
             content
-        }.frame(minWidth:640,maxWidth:.infinity,minHeight:500,maxHeight:.infinity)
+        }.frame(minWidth:640,maxWidth:.infinity,maxHeight:.infinity)
     }
     private var content: some View {
         VStack(alignment:.leading,spacing:14) {
@@ -112,7 +112,7 @@ enum Action: String, CaseIterable {
 @MainActor func selectAccount(_ entries: [Account],action: Action,query: String = "") -> Account? {
     let model = Selection(entries,action)
     model.query = query
-    runWindow(PickerView(model:model),NSSize(width:640,height:500),title:action.rawValue,lifetime:60,secret:true) { model.key($0) }
+    runWindow(PickerView(model:model),NSSize(width:640,height:500),title:action.rawValue,lifetime:60,secret:true,remembers:.picker) { model.key($0) }
     return model.result
 }
 

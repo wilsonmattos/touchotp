@@ -49,6 +49,7 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
     // where it is. It opens in Settings after one Touch ID check (SettingsModel.receive).
     func application(_ application: NSApplication,open urls: [URL]) {
         guard let url = urls.first else { return }
+        WindowPlace.ask(typed:false)
         let read = try? readLimited(url)
         SettingsWindow.show()
         guard let file = read, file.count <= ShareRules.fileLimit else {
@@ -114,6 +115,7 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
     @objc func openSettings() {
         // A code or vault window is modal, so finish with that first.
         if busy { NSApp.modalWindow?.makeKeyAndOrderFront(nil); return }
+        WindowPlace.ask(typed:false)
         SettingsWindow.open()
     }
     @objc func clicked(_ sender: NSMenuItem) {
@@ -155,6 +157,7 @@ copies it. Esc closes. Never enter setup secrets or passwords as arguments.
     func performAction(_ choice: Action,context: SiteContext?) {
         guard !reopened() else { return }
         busy = true
+        WindowPlace.visit(typed:context != nil)     // only the shortcut looks at the browser
         let previous = NSWorkspace.shared.frontmostApplication
         Task { @MainActor in
             defer {

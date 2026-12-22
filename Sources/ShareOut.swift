@@ -6,7 +6,7 @@ import SwiftUI
 // Each file has a folder of its own in this app's temporary folder, readable by this user only, so the name can stay
 // plain ("TouchOTP Share"). Erased when sending ends, after 5 minutes, and at the lock (the callers).
 enum Outbox {
-    static var folder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("Sharing",isDirectory:true) }
+    nonisolated(unsafe) static var folder = FileManager.default.temporaryDirectory.appendingPathComponent("Sharing",isDirectory:true)      // tests set their own
     static func keep(_ data: Data,named name: String) throws -> URL {
         let plain = name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")
         let inner = folder.appendingPathComponent(UUID().uuidString,isDirectory:true), url = inner.appendingPathComponent(plain)
@@ -14,9 +14,23 @@ enum Outbox {
         try data.write(to:url,options:.withoutOverwriting)       // a new folder: never over another file
         return url
     }
+    // The owner's card, erased here once `cardLife` is over, whatever has become of its page. Each file has a folder of its
+    // own, so its time ends that very file, never a newer one. `over`: its time is up, and it is gone.
+    @MainActor static var cardLife = TimeInterval(ShareRules.copyKept)       // tests shorten it
+    @MainActor static func keepCard(_ card: Card,over: @escaping @MainActor (URL) -> Void) throws -> URL {
+        let url = try keep(card.file,named:"\(card.name).\(ShareRules.cardExtension)")
+        let clock = Timer(timeInterval:cardLife,repeats:false) { _ in
+            MainActor.assumeIsolated {
+                if !sendingOver(url) { erase(url) }
+                over(url)
+            }
+        }
+        RunLoop.main.add(clock,forMode:.common)
+        return url
+    }
     // A card the share menu is still sending when its page went because another app came to the front: Mail or
     // Messages, given the card, come to the front themselves. It is erased when the share menu says the sending is over,
-    // or when Settings closes or the screen goes away (dropKeptUntilSent), whichever comes first.
+    // when Settings closes or the screen goes away (dropKeptUntilSent), or after its 5 minutes, whichever comes first.
     @MainActor private(set) static var keptUntilSent: Set<URL> = []
     @MainActor static func keepUntilSent(_ url: URL) { keptUntilSent.insert(url) }
     // The sending of this file is over. true: it was handed off, and is erased now.
@@ -64,7 +78,7 @@ enum Outbox {
     // `note`: what the save panel says about the file.
     static var show: @MainActor (_ file: URL,_ note: String,_ from: NSView?,_ done: @escaping @MainActor (SendEnd) -> Void) -> Void = { file,note,view,done in
         guard let view = view, let page = view.window else { done(.closed); return }
-        let out = SendOut(done)
+        let out = SendOut(file,done)
         // Once the menu has gone.
         out.save = { [weak out,weak page] in
             DispatchQueue.main.async { FileSave.start(file,note:note,over:page) { out?.finish($0) } }
@@ -74,6 +88,7 @@ enum Outbox {
         out.keep = out          // held until the menu or the chosen way has finished
         picker.show(relativeTo:view.bounds,of:view,preferredEdge:.minY)
     }
+    private let file: URL
     private let done: @MainActor (SendEnd) -> Void
     private var save: @MainActor () -> Void = {}
     private lazy var saving = NSSharingService(title:MacPeopleWords.saveAsFile,
@@ -82,7 +97,7 @@ enum Outbox {
         }
     private var keep: SendOut?
     private var over = false
-    private init(_ done: @escaping @MainActor (SendEnd) -> Void) { self.done = done }
+    private init(_ file: URL,_ done: @escaping @MainActor (SendEnd) -> Void) { (self.file,self.done) = (file,done) }
     private func finish(_ end: SendEnd) {
         guard !over else { return }
         over = true
@@ -97,7 +112,8 @@ enum Outbox {
     // anything was saved.
     func sharingServicePicker(_ picker: NSSharingServicePicker,delegateFor service: NSSharingService) -> NSSharingServiceDelegate? { service === saving ? nil : self }
     func sharingServicePicker(_ picker: NSSharingServicePicker,didChoose service: NSSharingService?) {
-        if service == nil { finish(.closed) }
+        // The file may have gone while the menu was open: then nothing is sent, whatever the chosen way says.
+        if service == nil || !FileManager.default.fileExists(atPath:file.path) { finish(.closed) }
     }
     func sharingService(_ service: NSSharingService,didShareItems items: [Any]) { finish(.sent) }
     func sharingService(_ service: NSSharingService,didFailToShareItems items: [Any],error: Error) { finish(.closed) }

@@ -69,6 +69,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
     private var tried: [Data:Bool] = [:]
     // Change Recovery Key and Start Over, see Design/SYNC.md. Salts only, never a password.
     private var aside: Set<Data> = []           // keys that a Start Over set aside
+    private var startedOver: String?            // the folder of this phone's own Start Over
     private var next: Data?                     // the key another device changed ours to, while it is not here
     private var holding: String?                // why this phone does not read or write in iCloud now
     private var stillOld = 0                    // files of devices that still use a key that was set aside
@@ -147,7 +148,10 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
             // When Face ID cannot be asked, Connect says why. That is another problem.
             known.sameFace = (try? faces.mayTake(shared.password)) ?? true
         }
-        return cloudFinding(known)
+        // Only files whose key was set aside, and no new key: the app ended in the middle of a Start Over. The page that
+        // asks for the key offers it again, and doing it again finishes it.
+        let finding = cloudFinding(known), left = finding == .nothing ? everyone().count : 0
+        return left > 0 ? .needsPassword(left) : finding
     }
     func search() -> AsyncStream<CloudFinding> {
         AsyncStream(bufferingPolicy:.bufferingNewest(1)) { out in
@@ -451,15 +455,21 @@ extension PhoneCloud {
                 let files = everyone()
                 ask(files)
                 guard gathered, files.allSatisfy({ sight.copy(url($0)) != .missing }) else { return nil }
-                try Cloud.setAsideAll()
+                let password = Sync.newPassword(), salt = Sync.newSalt(), key = try derive(password,salt)
+                startedOver = try Cloud.setAsideAll()
                 (listed,strangers,tried) = ([],[],[:])
-                let password = Sync.newPassword(), salt = Sync.newSalt()
-                return SyncState(password:password,salt:salt,key:try derive(password,salt))
+                return SyncState(password:password,salt:salt,key:key)
             }
             if let made = made { return made }
             try await Task.sleep(for:.seconds(pace))
         }
         throw Problem(CloudText.downloading)
+    }
+    func undoStartOver() async {
+        await run { [self] in
+            if let name = startedOver { Cloud.putBack(name) }
+            startedOver = nil
+        }
     }
 }
 
