@@ -772,6 +772,7 @@ enum VaultTests { @MainActor static func run() async {
         phone.cloud.others = [Mac(state,(0..<10_001).map { demoAccount("Site \($0)") }).shared]
         let late = try await phone.visit(day(31)), list = await late.refresh()
         try expect(list == [b],"it did combine \(list.count) accounts, so this proves nothing")
+        await late.finishSending()
         let record = try phone.saved().trash[a.id]
         try expect(record != nil && record?.account == nil && record?.erased == false,"the copy is still there, or the removal was forgotten")
         try expect(phone.cloud.got?.trash[a.id] == record,"iCloud still has the copy")

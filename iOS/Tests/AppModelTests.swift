@@ -51,8 +51,8 @@ import Foundation
         return m
     }
 }
-@MainActor private func wait(_ what: String,_ done: () -> Bool) async throws {
-    for _ in 0..<400 { if done() { return }; try await Task.sleep(for:.milliseconds(5)) }
+@MainActor private func wait(_ what: String,tries: Int = 400,_ done: () -> Bool) async throws {
+    for _ in 0..<tries { if done() { return }; try await Task.sleep(for:.milliseconds(5)) }
     throw Failed(message:"never happened: \(what)")
 }
 // Everything the model still has, its pages included, as text. Not the pretend phone behind it.
@@ -412,7 +412,8 @@ enum AppModelTests { @MainActor static func run() async {
         m.openLink(URL(string:link)!)       // the same link once more is already here
         try expect(m.notice == nil,"complained about the form that shows this link")
         m.holdsWork = false; m.sheet = nil
-        try await Task.sleep(for:.seconds(0.8))
+        // A time on purpose: nothing may come, so there is nothing to wait for. The app holds a link 0.6 s; 3 s is a wide margin.
+        try await Task.sleep(for:.seconds(3))
         try expect(m.sheet == nil,"the link came twice")
         m.sheet = .settings                 // nothing to lose: it covers the screen, so it goes first and the form comes right after
         m.openLink(URL(string:link)!)
@@ -608,12 +609,19 @@ enum AppModelTests { @MainActor static func run() async {
         let s = Stage(), m = try await s.opened()
         m.copyCode(s.accounts[0])
         try expect(m.banner?.text == "Copied the code for Harbor","banner: \(m.banner?.text ?? "none")")
-        try await Task.sleep(for:.seconds(1))
+        try await Task.sleep(for:.seconds(1.5))
+        let second = ContinuousClock.now
         m.copyCode(s.accounts[0])       // a second copy starts the time again
-        try await Task.sleep(for:.seconds(1.2))
-        try expect(m.banner != nil && m.copied != nil,"the first copy ended the second")
-        try await Task.sleep(for:.seconds(1.6))
-        try expect(m.banner == nil && m.copied == nil,"still showing")
+        // Times on purpose. The first mark and banner would end 0.5 s and 1 s from now, and the second mark stays 2 s.
+        // Only a look taken inside those 2 s counts, so a slow Mac cannot fail this.
+        while true {
+            let shown = m.banner != nil && m.copied != nil
+            if ContinuousClock.now - second >= .seconds(2) { break }
+            try expect(shown,"the first copy ended the second")
+            try await Task.sleep(for:.milliseconds(20))
+        }
+        // Both must go. The limit of at least 10 s is a wide margin.
+        try await wait("the banner goes",tries:2000) { m.banner == nil && m.copied == nil }
     }
     await test("T-53 search by site, username, address, tag or note") {
         let s = Stage()

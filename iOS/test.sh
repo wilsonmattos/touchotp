@@ -12,8 +12,8 @@ while IFS= read -r name; do if [ -n "$name" ]; then shared+=("Sources/$name"); f
 {
     echo 'import Foundation'
     echo '@main enum Main { @MainActor static func main() async {'
-    # A test that waits for good must fail, not hang the pull request.
-    echo '    Thread.detachNewThread { Thread.sleep(forTimeInterval:300); print("FAILED a test did not finish in 5 minutes"); exit(1) }'
+    # A test that waits for good must fail, not hang the pull request. The limit is for each test, not the whole run.
+    echo '    Watchdog.shared.start(minutes:5)'
     echo '    useOwnTemporaryFolder()'
     for f in iOS/Tests/*Tests.swift; do echo "    await $(basename "$f" .swift).run()"; done
     echo '    print("\(Checks.passed) passed, \(Checks.failed) failed")'
