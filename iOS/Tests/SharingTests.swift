@@ -268,11 +268,11 @@ enum SharingTests { @MainActor static func run() async {
         dan = try Sharing.add(Sharing.myCard(wil,me:wilPhone,now:made).card,proven:true,in:dan,now:clock).body      // Wil is in Dan's People
         return (next,dan,id,account)
     }
-    await test("T-525 a share is sealed for each of the person's devices, with the time made, a 5-minute deadline and its ID bound in") {
+    await test("T-525 a share is sealed for each of the person's devices, with the time made, a 24-hour deadline and its ID bound in") {
         let s = try setup()
         let file = try Sharing.seal(s.account.id,for:s.person,in:s.wil,me:wilPhone,now:made).file
         let head = try ShareFile.head(file).head
-        try expect(head.to.count == 2 && head.made == made && head.until == made+300 && head.from == "Wil","the header is \(head)")
+        try expect(head.to.count == 2 && head.made == made && head.until == made+86_400 && head.from == "Wil","the header is \(head)")
         try expect(ShareFile.isShare(file) && !ShareFile.isCard(file),"a share is not known by its first bytes")
         for device in [danPhone,danPad] {
             let got = try opens(file,device,s.dan.sharing)
@@ -284,18 +284,49 @@ enum SharingTests { @MainActor static func run() async {
     await test("T-526 a share opens until its deadline with 2 minutes of slack, and says why after that") {
         let s = try setup()
         let file = try Sharing.seal(s.account.id,for:s.person,in:s.wil,me:wilPhone,now:made).file
-        _ = try opens(file,danPhone,s.dan.sharing,at:made+300+120)
-        let late = refusal { _ = try opens(file,danPhone,s.dan.sharing,at:made+300+121) }
-        try expect(late == .ended(made+300,"Wil"),"after the slack: \(String(describing:late))")
+        _ = try opens(file,danPhone,s.dan.sharing,at:made+86_400+120)
+        let late = refusal { _ = try opens(file,danPhone,s.dan.sharing,at:made+86_400+121) }
+        try expect(late == .ended(made+86_400,"Wil"),"after the slack: \(String(describing:late))")
         let zone = TimeZone(identifier:"America/New_York")!
-        try expect(late?.words(at:zone,now:made+600).text == "This share expired at 3:05 AM. Ask Wil to share it again.","the words are \(late!.words(at:zone,now:made+600).text)")
+        try expect(late?.words(at:zone,now:made+86_700).text == "This share expired at 3:00 AM. Ask Wil to share it again.","the words are \(late!.words(at:zone,now:made+86_700).text)")
         try expect(late?.words().title == "This share has expired","the title is \(late!.words().title)")
-        try expect(late?.words(at:zone,now:made+3*86_400).text == "This share expired on Jan 15 at 3:05 AM. Ask Wil to share it again.","the words on a later day are \(late!.words(at:zone,now:made+3*86_400).text)")
+        try expect(late?.words(at:zone,now:made+3*86_400).text == "This share expired on Jan 16 at 3:00 AM. Ask Wil to share it again.","the words on a later day are \(late!.words(at:zone,now:made+3*86_400).text)")
         _ = try opens(file,danPhone,s.dan.sharing,at:made-120)
         try expect(refusal { _ = try opens(file,danPhone,s.dan.sharing,at:made-121) } == .early("Wil"),"a share from the future opened")
         for text in [late!.words().text,ShareRefusal.otherDevice("Wil").words().text,ShareRefusal.early("Wil").words().text] {
             try expect(!text.contains("\u{2014}"),"an em dash in \(text)")
         }
+    }
+    await test("T-562 a share opens for 24 hours, one from 2.7.4 or earlier for its own 5 minutes, and no other limit is taken") {
+        let s = try setup()
+        let file = try Sharing.seal(s.account.id,for:s.person,in:s.wil,me:wilPhone,now:made).file
+        try expect(ShareRules.life == 24*3600,"the limit is \(ShareRules.life)")
+        try expect((try? opens(file,danPhone,s.dan.sharing,at:made+24*3600-1)) != nil,"it did not open just before its deadline")
+        try expect((try? opens(file,danPad,s.dan.sharing,at:made+24*3600+120)) != nil,"it did not open within the slack")
+        try expect(refusal { _ = try opens(file,danPhone,s.dan.sharing,at:made+24*3600+121) } == .ended(made+24*3600,"Wil"),"it opened after the slack")
+        // Once added, it is refused for as long as it would open, and long after, with the book tidied at every step.
+        let taken = try Sharing.take(opens(file,danPhone,s.dan.sharing),into:s.dan,now:made)
+        for later in [made+24*3600-1,made+24*3600+120,made+30*86_400] {
+            let book = taken.sharing.merged(with:[],now:later)
+            try expect(refusal { _ = try opens(file,danPad,book,at:later) } == .taken,"a used share was forgotten after \(later-made) s")
+        }
+        // A real share of 2.7.0, with its 5 minutes: opened to its own deadline and the slack, not to 24 hours.
+        let receiver = chip("v270-receiver"), body = try owner("Wil",receiver)
+        guard let old = Data(base64Encoded:Version270.share) else { throw Failed(message:"the 2.7.0 share does not decode") }
+        try expect(try ShareFile.head(old).head.until == made+300,"the 2.7.0 share has another limit")
+        try expect((try? opens(old,receiver,body.sharing,at:made+299)) != nil && (try? opens(old,receiver,body.sharing,at:made+420)) != nil,"a 5-minute share did not open")
+        try expect(refusal { _ = try opens(old,receiver,body.sharing,at:made+421) } == .ended(made+300,"the sender"),"a 5-minute share opened after its own deadline")
+        // Signed files with other limits. The header alone decides, so nothing is opened.
+        for limit in [1,300,24*3600] { try expect((try? ShareFile.head(forged(made:made,until:made+limit,to:danPhone))) != nil,"a limit of \(limit) s was refused") }
+        for limit in [0,-1,-300,24*3600+1,7*86_400] {
+            let odd = try forged(made:made,until:made+limit,to:danPhone)
+            try expect(refusal { _ = try ShareFile.head(odd) } == .changed,"a limit of \(limit) s was taken")
+        }
+        for (from,until) in [(0,Int.max),(Int.min,Int.max),(Int.max,Int.min),(Int.min,Int.min+300),(1<<40,(1<<40)+300)] {
+            let odd = try forged(made:from,until:until,to:danPhone)
+            try expect(refusal { _ = try ShareFile.head(odd) } == .changed,"made \(from) until \(until) was taken")
+        }
+        for text in [PeopleWords.note,PeopleWords.pickNote,PeopleWords.shareNote("Dan")] { try expect(text.contains("24 hours"),"the words are \(text)") }
     }
     await test("T-526 a share that was added is refused on every device of the receiver") {
         var s = try setup()
@@ -311,7 +342,7 @@ enum SharingTests { @MainActor static func run() async {
         try expect(refusal { _ = try opens(file,danPad,pad.sharing) } == .taken,"the iPad took it after the phone")
         try await refuses("take accepted a share a second time") { _ = try Sharing.take(got,into:s.dan,now:made) }
         // Remembered for 30 days, then forgotten.
-        try expect(Sync.merge(pad,with:[],now:made+300+30*86_400).sharing.taken.isEmpty == false && SharingBook(taken:[got.id:made+300]).merged(with:[],now:made+301+30*86_400).taken.isEmpty,"the 30 days are wrong")
+        try expect(Sync.merge(pad,with:[],now:made+31*86_400).sharing.taken.isEmpty == false && SharingBook(taken:[got.id:made+86_400]).merged(with:[],now:made+1+31*86_400).taken.isEmpty,"the 30 days are wrong")
     }
     await test("T-527 a share does not open on another device, nor after its header, time or contents changed") {
         let s = try setup()
@@ -1069,6 +1100,11 @@ private static func forged(made: Int,until: Int,from: String = "Mallory",to devi
         url = try await sealed()
         try await Task.sleep(for:.seconds(0.6))
         try expect(!FileManager.default.fileExists(atPath:url.path) && m.sheet == nil,"the time limit did not erase it")
+    }
+    await test("T-563 the sender's copy is kept 5 minutes at the most, though the share opens for 24 hours") {
+        try expect(ShareRules.copyKept == 300 && AppModel(.demo(.full)).shareLife == 300,"the copy is kept \(AppModel(.demo(.full)).shareLife) s")
+        let words = PeopleWords.shareNote("Dan")
+        try expect(words.contains("The copy here is erased once it is sent, or after 5 minutes."),"the words are \(words)")
     }
     await test("T-522 scanning a person's code in People saves them at once and opens their page") {
         let m = AppModel(.demo(.full))

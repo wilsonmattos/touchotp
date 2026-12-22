@@ -46,7 +46,7 @@ enum PeopleStep: Equatable, Sendable {
 
 enum PeopleWords {
     static let unavailable = "Sharing is not available here."
-    static let note = "Share an account with someone in People. Only they can open it, and only for 5 minutes."
+    static let note = "Share an account with someone in People. Only they can open it, and only for 24 hours."
     static let nameNote = "People see this name when you show them your code or send them your card."
     static let addNote = "Together: show your code, or scan theirs. Apart: send your card, then read the 6 words to each other on a call."
     static let showNote = "Ask them to open TouchOTP, tap Settings, People, Add Person, then Scan Their Code."
@@ -60,9 +60,9 @@ enum PeopleWords {
     static let labelNote = "Only you see this name. Change it so you know who it is."
     static func callsThemselves(_ person: Person) -> String? { person.cardName != person.name ? "Calls themselves: \(person.cardName)" : nil }
     static func shareNote(_ name: String) -> String {
-        "Send this file to \(name) any way you like. Only \(name) can open it, and only in the next 5 minutes. Then it is erased here."
+        "Send this file to \(name) any way you like. Only \(name) can open it, and only in the next 24 hours. The copy here is erased once it is sent, or after 5 minutes."
     }
-    static let pickNote = "Choose who gets this account. Only they can open what you send, and only for 5 minutes."
+    static let pickNote = "Choose who gets this account. Only they can open what you send, and only for 24 hours."
     static let receivedNote = "The code shows once you add it. The account is new in your list; nothing else changes."
     static let unknownSender = "This sender is not in your People. Add it only if you expected it."
     static let ownCard = "This is your own card. Show it to the person you want to share with."

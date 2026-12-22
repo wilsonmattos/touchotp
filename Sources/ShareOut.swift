@@ -30,49 +30,75 @@ enum Outbox {
         keptUntilSent = []
     }
     // The file and its own folder. Never anything outside the outbox.
-    static func erase(_ url: URL) {
+    // A save panel still open for it closes, and saves nothing (FileSave).
+    @MainActor static func erase(_ url: URL) {
+        FileSave.erased(url)
         let inner = url.deletingLastPathComponent()
         guard inner.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL else { return }
         try? FileManager.default.removeItem(at:inner)
     }
 }
 
-// The view a share menu opens from. Set when the view is in a window.
-@MainActor final class Anchor {
-    weak var view: NSView?
-}
-struct AnchorView: NSViewRepresentable {
-    let anchor: Anchor
-    func makeNSView(context: Context) -> NSView { let view = NSView(); anchor.view = view; return view }
-    func updateNSView(_ view: NSView,context: Context) { anchor.view = view }
+// The point a share menu opens from: a plain view of the window itself, above its bottom buttons. Kept in AppKit,
+// because a view in the background of a SwiftUI page was gone after the page changed (Send My Card after Add Person
+// had no view, so no menu opened). Made once per window.
+@MainActor enum MenuAnchor {
+    private static let name = NSUserInterfaceItemIdentifier("TouchOTP.shareMenu")
+    static func view(in window: NSWindow?) -> NSView? {
+        guard let content = window?.contentView else { return nil }
+        if let kept = content.subviews.first(where:{ $0.identifier == name }) { return kept }
+        let up: CGFloat = 96
+        let view = NSView(frame:NSRect(x:content.bounds.midX,y:content.isFlipped ? content.bounds.height-up : up,width:1,height:1))
+        view.identifier = name
+        view.autoresizingMask = [.minXMargin,.maxXMargin,content.isFlipped ? .minYMargin : .maxYMargin]
+        content.addSubview(view)
+        return view
+    }
 }
 
-// The Mac's share menu (Messages, Mail, AirDrop, and the rest) for one file. `done(true)`: it was sent. `done(false)`:
-// the menu closed without a choice, or the chosen way failed or was canceled. Either way the sending is over.
+// The Mac's share menu (Messages, Mail, AirDrop, and the rest, and the app's own Save as File…) for one file. `done` says
+// how it ended: sent, saved as a file, or closed (no choice, or the chosen way failed or was canceled). A save that failed
+// says why. Either way the sending is over.
 @MainActor final class SendOut: NSObject, @preconcurrency NSSharingServicePickerDelegate, @preconcurrency NSSharingServiceDelegate {
     // How the menu appears. Tests replace it, so that nothing opens on the screen.
-    static var show: @MainActor (_ file: URL,_ from: NSView?,_ done: @escaping @MainActor (Bool) -> Void) -> Void = { file,view,done in
-        guard let view = view, view.window != nil else { done(false); return }
+    // `note`: what the save panel says about the file.
+    static var show: @MainActor (_ file: URL,_ note: String,_ from: NSView?,_ done: @escaping @MainActor (SendEnd) -> Void) -> Void = { file,note,view,done in
+        guard let view = view, let page = view.window else { done(.closed); return }
         let out = SendOut(done)
+        // Once the menu has gone.
+        out.save = { [weak out,weak page] in
+            DispatchQueue.main.async { FileSave.start(file,note:note,over:page) { out?.finish($0) } }
+        }
         let picker = NSSharingServicePicker(items:[file])
         picker.delegate = out
         out.keep = out          // held until the menu or the chosen way has finished
         picker.show(relativeTo:view.bounds,of:view,preferredEdge:.minY)
     }
-    private let done: @MainActor (Bool) -> Void
+    private let done: @MainActor (SendEnd) -> Void
+    private var save: @MainActor () -> Void = {}
+    private lazy var saving = NSSharingService(title:MacPeopleWords.saveAsFile,
+        image:NSImage(systemSymbolName:"square.and.arrow.down",accessibilityDescription:nil) ?? NSImage(),alternateImage:nil) { [weak self] in
+            MainActor.assumeIsolated { self?.save() }
+        }
     private var keep: SendOut?
     private var over = false
-    private init(_ done: @escaping @MainActor (Bool) -> Void) { self.done = done }
-    private func finish(_ sent: Bool) {
+    private init(_ done: @escaping @MainActor (SendEnd) -> Void) { self.done = done }
+    private func finish(_ end: SendEnd) {
         guard !over else { return }
         over = true
         keep = nil
-        done(sent)
+        done(end)
     }
-    func sharingServicePicker(_ picker: NSSharingServicePicker,delegateFor service: NSSharingService) -> NSSharingServiceDelegate? { self }
+    // After Messages, Mail and AirDrop, in the same list.
+    func sharingServicePicker(_ picker: NSSharingServicePicker,sharingServicesForItems items: [Any],proposedSharingServices proposed: [NSSharingService]) -> [NSSharingService] {
+        proposed + [saving]
+    }
+    // Save as File… answers for itself: macOS calls a way of the app's own "shared" as soon as it was chosen, before
+    // anything was saved.
+    func sharingServicePicker(_ picker: NSSharingServicePicker,delegateFor service: NSSharingService) -> NSSharingServiceDelegate? { service === saving ? nil : self }
     func sharingServicePicker(_ picker: NSSharingServicePicker,didChoose service: NSSharingService?) {
-        if service == nil { finish(false) }
+        if service == nil { finish(.closed) }
     }
-    func sharingService(_ service: NSSharingService,didShareItems items: [Any]) { finish(true) }
-    func sharingService(_ service: NSSharingService,didFailToShareItems items: [Any],error: Error) { finish(false) }
+    func sharingService(_ service: NSSharingService,didShareItems items: [Any]) { finish(.sent) }
+    func sharingService(_ service: NSSharingService,didFailToShareItems items: [Any],error: Error) { finish(.closed) }
 }

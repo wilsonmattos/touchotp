@@ -92,7 +92,7 @@ enum DemoSharing {
         }
         switch kind {
         case "share": data = share([me,keys("demo-this-ipad")],from,jamieCard); name = ShareRules.shareFileName
-        case "ended": data = share([me],from,jamieCard,made:Demo.now-3600); name = ShareRules.shareFileName
+        case "ended": data = share([me],from,jamieCard,made:Demo.now-ShareRules.life-3600); name = ShareRules.shareFileName
         case "other": data = share([keys("demo-old-iphone")],from,jamieCard); name = ShareRules.shareFileName
         case "stranger": data = share([me],device(riley[0]),card("Riley Chen",riley)); name = ShareRules.shareFileName
         case "vouched": data = share([me],from,card("Jamie Rivera",jamie+["demo-jamie-ipad"])); name = ShareRules.shareFileName

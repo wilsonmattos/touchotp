@@ -61,7 +61,7 @@ struct Banner: Equatable, Sendable {
                 if data.page != nil { data.clear() }        // Devices and Daily Backups go with Settings too
             }
             if sheet == nil, let link = waitingLink { waitingLink = nil; openSoon(link) }
-            // A card or a share that waited for a form: its 5 minutes are running.
+            // A card or a share that waited for a form: its 24 hours are running.
             else if sheet == nil, !inbox.isEmpty { Task { try? await Task.sleep(for:.seconds(0.6)); await takeIncoming() } }
             settleOpening()
         }
@@ -89,8 +89,8 @@ struct Banner: Equatable, Sendable {
     @ObservationIgnored var readWait = 12.0         // seconds a read may take before it is given up; tests set a shorter one
     @ObservationIgnored var readFile: @Sendable (URL) throws -> Data = { try AppModel.readInPlace($0) }       // tests bring a read that never ends
     private(set) var opensFile = false              // a file is being read or opened: a plain screen is in front of the codes, see settleOpening
-    @ObservationIgnored var shareTurn = 0           // which sealed file the 5-minute limit belongs to
-    @ObservationIgnored var shareLife = Double(ShareRules.life)     // seconds; tests set a shorter one
+    @ObservationIgnored var shareTurn = 0           // which sealed file here the 5 minutes belong to
+    @ObservationIgnored var shareLife = Double(ShareRules.copyKept) // seconds the sealed file stays here; tests set a shorter one
     var hideCodes = false {                         // saved. The list shows no codes, the account pages do
         didSet { if Self.savedHiding != hideCodes { UserDefaults.standard.set(hideCodes,forKey:Self.hidingKey) } }
     }

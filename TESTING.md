@@ -157,10 +157,23 @@ If a build or device check fails, preserve the error text, macOS version and out
 
 These need real devices, because AirDrop and iCloud cannot be tested in a simulator. Use two people with different Apple Accounts (one owner's devices share People), and demo accounts only.
 
-1. AirDrop a share to an iPhone or iPad within 5 minutes of making it. It lands in Files > Downloads. Tap it once: TouchOTP opens (after Face ID or Touch ID) on Shared With You, without the Share step. Choose Add Account, and check that the file is still in Downloads.
+1. AirDrop a share to an iPhone or iPad within 24 hours of making it. It lands in Files > Downloads. Tap it once: TouchOTP opens (after Face ID or Touch ID) on Shared With You, without the Share step. Choose Add Account, and check that the file is still in Downloads.
 2. Person A chooses Send My Card and sends it. Person B opens it and chooses Send Your Card Back. A opens the reply. Both screens show the same 6 words; read them once on a call, both choose They Match, and check that each now has the other in People.
 3. Add a person by code. On an iPhone or iPad choose **Show My Code** on one device and **Scan Their Code** on the other: the person is added at once. On a Mac choose **Scan Their Code** with the other device's code on screen: it shows 6 words, and the same 6 words are under **My Code** on the other device, on the Mac and the iPhone. Check that the words match, and that the Mac adds the person only after you confirm them.
-4. Open a share more than 7 minutes after it was made (5 minutes plus 2 for clocks). It must say "This share expired at <time>. Ask <name> to share it again."
+4. Open a share more than 24 hours and 2 minutes after it was made (24 hours plus 2 minutes for clocks). It must say "This share expired at <time>. Ask <name> to share it again.", with the date before the time if the deadline was on an earlier day.
+
+## Cards and shares in 2.7.5
+
+On real devices, with demo accounts only.
+
+1. On a Mac, open **Settings → Sharing → People**, choose **Add Person**, then **Send My Card**. The share menu opens with the card file. Send it, and check that it arrives.
+2. On a Mac, open a card someone sent you and choose **Send Your Card Back**. The share menu opens with your card file. Send it, and check that it arrives.
+3. Send a card from a Mac to a real iPhone by Messages. In Messages, touch and hold the file, tap **More**, choose **Save to Files**, then tap the file in the Files app. TouchOTP opens the card.
+4. Do the same with a share, within 24 hours of making it. TouchOTP opens it on Shared With You.
+5. On a Mac, choose **Save as File…** in the share menu from all three places: **Send My Card**, **Send Your Card Back**, and **Share via TouchOTP** on an account's page. Each time, pick a folder and choose **Save**. The file is there, stays there, and opens in TouchOTP on the other person's device.
+6. Save a card again to the same folder under the same name. The Mac asks whether to replace it. Replace it once, and check that the new file opens.
+7. With the save panel open, click another app, then come back. The panel is still there and **Save** still writes the file. In Settings, the page behind the panel may have gone back to the list.
+8. With the save panel open, lock the screen (Control-Command-Q), then unlock. The panel is gone and nothing was saved.
 
 ## iCloud key tools in 2.5
 

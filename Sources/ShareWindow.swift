@@ -6,16 +6,15 @@ import SwiftUI
 // and at the lock, whichever comes first (ISA F22). It is named "TouchOTP Share", never after the site.
 
 @MainActor final class ShareModel: ObservableObject {
-    // How long the sealed file stays on this Mac: the share's own 5 minutes. Tests shorten it.
-    static var life = TimeInterval(ShareRules.life)
+    // How long the sealed file stays on this Mac, which is not how long the share opens (ShareRules.life). Tests shorten it.
+    static var life = TimeInterval(ShareRules.copyKept)
     let account: Account
     @Published private(set) var outgoing: URL?          // the sealed share, while the share menu may have it
     @Published private(set) var to: String?             // the person it was sealed for
     @Published private(set) var until: Date?
     @Published private(set) var problem: String?
-    @Published private(set) var sent: String?           // "Shared with …", once a way to send reported it was sent
+    @Published private(set) var sent: String?           // "Shared with …" or "Saved a file for …", once a way to send reported it
     private(set) var session: Session
-    let anchor = Anchor()
     private var timer: Timer?
     init(_ account: Account,in session: Session) { (self.account,self.session) = (account,session) }
     var people: [Person] { session.sharing.list }
@@ -27,31 +26,38 @@ import SwiftUI
         do {
             let (file,next) = try session.shared { body,now,me in try Sharing.seal(account.id,for:person.id,in:body,me:me,now:now) }
             session = next
-            let url = try Outbox.keep(file,named:ShareRules.shareFileName)
+            let url = try Outbox.keep(file,named:ShareRules.shareFileName), note = MacPeopleWords.saveShareNote(person.name)
             (outgoing,to,until) = (url,person.name,Date().addingTimeInterval(Self.life))
             let clock = Timer(timeInterval:Self.life,repeats:false) { [weak self] _ in MainActor.assumeIsolated { self?.expire() } }
             RunLoop.main.add(clock,forMode:.common)
             timer = clock
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.outgoing == url else { return }
-                SendOut.show(url,self.anchor.view) { [weak self] done in self?.reported(url,sent:done) }
+                // Picked with a click in this page, which runs as the window in front (runWindow).
+                SendOut.show(url,note,MenuAnchor.view(in:NSApp.modalWindow)) { [weak self] in self?.reported(url,$0) }
             }
         } catch { problem = error.localizedDescription }
     }
-    // What the share menu said. Sent: the page closes. Closed or canceled: the file goes, and the person can be chosen again.
-    func reported(_ url: URL,sent done: Bool) {
-        guard outgoing == url else { return }
-        let name = to
+    // What the share menu said. Sent or saved: the page closes. Closed or canceled: the file goes, and the person can be
+    // chosen again. A save that failed says why.
+    func reported(_ url: URL,_ how: SendEnd) {
+        guard outgoing == url, let name = to else { return }
         end()
-        if done, let name = name { sent = "Shared with \(name)"; NSApp.stopModal() }
+        switch how {
+        case .sent: sent = "Shared with \(name)"; NSApp.stopModal()
+        case .saved: sent = "Saved a file for \(name)"; NSApp.stopModal()
+        case .closed: break
+        case .failed(let why): problem = why
+        }
     }
     // The 5 minutes are over: the file goes, and so does the page.
     private func expire() { end(); NSApp.stopModal() }
     func end() {
         timer?.invalidate()
         timer = nil
-        if let file = outgoing { Outbox.erase(file) }
+        let file = outgoing
         (outgoing,to,until) = (nil,nil,nil)
+        if let file = file { Outbox.erase(file) }
     }
     func cancel() { end(); NSApp.stopModal() }
     func key(_ event: NSEvent) -> NSEvent? {
@@ -83,7 +89,6 @@ import SwiftUI
         }
         .frame(width:SettingsWindow.size.width,height:SettingsWindow.size.height)
         .tint(accent)
-        .background(AnchorView(anchor:model.anchor).frame(width:1,height:1))
     }
     private var page: some View {
         SettingsPage(title:model.outgoing == nil ? "Share \(model.account.site)" : "Send \(model.account.site)",
