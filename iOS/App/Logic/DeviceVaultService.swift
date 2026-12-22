@@ -133,7 +133,7 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
         let syncs = await vault.syncing()
         return try handOut(vault,await ask({ try $0.openedByPin(syncs:syncs) }))
     }
-    func setPin(_ pin: String,for session: any VaultSession) async throws {
+    func setPin(_ pin: String,for session: any VaultSession,still: @escaping @MainActor @Sendable () -> Bool = { true }) async throws {
         guard let pins else { throw Problem("An Access PIN is not available on this \(Device.name).") }
         if let problem = PinGuard.problem(pin) { throw Problem(problem) }
         guard let vault = session as? PhoneVault, lock.withLock({ latest === vault }) else { throw LockProblem.canceled }
@@ -142,6 +142,7 @@ final class DeviceVaultService: VaultService, @unchecked Sendable {
         let opener: DeviceCheck.Opener
         do { opener = try await check.face("Set your Access PIN") } catch { throw LockProblem(error) ?? error }
         guard try await ask({ try $0.stillKnown() }) else { throw LockProblem.newFace }
+        guard await still() else { throw LockProblem.canceled }        // locked while Face ID was asking
         try await away {
             guard self.exists else { throw LockProblem.notNow }
             let (_,envelope,key) = try opener(self.file)

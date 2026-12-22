@@ -7,7 +7,7 @@ import UIKit
 // AirDrop reports only when the person closes its panel; an activity that came back while the sheet is up ends nothing.
 struct FileSheet: UIViewControllerRepresentable {
     let file: URL?
-    let done: @MainActor (_ activity: Bool,_ completed: Bool) -> Void
+    let done: @MainActor (_ activity: String?,_ completed: Bool) -> Void     // the chosen way's name, nil when none was chosen
     func makeCoordinator() -> Keeper { Keeper() }
     func makeUIViewController(context: Context) -> UIViewController {
         let place = UIViewController()
@@ -29,7 +29,7 @@ struct FileSheet: UIViewControllerRepresentable {
             // Not while the page is still moving in.
             for _ in 0..<30 where place.view.window == nil || place.transitionCoordinator != nil { try? await Task.sleep(for:.milliseconds(100)) }
             guard keeper.file == file else { return }
-            guard place.view.window != nil else { done(false,false); return }
+            guard place.view.window != nil else { done(nil,false); return }
             let sheet = UIActivityViewController(activityItems:[file],applicationActivities:nil)
             // A file on the clipboard would stay there and travel to nearby devices. The others have no use for it.
             sheet.excludedActivityTypes = [.copyToPasteboard,.saveToCameraRoll,.assignToContact,.print,.addToReadingList]
@@ -37,7 +37,7 @@ struct FileSheet: UIViewControllerRepresentable {
                 MainActor.assumeIsolated {
                     guard keeper.file == file else { return }
                     if finished || type == nil { keeper.sheet = nil }       // over: a lock must not close it again
-                    done(type != nil,finished)
+                    done(type?.rawValue,finished)
                 }
             }
             if place.traitCollection.userInterfaceIdiom == .pad {

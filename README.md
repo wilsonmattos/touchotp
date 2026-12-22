@@ -176,7 +176,9 @@ Some companies sign in through a separate address, such as `sso.example.net/team
 
 ## The vault
 
-Choose **Open vault** from the shield, click the Dock icon, or press the shortcut. One touch opens it, and that touch covers everything you do there until it closes. The one exception is **Show setup QR…**, which asks again. The vault closes when you switch to another app, and after three minutes without use (one minute on an account's page). Its own account pages, forms and questions do not count as switching away. When the Mac goes to sleep, the screen locks or the screen saver starts, every window of the vault closes at once: the list, the account page, the add and edit forms, the Trash and any question. Anything you typed in a form and had not saved is thrown away. After you wake or unlock the Mac, opening the vault asks for Touch ID again.
+Choose **Open vault** from the shield, click the Dock icon, or press the shortcut. The vault opens centered, just below the menu bar, on the screen you are using, with the whole window in view. Account pages, forms and the Trash open in the same place. One touch opens it, and that touch covers everything you do there until it closes. The one exception is **Show setup QR…**, which asks again. The vault closes when you switch to another app, and after three minutes without use (one minute on an account's page). Its own account pages, forms and questions do not count as switching away. When the Mac goes to sleep, the screen locks or the screen saver starts, every window of the vault closes at once: the list, the account page, the add and edit forms, the Trash and any question. Anything you typed in a form and had not saved is thrown away. After you wake or unlock the Mac, opening the vault asks for Touch ID again.
+
+Drag an edge or a corner to make the vault larger. It opens at that size next time, still centered below the menu bar, and the account page and the Trash share it. Zooming with the green button, or a smaller screen, does not change the size it remembers. Settings and forms keep their fixed size.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/vault-dark.png"><img src="Design/screenshots/vault.png" width="640" alt="The vault, listing every account, with a filter, an Add code button and Trash at the bottom left"></picture>
 
@@ -257,7 +259,7 @@ Icons are stored inside your encrypted vault and included in backups.
 
 ## Settings
 
-Choose **Settings…** from the shield, or click the gear in any TouchOTP window.
+Choose **Settings…** from the shield, or click the gear in any TouchOTP window. Settings opens centered below the menu bar, like the vault. While it is open, it stays where you move it.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/settings-dark.png"><img src="Design/screenshots/settings.png" width="560" alt="Settings on the Mac, scrolled to the iCloud group: iCloud is on for 2 Macs, with rows for Recovery Key, Devices, Daily Backups and Turn Off iCloud, and one Done button at the bottom"></picture>
 
@@ -358,6 +360,8 @@ When no device has the Recovery Key and a device cannot open your files in iClou
 
 The folder that was set aside is never read as anybody's iCloud again, never changed, and never erased by TouchOTP, except by [Delete the iCloud Copy](#delete-the-icloud-copy). It takes up space in iCloud until then.
 
+If Start Over cannot finish, everything goes back where it was and your other devices keep syncing. Anything that cannot go back stays, unchanged, in a folder named **Not Put Back**. If TouchOTP quits in the middle, choose **Start Over in iCloud** again to finish, or **Turn On** if Start Over is not offered.
+
 **What your other devices see.** A device that still has the old key notices at its next visit that its key was set aside. It then reads, writes and sends nothing in iCloud, so the two keys never mix. Its accounts and its Trash stay as they are, and it keeps working. Settings says **TouchOTP was started over** and asks for the new key. The old key is refused there. Once it has the new key, its accounts come together with the new iCloud copy, as on any new device.
 
 ### Delete the iCloud copy
@@ -424,6 +428,8 @@ Give one account to someone else who uses TouchOTP, near you or far away, throug
 - **Together:** one of you chooses **Show My Code**, the other **Scan Their Code**. On an iPhone or iPad the camera scans the code, and being there is the proof, so the person is added at once. On a Mac, Scan Their Code selects the code on your screen, as Scan QR from screen does. A code on a screen may be a picture someone sent, so the Mac shows 6 words to check. **My Code** shows the same 6 words under the code on every device, and the person showing it reads them out. Add them only if every word is the same.
 - **Apart:** choose **Send My Card** and send the file. When they open it, both screens show the same 6 words. Call each other and read them. They add you only if every word is the same. If the words differ, the card may not be yours, so do not add it.
 - **Both ways, with one call:** after you open someone's card, TouchOTP offers **Send Your Card Back**. The 6 words come from both cards, so reading them once checks both directions. When you both confirm them, each of you has added the other.
+
+The file TouchOTP makes for **Send My Card** or **Send Your Card Back** is temporary. It is erased once you have sent it or closed the share sheet, after 5 minutes at the latest, or when TouchOTP locks. On an iPhone or iPad, a share sheet that is still open closes then. If the page is still open, **Send Again** (on a Mac after a reply, **Send Your Card Again**) makes a new one.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/people-dark.png"><img src="Design/screenshots/people.png" width="560" alt="People in Settings on the Mac, with the people you share with"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/words-dark.png"><img src="Design/screenshots/words.png" width="560" alt="Check the 6 Words on the Mac, with Send Your Card Back"></picture>

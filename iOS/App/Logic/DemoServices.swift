@@ -243,7 +243,7 @@ final class DemoVault: VaultService, @unchecked Sendable {
         _ = try pins.open(pin,header:Self.header)
         return visit()
     }
-    func setPin(_ pin: String,for session: any VaultSession) async throws {
+    func setPin(_ pin: String,for session: any VaultSession,still: @escaping @MainActor @Sendable () -> Bool) async throws {
         try? await Task.sleep(for:.seconds(0.3))
         try pins.set(pin,key:SymmetricKey(size:.bits256),header:Self.header)
     }

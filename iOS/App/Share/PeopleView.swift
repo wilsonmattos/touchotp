@@ -140,7 +140,7 @@ struct PeopleView: View {
             BigButton("Send Again",symbol:"square.and.arrow.up",kind:.plain) { model.go(.sendCard) }.disabled(desk.card == nil)
             BigButton("Done") { model.go(.list) }.key(.cancelAction)
         }
-        .background { FileSheet(file:desk.cardFile) { activity,completed in if completed || !activity { model.endCardFile() } } }
+        .background { FileSheet(file:desk.cardFile) { model.cardSheetReported(activity:$0,completed:$1) } }
     }
 
     @ViewBuilder private func person(_ id: UUID) -> some View {

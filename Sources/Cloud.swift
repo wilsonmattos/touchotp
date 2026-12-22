@@ -529,7 +529,7 @@ extension Cloud {
     }
     // Start Over in iCloud: every device file at the top, the daily copies and the notes are moved, byte for
     // byte, into a folder of their own, the device files first. Only when every device file is here, so that
-    // none arrives later at the top. Throws before anything moved, or when something could not be moved.
+    // none arrives later at the top. When something cannot be moved, everything goes back (putBack) and it throws.
     @discardableResult static func setAsideAll() throws -> String? {
         guard available else { throw Problem(CloudText.unreachable) }
         let fm = FileManager.default, top = folder.top(), devices = top.filter { SyncFolder.deviceFile($0) != nil }
@@ -543,10 +543,30 @@ extension Cloud {
         while fm.fileExists(atPath:folder.url.appendingPathComponent(name).path) { name = SyncFolder.asideName()+" \(n)"; n += 1 }
         let aside = folder.url.appendingPathComponent(name,isDirectory:true)
         try fm.createDirectory(at:aside,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
-        var failed = 0
-        for each in moving { do { try fm.moveItem(at:folder.url.appendingPathComponent(each),to:aside.appendingPathComponent(each)) } catch { failed += 1 } }
-        guard failed == 0 else { throw Problem(CloudText.notAside) }
+        do {
+            for each in moving {
+                try fm.moveItem(at:folder.url.appendingPathComponent(each),to:aside.appendingPathComponent(each))
+                #if TESTING
+                movedAside?(each)
+                #endif
+            }
+        } catch { putBack(name); throw Problem(CloudText.notAside) }
         return name
+    }
+    #if TESTING
+    // Tests: something happens right after this one was moved.
+    nonisolated(unsafe) static var movedAside: ((String) -> Void)?
+    #endif
+    // A Start Over that did not finish: everything in its folder goes back to where it was, and the empty folder goes.
+    // Never over a file that came to the top meanwhile: each move is one step that fails when the place is taken. What
+    // cannot go back stays in the folder, byte for byte, and only the folder's name changes. Under its "Set Aside" name
+    // every device of the old key would stop and ask for a new key that nobody has. If that fails too, the folder keeps
+    // its name, and Start Over (or Turn On, with no device file at the top) is offered again.
+    static func putBack(_ name: String) {
+        let aside = folder.url.appendingPathComponent(name,isDirectory:true)
+        func move(_ from: URL,_ to: String) { _ = renamex_np(from.path,folder.url.appendingPathComponent(to).path,UInt32(RENAME_EXCL)) }
+        for each in (try? FileManager.default.contentsOfDirectory(atPath:aside.path)) ?? [] { move(aside.appendingPathComponent(each),each) }
+        if rmdir(aside.path) != 0 { move(aside,"Not Put Back "+name.dropFirst(SyncFolder.asidePrefix.count)) }
     }
 }
 

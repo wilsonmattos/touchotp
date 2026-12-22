@@ -16,6 +16,18 @@ final class UserDefaults: @unchecked Sendable {
     func bool(forKey key: String) -> Bool { object(forKey:key) as? Bool ?? false }
 }
 
+// The app's temporary folder for these tests: test.sh's own, never the real one, where a TouchOTP that runs on this Mac
+// keeps what it is sending (Sharing). macOS ignores TMPDIR for it, so the folder comes from test.sh. Before any test.
+@MainActor func useOwnTemporaryFolder() {
+    func plain(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
+    let real = plain(URL.temporaryDirectory.appendingPathComponent("Sharing",isDirectory:true))
+    if let own = ProcessInfo.processInfo.environment["TOUCHOTP_TEMP"], !own.isEmpty { AppModel.temporary = URL(fileURLWithPath:own,isDirectory:true) }
+    guard plain(AppModel.outbox) != real else {
+        print("FAILED the tests would empty the real Sharing folder, which a running TouchOTP uses: \(real). Run them with bash iOS/test.sh. Nothing was changed.")
+        exit(1)
+    }
+}
+
 struct Failed: Error { let message: String }
 func expect(_ ok: Bool,_ message: String) throws { if !ok { throw Failed(message:message) } }
 func refuses(_ message: String,_ body: () async throws -> Void) async throws {

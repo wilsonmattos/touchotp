@@ -32,14 +32,91 @@ func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
     }
 }
 
+// Where every window of the app opens (Placement.swift has the geometry): centered, right under the menu bar, on the
+// screen the person is using. For a click that is the screen with the mouse, for the keyboard shortcut and for otp in
+// Terminal the one they are typing on. Inside one visit, the next window takes the place of the last one.
+@MainActor enum WindowPlace {
+    // Vars only for the windows test, which brings its own displays.
+    static var screens: () -> [ScreenArea] = { NSScreen.screens.map { ScreenArea(frame:$0.frame,visible:$0.visibleFrame) } }
+    static var mouse: () -> NSPoint = { NSEvent.mouseLocation }
+    static var pressed: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    static var typing: () -> NSPoint? = { NSScreen.main.map { NSPoint(x:$0.frame.midX,y:$0.frame.midY) } }
+
+    private static var asked: NSPoint?      // on the screen where the person asked for a window
+    private static var last: NSPoint?       // the middle of the top edge of the visit's last window, where it closed
+    private static var sizes: [WindowSize:NSSize] = [:]     // how large the visit's last window of a kind was, also zoomed
+    private static func top(_ window: NSWindow) -> NSPoint { NSPoint(x:window.frame.midX,y:window.frame.maxY) }
+
+    // Called before TouchOTP comes to the front, while the screen in use is still the person's own.
+    static func ask(typed: Bool) { asked = typed ? typing() : mouse() }
+    static func visit(typed: Bool) { ask(typed:typed); last = nil; sizes = [:] }
+    // The gear: Settings opens on the screen of the window it was clicked in.
+    static func ask(from window: NSWindow?) { if let window = window { asked = top(window) } }
+
+    // A new window. next: one of a visit, which takes the place of the window before it, and with the same kind also its size.
+    static func open(_ window: NSWindow,_ full: NSSize,least: NSSize? = nil,kind: WindowSize? = nil,next: Bool) {
+        let least = least ?? full, size = kind.flatMap { sizes[$0] } ?? full
+        let before = next ? last : nil
+        guard let point = before ?? asked ?? typing(), let area = Placement.area(at:point,of:screens()) else {
+            window.contentMinSize = least; window.setContentSize(size)      // no display at all
+            return
+        }
+        put(window,Placement.frame(size,in:area.visible,top:before),least)
+    }
+    static func closed(_ window: NSWindow,kind: WindowSize? = nil) {
+        last = top(window)
+        if let kind = kind { sizes[kind] = window.frame.size }
+    }
+    // The displays changed while the window is open.
+    static func keep(_ window: NSWindow,_ full: NSSize,least: NSSize? = nil) { put(window,Placement.kept(window.frame,full:full,in:screens()),least ?? full) }
+    private static func put(_ window: NSWindow,_ frame: NSRect,_ least: NSSize) {
+        // Smaller than its least size only on a screen that is too small for it.
+        window.contentMinSize = NSSize(width:min(least.width,frame.width),height:min(least.height,frame.height))
+        if window.frame != frame { window.setFrame(frame,display:false) }
+    }
+    static func watch(_ change: @escaping @MainActor () -> Void) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main) { _ in
+            MainActor.assumeIsolated { change() }
+        }
+    }
+}
+
+// A page with nothing in it that scrolls. On a screen too short for it, the whole page does, so its buttons can be reached.
+struct ShortScreen<Page: View>: View {
+    let height: CGFloat
+    @ViewBuilder let page: Page
+    var body: some View {
+        GeometryReader { room in
+            if room.size.height < height { ScrollView { page.frame(width:room.size.width,height:height) } }
+            else { page.frame(width:room.size.width,height:room.size.height) }
+        }
+    }
+}
+
 @MainActor private final class ModalCloser: NSObject, NSWindowDelegate {
+    let least: NSSize, kind: WindowSize?
+    private(set) var full: NSSize           // its own size: the remembered one, or the built-in one
+    private var start: NSRect?
+    init(_ size: NSSize,_ kind: WindowSize?) { (least,self.kind) = (size,kind); full = kind?.kept(least:size) ?? size }
+    // macOS reports Zoom, and any animated change of size, as a live resize too. No mouse button is down when those start.
+    func windowWillStartLiveResize(_ notification: Notification) {
+        start = WindowPlace.pressed() ? (notification.object as? NSWindow)?.frame : nil
+    }
+    func windowDidEndLiveResize(_ notification: Notification) {
+        defer { start = nil }
+        guard let kind = kind, let start = start, let window = notification.object as? NSWindow, !window.styleMask.contains(.fullScreen),
+              let size = Placement.chosen(from:start,to:window.frame,full:full,least:least) else { return }
+        full = size
+        kind.keep(size)
+    }
     func windowWillClose(_ notification: Notification) { NSApp.stopModal() }
 }
 
 // Runs one window until it finishes, is closed or times out. With secret, it
-// also closes when another app takes focus, unless it is minimized.
+// also closes when another app takes focus, unless it is minimized. With remembers, it opens at the size the person gave it;
+// size is then the smallest one, and the one to start with.
 @MainActor func runWindow<V: View>(_ view: V,_ size: NSSize,title: String,lifetime: Double,secret: Bool,
-                                        resizable: Bool = true,first: NSView? = nil,key: @escaping (NSEvent) -> NSEvent?) {
+                                        resizable: Bool = true,remembers kind: WindowSize? = nil,first: NSView? = nil,key: @escaping (NSEvent) -> NSEvent?) {
     // The screen went away during this visit: nothing in it opens again.
     if VisitLock.locked { return }
     var style: NSWindow.StyleMask = [.titled,.closable,.miniaturizable,.fullSizeContentView]
@@ -55,17 +132,17 @@ func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
     panel.isReleasedWhenClosed = false
     panel.isRestorable = false
     panel.collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary]
-    panel.contentMinSize = size
     // Never show codes or account names in the Dock while minimized.
     panel.miniwindowImage = NSApp.applicationIconImage
-    let closer = ModalCloser()
+    let closer = ModalCloser(size,kind)
     panel.delegate = closer
     // The view draws its own header beside the window buttons. Keep the window
     // at its own size instead of growing it by the title bar's height.
     let host = NSHostingView(rootView:view.ignoresSafeArea())
     host.sizingOptions = []
     panel.contentView = host
-    panel.center()
+    WindowPlace.open(panel,closer.full,least:size,kind:kind,next:true)
+    let displays = WindowPlace.watch { WindowPlace.keep(panel,closer.full,least:size) }
     NSApp.activate(ignoringOtherApps:true)
     panel.makeKeyAndOrderFront(nil)
     if let first = first {
@@ -89,7 +166,9 @@ func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
     _ = NSApp.runModal(for:panel)
     timer.invalidate()
     if let observer = observer { NSEvent.removeMonitor(observer) }
+    NotificationCenter.default.removeObserver(displays)
     panel.delegate = nil
+    WindowPlace.closed(panel,kind:kind)
     panel.close()
     panel.contentView = nil
 }

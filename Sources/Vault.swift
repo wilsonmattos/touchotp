@@ -160,7 +160,7 @@ private struct RowWidth: PreferenceKey {
                     AddCodeOptions(site:model.site,start:{ model.start($0) },back:{ model.adding = false })
                 } else { content }
             }.padding(EdgeInsets(top:10,leading:22,bottom:20,trailing:22))
-        }.frame(minWidth:640,maxWidth:.infinity,minHeight:500,maxHeight:.infinity)
+        }.frame(minWidth:640,maxWidth:.infinity,maxHeight:.infinity)
     }
     // When the site could not be read there is no tag, so the reason is shown whole here: it says
     // what to change. No site at all (menu, Dock) shows nothing.
@@ -412,10 +412,12 @@ private struct RowWidth: PreferenceKey {
     private static let shareSymbol = NSImage(systemSymbolName:"person.line.dotted.person",accessibilityDescription:nil) != nil ? "person.line.dotted.person" : "person.2"
     @ObservedObject var model: EntryModel
     var body: some View {
-        VStack(spacing:0) {
-            WindowHeader(name:"Account",back:("Vault",{ model.finish(.back) }))
-            content
-        }.frame(minWidth:640,maxWidth:.infinity,minHeight:500,maxHeight:.infinity)
+        ShortScreen(height:500) {
+            VStack(spacing:0) {
+                WindowHeader(name:"Account",back:("Vault",{ model.finish(.back) }))
+                content
+            }.frame(minWidth:640,maxWidth:.infinity,maxHeight:.infinity)
+        }
     }
     // Username, host and tags, whichever there are.
     private func detailLine(_ a: Account) -> String {
@@ -491,7 +493,7 @@ private struct RowWidth: PreferenceKey {
     var entries = session.accounts
     guard let index = entries.firstIndex(where:{ $0.id == id }) else { return session }
     let model = EntryModel(entries[index])
-    runWindow(EntryView(model:model),NSSize(width:640,height:500),title:"Account",lifetime:60,secret:true) { model.key($0) }
+    runWindow(EntryView(model:model),NSSize(width:640,height:500),title:"Account",lifetime:60,secret:true,remembers:.vault) { model.key($0) }
     // A new icon is kept however the page closed.
     entries[index].icon = model.account.icon
     // Copying, another app in front, the time limit, the gear or the screen going away end the visit.
@@ -582,7 +584,7 @@ private struct RowWidth: PreferenceKey {
         let list = VaultList(visit.session), kept = filter
         let model = try await onRunLoop { () -> VaultModel in
             let model = VaultModel(list,context:context,filter:kept)
-            runWindow(VaultView(model:model),NSSize(width:640,height:500),title:"Vault",lifetime:180,secret:true) { model.key($0) }
+            runWindow(VaultView(model:model),NSSize(width:640,height:500),title:"Vault",lifetime:180,secret:true,remembers:.vault) { model.key($0) }
             return model
         }
         if VisitLock.locked { return }

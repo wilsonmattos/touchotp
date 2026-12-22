@@ -10,7 +10,7 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>0</string>
 <key>TouchOTPCommit</key><string>none</string>
-<key>CFBundleShortVersionString</key><string>2.7.5</string>
+<key>CFBundleShortVersionString</key><string>2.7.6</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSUbiquitousContainers</key><dict><key>iCloud.com.rapidcrush.touchotp</key><dict>

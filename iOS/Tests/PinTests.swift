@@ -26,7 +26,7 @@ private final class Heard: CloudService, @unchecked Sendable {
 // stand-ins of the Access PIN. A new vault gets a device key of its own, so a vault that was set aside is another vault.
 private final class PinPhone: @unchecked Sendable {
     private let lock = NSLock()
-    private var _face = "owner", _record: FaceRecord?, _time: TimeInterval = 5000, _asked = 0, _no: LockProblem?, _unread = false
+    private var _face = "owner", _record: FaceRecord?, _time: TimeInterval = 5000, _asked = 0, _no: LockProblem?, _unread = false, _during: (@MainActor @Sendable () -> Void)?
     private func locked<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
     var face: String { get { locked { _face } } set { locked { _face = newValue } } }
     var time: TimeInterval { get { locked { _time } } set { locked { _time = newValue } } }
@@ -34,6 +34,7 @@ private final class PinPhone: @unchecked Sendable {
     var faceID: Int { locked { _asked } }                                                   // Face ID questions so far
     var no: LockProblem? { get { locked { _no } } set { locked { _no = newValue } } }      // Face ID says this instead of yes
     var unread: Bool { get { locked { _unread } } set { locked { _unread = newValue } } }   // the record of the faces cannot be read
+    var during: (@MainActor @Sendable () -> Void)? { get { locked { _during } } set { locked { _during = newValue } } }     // happens while Face ID asks
     let chip = DemoChip(), store = DemoPinStore(), cloud = Heard(), key = SymmetricKey(size:.bits256), folder: URL
     private(set) var service: DeviceVaultService!
     init() throws {
@@ -46,6 +47,7 @@ private final class PinPhone: @unchecked Sendable {
         let key = key
         service = DeviceVaultService(cloud:cloud,folder:folder,check:DeviceCheck(name:{ "Face ID" },face:{ _ in
             self.locked { self._asked += 1 }
+            await self.during?()
             if let no = self.no { throw no }
             return { file in
                 guard FileManager.default.fileExists(atPath:file.path) else {
@@ -110,6 +112,31 @@ enum PinTests { @MainActor static func run() async {
         other.no = nil; other.face = "owner and somebody"
         do { try await other.service.setPin(pinRight,for:mine); throw Failed(message:"a new face set the PIN") } catch LockProblem.newFace {}
         try expect(other.store.seal == nil,"kept for a new face")
+    }
+    await test("T-572 a lock while Face ID asks keeps no new Access PIN, and leaves the one that was there") {
+        let phone = try PinPhone()
+        _ = try await phone.open().add(demoAccount("Alder"))
+        let model = AppModel(Services(vault:phone.service,cloud:phone.cloud))
+        @MainActor func open() async throws { await model.unlock(); try await until("open") { model.isOpen && !model.refreshing } }
+        await model.start(); try await open()
+        phone.during = { model.lock() }
+        let asked = phone.faceID
+        try expect(!(await model.setPin(pinRight,pinRight)),"a PIN was set after a lock")
+        try expect(phone.faceID == asked+1,"Face ID was not asked, so this proves nothing")
+        try expect(phone.store.seal == nil,"a first PIN was kept after a lock")
+        try expect(model.pin.problem == nil && model.banner == nil,"something is said: \(model.pin.problem ?? "")")
+        phone.during = nil
+        try await open()
+        try expect(await model.setPin(pinRight,pinRight),"not set without a lock: \(model.pin.problem ?? "")")
+        phone.during = { model.lock() }
+        try expect(!(await model.setPin(pinWrong,pinWrong)),"the PIN was changed after a lock")
+        phone.during = nil
+        _ = try await phone.service.open(pin:pinRight)
+        try await open()
+        phone.during = { model.lock() }
+        await model.turnOffPin()
+        phone.during = nil
+        try expect(await phone.service.pinState().isOn,"the PIN was turned off after a lock")
     }
     await test("T-440 the Access PIN is offered once, when the vault is made, and needs the same PIN twice") {
         let m = await demo(.cloudOff,pin:false)

@@ -83,7 +83,6 @@ import AppKit
         // Legacy best effort only. macOS does not guarantee capture exclusion.
         sharingType = .none
         let content = NSView(frame:NSRect(x:0,y:0,width:440,height:552))
-        contentView = content
         func line(_ value: String,_ y: CGFloat,_ font: NSFont) {
             let label = NSTextField(labelWithString:value)
             label.font = font
@@ -110,7 +109,18 @@ import AppKit
         close.frame = NSRect(x:298,y:17,width:116,height:32)
         close.keyEquivalent = "\r"
         content.addSubview(close)
-        center()
+        let size = content.frame.size
+        WindowPlace.open(self,size,next:true)
+        if frame.height < size.height {
+            // A screen too short for the panel: it scrolls, from the top.
+            let short = NSScrollView(frame:NSRect(origin:.zero,size:frame.size))
+            short.hasVerticalScroller = true
+            short.drawsBackground = false
+            short.automaticallyAdjustsContentInsets = false
+            short.documentView = content
+            contentView = short
+            content.scroll(NSPoint(x:0,y:size.height-frame.height))
+        } else { contentView = content }
         // Render only after the panel is actually frontmost.
         NSApp.activate(ignoringOtherApps:true)
         makeKeyAndOrderFront(nil)
@@ -118,6 +128,7 @@ import AppKit
             active = false
             square.bitmap = nil
             self.record = nil
+            WindowPlace.closed(self)
             orderOut(nil)
             contentView = nil
             NotificationCenter.default.removeObserver(self)
