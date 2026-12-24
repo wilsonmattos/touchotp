@@ -113,7 +113,7 @@ private final class Hit: @unchecked Sendable {
     var running: [String] { given.names }
     private var time = Date(timeIntervalSince1970:1_800_000_000)
     func wait(_ seconds: TimeInterval) { time += seconds }
-    init(share: ShareDevice? = DemoSharing.this) throws {
+    init(share: ShareDevice? = DemoSharing.own()) throws {
         for k in lateSettings { UserDefaults.standard.removeObject(forKey:k) }
         Cloud.scratch = try scratchFolder()
         let ask = ask, key = SymmetricKey(size:.bits256), folder = try scratchFolder().appendingPathComponent("TouchOTP",isDirectory:true)
@@ -143,7 +143,7 @@ private final class Hit: @unchecked Sendable {
         try await late("open") { self.model.isOpen && self.cloud.looks > before && !self.model.refreshing }      // the look at iCloud is over
     }
     // Open, with one account, and connected to iCloud when it `syncs`.
-    static func ready(syncs: Bool,share: ShareDevice? = DemoSharing.this) async throws -> LatePhone {
+    static func ready(syncs: Bool,share: ShareDevice? = DemoSharing.own()) async throws -> LatePhone {
         let phone = try LatePhone(share:share)
         await phone.model.start()
         phone.model.moved(to:.active)
@@ -628,6 +628,7 @@ enum LateTests { @MainActor static func run() async {
             await n.start(); n.moved(to:.active)
             try await n.getOldAccounts(replaced([]))
             try expect(n.phase == .welcome && !other.vault.exists && other.ask.asked == 0 && n.notice?.title == "No accounts are missing here","\(n.phase), \(n.notice?.title ?? "no result")")
+            try expect(DemoSharing.isWhole,"the demo iPhone of the other tests lost its sharing keys")
         }
         await test("T-594 a no to Face ID adds nothing, and iCloud that was turned on meanwhile is said and adds nothing") {
             let phone = try await LatePhone.ready(syncs:false), m = phone.model, old = replaced([birch])

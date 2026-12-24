@@ -102,3 +102,10 @@ func demoAccount(_ site: String,digits: Int = 6,period: Int = 30) -> Account {
     Account(site:site,username:"demo@example.com",url:"",tags:"",notes:"",
             token:Token(key:Data((site+"-demo-only-not-a-real-key").utf8),digits:digits,period:period))
 }
+
+// The demo iPhone's sharing keys. A test that makes or erases a vault takes a device of its own: a new vault deletes the keys
+// of its device, and other tests open shares that were made for DemoSharing.this.
+extension DemoSharing {
+    static func own() -> ShareDevice { let made = device("demo-this-iphone"); _ = try? made.handles(create:true); return made }
+    static var isWhole: Bool { (try? this.handles(create:false))??.agreeKey == keys("demo-this-iphone").agree }
+}

@@ -206,7 +206,7 @@ enum OldAccountsTests { @MainActor static func run() async {
             guard FileManager.default.fileExists(atPath:url.path) else { return (nil,DeviceFile(version:1,wrapped:Data("not a real key".utf8),peer:Data(repeating:4,count:65),box:Data()),secret) }
             let raw = try readLimited(url)
             return (raw,try JSONDecoder().decode(DeviceFile.self,from:raw),secret)
-        } },passcode:{ _ in }),faces:faces,pins:nil,share:DemoSharing.this)
+        } },passcode:{ _ in }),faces:faces,pins:nil,share:DemoSharing.own())
         let model = AppModel(Services(vault:service,cloud:cloud))
         await model.start(); model.moved(to:.active)
         try await model.add(alder)
@@ -246,6 +246,7 @@ enum OldAccountsTests { @MainActor static func run() async {
         try expect(model.syncing && Set(model.accounts.map(\.site)) == ["Alder","Birch","Cedar"],"\(model.accounts.map(\.site))")
         model.lock()
         for k in ["cloudOn","cloudLast","cloudTrouble","cloudGone","cloudErasing","cloudAsks","passwordAdvice","cloudExpecting"] { UserDefaults.standard.removeObject(forKey:k) }
+        try expect(DemoSharing.isWhole,"the demo iPhone of the other tests lost its sharing keys")
     }
 
     await test("T-596 a vault where iCloud is on is refused, so nothing is added that a visit would send") {

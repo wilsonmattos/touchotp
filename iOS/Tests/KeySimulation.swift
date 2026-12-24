@@ -194,6 +194,9 @@ final class KeySimulation: @unchecked Sendable {
         let shelf = Shelf(), faces = Faces(), stage = Stage(), ticks = Ticks(), trail = Trail(), eye: Eye
         var settings: [String:Any] = [:], known: [Int:Seen] = [:], alive = true, waited = false
         var cloud: PhoneCloud!, service: DeviceVaultService!, visit: (any VaultSession)!, before: [PhoneCloud] = []
+        // What happens in the middle of a change of the key: the vault has the new one, iCloud Keychain gets it, and nothing about it
+        // is in iCloud Drive yet. Not before the change: the app first sends its own file, and refuses when that does not work.
+        var midway: (() -> Void)?
         // The judge's own notes: the key it had last, the one that a person just chose, the unbroken row of changes that a person
         // made here up to the key it has now, what each of those replaced, and its accounts after the last step.
         var used: Data?, picked: Data?, run: [Data] = [], changed: [Data:Data] = [:], had: [UUID:String] = [:]
@@ -216,7 +219,7 @@ final class KeySimulation: @unchecked Sendable {
             stage.end(after:nil)
             if let cloud { before.append(cloud) }
             let faces = FaceGuard(self.faces.store), key = key
-            let keys = CloudKeys(load:{ CloudKey.load() },share:{ CloudKey.share($0) },all:{ CloudKey.all() },shareChanged:{ CloudKey.shareChanged($0) },forgetAll:{ CloudKey.forgetAll() })
+            let keys = CloudKeys(load:{ CloudKey.load() },share:{ CloudKey.share($0) },all:{ CloudKey.all() },shareChanged:{ [weak self] state in defer { self?.midway?() }; return CloudKey.shareChanged(state) },forgetAll:{ CloudKey.forgetAll() })
             cloud = PhoneCloud(keys:keys,sight:eye.sight(stage,{ [weak self] in self?.look() }),clock:{ [ticks] in ticks.next() },pace:0.001,limit:5,faces:faces)
             service = DeviceVaultService(cloud:cloud,folder:home,check:DeviceCheck(name:{ "Face ID" },face:{ _ in { file in
                 guard FileManager.default.fileExists(atPath:file.path) else { return (nil,DeviceFile(version:1,wrapped:Data("not a real key".utf8),peer:Data(repeating:4,count:65),box:Data()),key) }
@@ -679,13 +682,16 @@ final class KeySimulation: @unchecked Sendable {
     @discardableResult private func change(_ d: Device,ends: Bool = false,how given: Int? = nil) async throws -> Secret? {
         guard let old = d.salt else { return nil }
         let how = given ?? (ends ? dice.below(3) : -1), looks = dice.below(4), own = d.own!
-        let copies = Cloud.folderOf(d.sky).copies(d.saved()!.sync!.device).map(\.lastPathComponent)
+        let device = d.saved()!.sync!.device
         let refused: String? = try await act(d,"a change of the key") {
             if await d.cloud.status().asks == "both" { Cloud.note(asks:nil) }          // the person looks at the key first
             guard await d.cloud.status().asks == nil else { return "the page asks for a key" }
-            if how == 0 { d.stage.end(after:looks) }
-            if how == 1 { self.hold(d,[own]) }                                          // the note is written, and this file is not
-            if how == 2 { self.hold(d,copies.map { "History/"+$0 }) }
+            d.midway = {
+                if how == 0 { d.stage.end(after:looks) }
+                if how == 1 { self.hold(d,[own]) }                                      // the note is written, and this file is not
+                if how == 2 { self.hold(d,Cloud.folderOf(d.sky).copies(device).map { "History/"+$0.lastPathComponent }) }
+            }
+            defer { d.midway = nil }
             do { _ = try await d.visit.changeKey() } catch { return error.localizedDescription }
             guard let new = d.salt else { return "nothing" }
             (d.run,d.picked) = ((d.run.last == old ? d.run : [old])+[new],new)
@@ -696,7 +702,12 @@ final class KeySimulation: @unchecked Sendable {
         let new = key(d)!
         written.append(new)
         say(d,"changes the key to \(name(new.salt))"); count("a key changed")
-        if ends { say(d,"  and the app ends in the middle"); count("the app ended while the key changed"); try await start(d) }
+        if ends {
+            // In the middle only when its own file still has the key before.
+            let half = Cloud.salt(url(d,own)) == old
+            say(d,half ? "  and the app ends in the middle" : "  and the app ends right after it"); count(half ? "the app ended while the key changed" : "the app ended after a change of the key")
+            try await start(d)
+        }
         return new
     }
     // Files that cannot be moved or written over, until `release`.
@@ -1024,7 +1035,10 @@ final class KeySimulation: @unchecked Sendable {
         // app ends before the new key is kept, and B is not opened again. A's file is set aside with the old key, and nothing is at the top.
         case .asideAlone:
             try await turnOff(b); try send(b)
-            _ = try await change(a,ends:true,how:1); try send(a)
+            guard let new = try await change(a,ends:true,how:1) else { throw broken("the key was not changed") }
+            try send(a)
+            let note = files.values.first { $0.path == "Keys/"+SyncFolder.noteName(first.salt) }, file = files.values.first { $0.path == a.own }
+            guard let note, KeyNote.open(note.data,key:SymmetricKey(data:first.key)) == new.salt, let file, Backup.salt(of:file.data) == first.salt else { throw broken("the change is not half done") }
             try carry(b,all:true)
             _ = try await act(b,"a Start Over that ends") { try await b.cloud.startOver() }
             try send(b); b.alive = false; say(b,"starts over, the app ends before the new key is kept, and it is lost"); count("the app ended in a Start Over")
