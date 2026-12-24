@@ -459,7 +459,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
             let closed = all.intersection(strangers).count
             var status = CloudStatus(on:true,devices:max(all.count-closed,1),updated:Cloud.updated,
                                problem:!reachable ? CloudWords.off : Cloud.problem ?? notLeaving() ?? (split ? CloudWords.split : nil),
-                               strangers:closed,waiting:late.count,news:theirs.subtracting(late).contains { read[$0] != stamp($0) } || owed.map { reachable && arrivals.look($0,newest:true) == .here } ?? false)
+                               strangers:closed,waiting:late.count,news:theirs.subtracting(late).contains { read[$0] != stamp($0) } || owed.map { reachable && arrivals.look($0,newest:true) == .here && Cloud.isReadable(url($0)) } ?? false)
             // The Recovery Key was changed on another device, and the new one is not here: the page asks for it.
             if next != nil { (status.asks,status.problem) = ("changed",status.problem ?? CloudText.changed) }
             else if Cloud.asks == "both" { status.asks = "both" }
@@ -573,6 +573,10 @@ extension PhoneCloud {
                 guard gathered, !files.contains(where:{ arrivals.look($0) == .late }) else { return nil }
                 let password = Sync.newPassword(), salt = Sync.newSalt(), key = try derive(password,salt)
                 startedOver = nil
+                // The app can end before the vault has the new key. That is meant to need no repair and loses no account: every
+                // device keeps its own, the others say what to do, also when no device has a new key, and doing Start Over again
+                // here finishes it. A key that was shared before the files moved would be one that no file proves, which no device
+                // takes. See "When TouchOTP ends in the middle" in Design/SYNC.md.
                 startedOver = try Cloud.setAsideAll(arrivals) { try Self.go(pass) }
                 (listed,strangers,tried) = ([],[],[:])
                 // What iCloud listed at the top a moment ago is in the folder now.

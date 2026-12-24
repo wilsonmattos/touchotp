@@ -91,6 +91,9 @@ extension Cloud {
 @MainActor func startOverInCloud(_ vault: () throws -> Session) throws -> String {
     let session = try vault()
     guard Cloud.prepare() else { throw Problem(CloudText.downloading) }
+    // When the app ends between the two steps, nothing is put back: Start Over is offered again where the key is asked for, and
+    // doing it again finishes it. The other devices keep their accounts and say what to do. To share the new key first would
+    // leave a key in iCloud Keychain that no file proves. See "When TouchOTP ends in the middle" in Design/SYNC.md.
     let state = try Cloud.newState(), aside = try Cloud.setAsideAll()
     // Without a new copy in its place, what was set aside goes back: no device may wait for a key that nobody has.
     do { try session.startSync(state) } catch { throw Cloud.undone(error,left:aside.flatMap(Cloud.putBack)) }

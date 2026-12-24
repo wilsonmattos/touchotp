@@ -112,11 +112,19 @@ enum Cloud {
     static let behind = "iCloud has newer changes from this device. They are combined with your accounts the next time you unlock TouchOTP."
     // This device's own file is not here, or iCloud has a newer copy of it than the one here: the vault and that one can both have
     // come back from an older copy, and the newer one may be the last place that has an account. However long it takes, nothing
-    // is written over it and it is not erased. What to say meanwhile. nil: it is here, or there is none.
+    // is written over it and it is not erased. The same while it is here and the system cannot read it. What to say meanwhile.
+    // nil: it is here, or there is none.
     static func unreadOwn(_ state: SyncState,_ view: Arrivals = looking) -> String? {
         let name = folder.file(state.device).lastPathComponent
         guard view.listed.contains(name) || folder.top().contains(where:{ SyncFolder.plain($0) == name }) else { return nil }
-        switch view.look(name,newest:true) { case .here: return nil; case .late: return waiting; case .never: return ownNever }
+        var coming = view.look(name,newest:true)
+        let unreadable = "unreadable "+name
+        if coming == .here, !isReadable(folder.url.appendingPathComponent(name)) { coming = view.wait(unreadable) } else { view.forget(unreadable) }
+        switch coming { case .here: return nil; case .late: return waiting; case .never: return ownNever }
+    }
+    // Whether its bytes can be read now, whatever they are. An empty one has nothing to read.
+    static func isReadable(_ url: URL) -> Bool {
+        (try? readLimited(url)) != nil || (try? FileManager.default.attributesOfItem(atPath:url.path))?[.size] as? Int == 0
     }
     // Also while it is still locked with a Recovery Key that this one replaced: it may know more all the same. `damaged`: it is
     // no file of ours, or its own key does not open it, so nobody can. One with a key that this vault never had: see held.
