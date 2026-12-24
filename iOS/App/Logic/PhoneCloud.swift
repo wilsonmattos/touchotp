@@ -426,10 +426,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
             // Only a synced vault sends, so the switch is wrong if it says otherwise.
             if !Cloud.enabled { Cloud.note(enabled:true) }
             guard reachable else { Cloud.note(problem:CloudWords.off); return }
-            let own = name(state)
-            mine = own
-            // iOS may name a file only in iCloud's own list. Not here is not the same as not there.
-            if everyone().contains(own), sight.copy(url(own)) == .missing { ask([own]); Cloud.note(problem:Cloud.waiting); return }
+            mine = name(state)
             Cloud.push(body,shared(),arrivals)
             // The notes that this phone wrote itself are no news. One of another device in the same place is.
             for old in state.run {
@@ -455,14 +452,14 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
             let theirs: Set<String> = mine == nil || !reachable ? [] : all.filter { $0 != mine }
             let late: Set<String> = theirs.filter { sight.copy(url($0)) == .missing }
             ask(theirs)         // a download that failed is not announced
-            // Our own file was away when something had to be sent. Once it is here, that can go on.
-            let owed = Cloud.problem == Cloud.waiting ? mine : nil
+            // Our own file was away, or not the newest, when something had to be sent. Once it is here, that can go on.
+            let owed = [Cloud.waiting,Cloud.ownNever].contains(Cloud.problem) ? mine : nil
             if let owed = owed { ask([owed]) }
             if let mine = mine { all.insert(mine) }
             let closed = all.intersection(strangers).count
             var status = CloudStatus(on:true,devices:max(all.count-closed,1),updated:Cloud.updated,
                                problem:!reachable ? CloudWords.off : Cloud.problem ?? notLeaving() ?? (split ? CloudWords.split : nil),
-                               strangers:closed,waiting:late.count,news:theirs.subtracting(late).contains { read[$0] != stamp($0) } || owed.map { reachable && sight.copy(url($0)) != .missing && arrivals.look($0,newest:true) != .late } ?? false)
+                               strangers:closed,waiting:late.count,news:theirs.subtracting(late).contains { read[$0] != stamp($0) } || owed.map { reachable && arrivals.look($0,newest:true) == .here } ?? false)
             // The Recovery Key was changed on another device, and the new one is not here: the page asks for it.
             if next != nil { (status.asks,status.problem) = ("changed",status.problem ?? CloudText.changed) }
             else if Cloud.asks == "both" { status.asks = "both" }

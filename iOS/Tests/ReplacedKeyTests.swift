@@ -648,18 +648,47 @@ enum ReplacedKeyTests { @MainActor static func run() async {
         try expect(try Data(contentsOf:own) == old,"the last word went over it")
         try expect(try a.state() == nil && a.setting("cloudOn") == nil || a.setting("cloudOn") as? Bool == false,"iCloud is not off here")
     }
-    await test("T-584 when iCloud calls this device's own file old for good, a change waits two minutes, counted over a lock, and is sent by itself then") {
+    await test("T-584 however long iCloud does not bring the newer copy of this device's own file, nothing is written over the one here; after two minutes the words name the way out, and hours later the change is sent by itself once it came") {
         defer { Cloud.noteFacts = nil }
         _ = try fresh()
-        let shelf = Shelf(), a = try Phone("A",shelf), b = try Phone("B",shelf), (own,old,_) = try await cameBack(a,b)
+        let shelf = Shelf(), a = try Phone("A",shelf), b = try Phone("B",shelf), (own,old,newer) = try await cameBack(a,b)
         try await a.add("Birch"); await a.stays(60)
         try await a.open(); await a.refresh()
-        let half = await a.status()
-        try expect(half.problem == Cloud.waiting && (try Data(contentsOf:own)) == old,"after a minute and a lock it says \(half.problem ?? "nothing")")
-        let visits = await a.stays(70), done = await a.status()
-        try expect(visits > 0 && done.problem == nil && opens(own,oldPassword) == ["Birch","Harbor","Juniper"],"\(visits) visits, says \(done.problem ?? "nothing"), sent \(opens(own,oldPassword) ?? [])")
-        try await a.add("Cedar"); let more = await a.stays(30)
-        try expect(opens(own,oldPassword)?.contains("Cedar") == true && more == 0,"the next change waits again, or \(more) visits for nothing")
+        let first = await a.status()
+        try expect(first.problem == Cloud.waiting,"after a minute and a lock it says \(first.problem ?? "nothing")")
+        let visits = await a.stays(3*3600), later = await a.status()
+        try expect(try Data(contentsOf:own) == old,"after three hours it was written over")
+        try expect(later.problem == Cloud.ownNever && later.problem?.contains("turn iCloud off on this device and on again") == true,"it says \(later.problem ?? "nothing")")
+        try expect(visits == 1,"\(visits) visits in three hours, one is for the words")
+        try await a.add("Cedar"); try expect(try Data(contentsOf:own) == old,"another change wrote over it")
+        Cloud.noteFacts = nil; try newer.write(to:own)
+        let after = await a.stays(10), done = await a.status(), all = ["Birch","Cedar","Fresh","Harbor","Juniper"]
+        try expect(after > 0 && done.problem == nil && opens(own,oldPassword) == all,"\(after) visits, says \(done.problem ?? "nothing"), sent \(opens(own,oldPassword) ?? [])")
+    }
+    await test("T-584 the way out while the newer copy never comes: iCloud off and on makes a new file, leaves the old one alone and takes in the newer copy whenever it comes, also after a change of the key; the old file is listed, and can be removed") {
+        defer { Cloud.noteFacts = nil }
+        _ = try fresh()
+        let shelf = Shelf(), names = Names(), a = try Phone("A",shelf), b = try Phone("B",shelf), (own,old,newer) = try await cameBack(a,b)
+        try await a.add("Birch"); await a.stays(130)
+        try await a.act { try await a.vault.disconnect() }
+        guard let state = await join(a) else { throw Failed(message:"one touch does not connect") }
+        try await a.connect(state); await a.refresh()
+        let new = try a.own(), status = await a.status()
+        try expect(new != own && opens(new,oldPassword) == ["Birch","Harbor","Juniper"] && status.problem == nil,"its new file has \(opens(new,oldPassword) ?? []), and it says \(status.problem ?? "nothing")")
+        try expect(try Data(contentsOf:own) == old,"the old file was written over")
+        let k1 = try await change(a); names.add("K1",k1)
+        for each in [b,a,b,a] { await each.refresh() }
+        let listed = await a.act { await a.vault.devices() }.map(\.file), waits = await a.status()
+        try expect(listed.contains(own.lastPathComponent) && waits.problem == nil,"the old file is not listed, or it says \(waits.problem ?? "nothing")")
+        try expect(try a.state()!.earlierSalts == [oldSalt] && (try Data(contentsOf:own)) == old,"the change is settled over a file that nobody has read")
+        Cloud.noteFacts = nil; try newer.write(to:own)
+        await a.stays(10); await b.refresh()
+        let (one,two) = (await a.sites(),await b.sites())
+        try expect(one == ["Birch","Fresh","Harbor","Juniper"] && two == one,"A has \(one), B has \(two)")
+        try await a.act { try await a.vault.removeDevice(CloudDevice(file:own.lastPathComponent,changed:nil)) }
+        for each in [a,b,a] { await each.refresh() }
+        try expect(try a.state()!.earlier == nil,"the change is not settled once the old file is gone")
+        try expect(await a.sites() == one,"an account went with the old file")
     }
 
     // MARK: T-585, T-586. A change that lost.
@@ -888,6 +917,28 @@ enum ReplacedKeyTests { @MainActor static func run() async {
             Cloud.noteFacts = { url in url.standardizedFileURL.path == path ? (current,true) : (true,true) }
             let check = await a.act { await a.vault.eraseCheck() }
             try expect(check.mayErase,"B turned iCloud off, its file is \(what), and it still counts: \(check)")
+        }
+    }
+
+    for how in ["iCloud has a newer one","iCloud names it and has not brought it"] {
+        await test("T-465 Delete the iCloud Copy is refused while this device has not read its own file: \(how)") {
+            defer { Cloud.noteFacts = nil }
+            _ = try fresh()
+            let shelf = Shelf(), a = try Phone("A",shelf)
+            try await start((a,"Harbor"))
+            let own = try a.own(), away = try scratchFolder().appendingPathComponent("own"), path = own.standardizedFileURL.path
+            if how == "iCloud has a newer one" { Cloud.noteFacts = { url in url.standardizedFileURL.path == path ? (false,true) : (true,true) } }
+            else { try FileManager.default.moveItem(at:own,to:away); a.lister.list([own.lastPathComponent]) }
+            let first = await a.act { await a.vault.eraseCheck() }
+            try expect(!first.mayErase && first.problem == Cloud.waiting,"it may be erased unread: \(first)")
+            await a.stays(130)
+            let later = await a.act { await a.vault.eraseCheck() }
+            try expect(!later.mayErase && later.problem == Cloud.ownNever,"it may be erased unread once two minutes are over: \(later)")
+            try await refuses("it was erased unread") { _ = try await a.act { try await a.vault.eraseCloud() } }
+            try expect(try a.state() != nil && !Cloud.folder.top().isEmpty && !shelf.keys.isEmpty,"a refusal changed something")
+            if how == "iCloud has a newer one" { Cloud.noteFacts = nil } else { try FileManager.default.moveItem(at:away,to:own); a.lister.list([]) }
+            let here = await a.act { await a.vault.eraseCheck() }
+            try expect(here.mayErase,"it is here now, and Delete is still refused: \(here)")
         }
     }
 

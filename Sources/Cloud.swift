@@ -108,7 +108,16 @@ enum Cloud {
         return true
     }
     static let waiting = "iCloud is still downloading this device's own TouchOTP file. Your changes are saved here and are sent after that."
+    static let ownNever = "iCloud has not brought the newest TouchOTP file of this device yet. Your changes are kept on this device, and are sent once it has come. If it never comes, turn iCloud off on this device and on again. An account that you changed meanwhile can then show the version from iCloud, so check it afterward."
     static let behind = "iCloud has newer changes from this device. They are combined with your accounts the next time you unlock TouchOTP."
+    // This device's own file is not here, or iCloud has a newer copy of it than the one here: the vault and that one can both have
+    // come back from an older copy, and the newer one may be the last place that has an account. However long it takes, nothing
+    // is written over it and it is not erased. What to say meanwhile. nil: it is here, or there is none.
+    static func unreadOwn(_ state: SyncState,_ view: Arrivals = looking) -> String? {
+        let name = folder.file(state.device).lastPathComponent
+        guard view.listed.contains(name) || folder.top().contains(where:{ SyncFolder.plain($0) == name }) else { return nil }
+        switch view.look(name,newest:true) { case .here: return nil; case .late: return waiting; case .never: return ownNever }
+    }
     // Also while it is still locked with a Recovery Key that this one replaced: it may know more all the same. `damaged`: it is
     // no file of ours, or its own key does not open it, so nobody can. One with a key that this vault never had: see held.
     private enum OwnFile { case none, damaged, newer, read(SharedBody,Data) }
@@ -133,10 +142,7 @@ enum Cloud {
     // `leaving`: Turn Off. The file says, as its last word, that iCloud is off here, and no daily copy is made.
     static func push(_ vault: VaultBody,leaving: Bool = false,_ shared: [CloudKey] = CloudKey.all(),_ view: Arrivals = looking) {
         guard let state = vault.sync, var body = vault.shared else { return }
-        // One that is here while iCloud has a newer copy may know less than that one: the vault and this file can both have come
-        // back from an older copy. The newer one is waited for, for two minutes at the most.
-        let mine = folder.file(state.device)
-        if away(mine) || here(mine) && view.look(mine.lastPathComponent,newest:true) == .late { note(problem:waiting); return }
+        if let unread = unreadOwn(state,view) { note(problem:unread); return }
         if let stop = held(state,shared,view) { note(problem:stop); return }
         switch own(state) {
         case .none, .damaged: break
@@ -524,7 +530,7 @@ extension Cloud {
     // one may say that the device is on again. iCloud is asked before the file is read, as in settled.
     static func eraseCheck(_ state: SyncState,listed: Set<String> = [],_ shared: [CloudKey] = CloudKey.all(),_ view: Arrivals = looking) -> EraseCheck {
         guard available else { return EraseCheck(problem:CloudText.unreachable) }
-        if let stop = held(state,shared,view) { return EraseCheck(problem:stop) }
+        if let stop = held(state,shared,view) ?? unreadOwn(state,view) { return EraseCheck(problem:stop) }
         let mine = folder.file(state.device).lastPathComponent
         var devices: [CloudDevice] = []
         for name in Set(folder.top().compactMap(SyncFolder.deviceFile)).union(listed).subtracting([mine]).sorted() {

@@ -604,7 +604,7 @@ final class KeySimulation: @unchecked Sendable {
     // A connected device may not wait for good. Everything has arrived but `never`, and the two minutes are over. The one exception
     // is its own file in a folder of a Start Over.
     private func judgeWait(_ d: Device,_ status: CloudStatus) throws {
-        let waits = [CloudText.gathering,CloudText.asideWaits,CloudText.downloading,CloudWords.downloading,Cloud.waiting]
+        let waits = [CloudText.gathering,CloudText.asideWaits,CloudText.downloading,CloudWords.downloading,Cloud.waiting,Cloud.ownNever]
         guard let problem = status.problem, waits.contains(problem), let own = d.own, !never.contains(own) else { return }
         try fault("a connected device waits for good",d,problem)
     }
