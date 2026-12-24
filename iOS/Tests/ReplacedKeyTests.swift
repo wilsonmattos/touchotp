@@ -640,6 +640,24 @@ enum ReplacedKeyTests { @MainActor static func run() async {
         try expect(await a.sites() == all && opens(own,oldPassword) == all,"A has \(await a.sites()), and its file \(opens(own,oldPassword) ?? [])")
         await b.refresh(); try expect(await b.sites() == all,"B has \(await b.sites())")
     }
+    await test("T-584 while this device's own file is here and cannot be read nothing is written over it, it is not erased, and a change is sent by itself once it can") {
+        defer { Cloud.noteFacts = nil }
+        _ = try fresh()
+        let shelf = Shelf(), a = try Phone("A",shelf), b = try Phone("B",shelf), (own,_,newer) = try await cameBack(a,b), files = FileManager.default
+        Cloud.noteFacts = nil; try newer.write(to:own)
+        try files.setAttributes([.posixPermissions:0],ofItemAtPath:own.path)
+        try await a.add("Birch")
+        let waits = await a.status(), idle = await a.stays(30), check = await a.act { await a.vault.eraseCheck() }
+        try files.setAttributes([.posixPermissions:0o600],ofItemAtPath:own.path)
+        try expect(try Data(contentsOf:own) == newer,"a save wrote over it")
+        try expect(waits.problem == Cloud.waiting && !check.mayErase && idle == 0,"says \(waits.problem ?? "nothing"), may erase: \(check.mayErase), \(idle) visits for nothing")
+        let visits = await a.stays(10), done = await a.status(), all = ["Birch","Fresh","Harbor","Juniper"]
+        try expect(visits > 0 && done.problem == nil,"\(visits) visits, and it says \(done.problem ?? "nothing")")
+        try expect(await a.sites() == all && opens(own,oldPassword) == all,"A has \(await a.sites()), and its file \(opens(own,oldPassword) ?? [])")
+        // An empty one has nothing to lose.
+        try Data().write(to:own); try await a.add("Elm")
+        try expect(opens(own,oldPassword) == (all+["Elm"]).sorted(),"an empty file stops everything")
+    }
     await test("T-584 Turn Off writes nothing over this device's own file while iCloud has a newer copy of it") {
         defer { Cloud.noteFacts = nil }
         _ = try fresh()

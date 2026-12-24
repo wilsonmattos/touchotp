@@ -459,7 +459,7 @@ final class PhoneCloud: CloudService, @unchecked Sendable {
             let closed = all.intersection(strangers).count
             var status = CloudStatus(on:true,devices:max(all.count-closed,1),updated:Cloud.updated,
                                problem:!reachable ? CloudWords.off : Cloud.problem ?? notLeaving() ?? (split ? CloudWords.split : nil),
-                               strangers:closed,waiting:late.count,news:theirs.subtracting(late).contains { read[$0] != stamp($0) } || owed.map { reachable && arrivals.look($0,newest:true) == .here } ?? false)
+                               strangers:closed,waiting:late.count,news:theirs.subtracting(late).contains { read[$0] != stamp($0) } || owed.map { reachable && arrivals.look($0,newest:true) == .here && Cloud.isReadable(url($0)) } ?? false)
             // The Recovery Key was changed on another device, and the new one is not here: the page asks for it.
             if next != nil { (status.asks,status.problem) = ("changed",status.problem ?? CloudText.changed) }
             else if Cloud.asks == "both" { status.asks = "both" }
