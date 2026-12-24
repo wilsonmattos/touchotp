@@ -18,6 +18,7 @@ extension SettingsModel {
     // Connect: wait for iCloud to bring the files, then say what is there.
     func lookInCloud() {
         problem = nil
+        anotherKey = false
         finding = .looking
         lookingSince = Date()
         lookStep()
@@ -40,14 +41,22 @@ extension SettingsModel {
         lookTimer = timer
     }
     func connect() {
-        let found = finding, typed = typedKey
+        // A key typed beside the one that connects by itself is taken as any typed key.
+        let found = finding == .shared && anotherKey ? .needsKey : finding, typed = typedKey
         act {
             let state: SyncState
             switch found {
             case .shared: state = try Cloud.sharedState()
             case .fresh: state = try Cloud.newState()
             case .choose: state = try Cloud.newState(typed)
-            case .needsKey: state = try Cloud.typedState(typed)
+            case .needsKey:
+                // A key that was replaced does not connect. What it still opens can be brought here.
+                do { state = try Cloud.typedState(typed) }
+                catch let old as OldKey {
+                    self.anotherKey = false         // the question may say to choose Connect
+                    self.question = .oldKey(old)
+                    return
+                }
             case .looking, .driveOff, .slow: return
             }
             try self.vault(for:.turnOnCloud).startSync(state)
@@ -60,6 +69,28 @@ extension SettingsModel {
         }
     }
     func paste() { typedKey = NSPasteboard.general.string(forType:.string)?.trimmed ?? "" }
+    // To the field for another key, or back to the one from iCloud Keychain.
+    func typeAnother() { anotherKey.toggle(); typedKey = ""; problem = nil }
+
+    // Get My Accounts, after the question. The field is empty from here on, whatever comes of it, and the old key is
+    // held no longer than this step. With the newer key in iCloud Keychain the page looks again and offers to connect.
+    func getAccounts(_ old: OldKey) {
+        question = nil
+        typedKey = ""
+        act {
+            let result = try self.vault(for:.importFile).getOldAccounts(old).result
+            if old.connects { self.lookInCloud() }
+            self.question = .message(title:result.title,text:result.words("Mac"))
+        }
+    }
+    func dropOldKey() {
+        guard case .oldKey(let old)? = question else { return }
+        question = nil
+        typedKey = ""
+        if old.connects { lookInCloud() }
+    }
+    // One touch joins two keys: the one to go on with comes from iCloud Keychain.
+    func reconnect() { act { try joinOtherRecoveryKey(in:self.vault(for:.newRecoveryKey)) } }
 
     // Recovery Key
     func showKey() {
@@ -155,22 +186,31 @@ extension SettingsModel {
         }
     }
     func exportSave() {
-        guard let data = sealed, case .ready(let count) = exportStep else { return }
+        guard let data = sealed, case .ready(let count) = exportStep, !saving else { return }
         act {
-            let panel = backupSavePanel()
-            guard panel.runModal() == .OK, let target = panel.url else { return }
+            guard let target = FilePanel.choose(backupSavePanel()) else { return }
             try self.stillHere()        // or nothing is written
-            try writeBackup(data,to:target)
-            self.sealed = nil
-            self.exportStep = .saved(count:count)
+            // Beside the main thread: a slow drive holds up nothing.
+            self.saving = true
+            SafeCopy.start({ data },write:{ try writeBackup($0,to:target) }) { end,_ in self.exported(end,data,count) }
+        }
+    }
+    // The page that asked is still there, or, gone meanwhile, a failure is said all the same.
+    private func exported(_ end: SendEnd,_ data: Data,_ count: Int) {
+        if page == .export && sealed == data {
+            saving = false
+            if end == .saved { sealed = nil; exportStep = .saved(count:count) }
+            if case .failed(let why) = end { problem = why }
+        } else if case .failed(let why) = end {
+            if SettingsWindow.window?.isVisible == true { question = .message(title:"The file was not saved",text:why) }
+            else { tellLater("The file was not saved",why) }
         }
     }
 
     // Import: the file, then its File Password unless the Recovery Key of a connected Mac opens it.
     func chooseImport() {
         act {
-            let panel = backupOpenPanel()
-            guard panel.runModal() == .OK, let file = panel.url else { return }
+            guard let file = FilePanel.choose(backupOpenPanel()) else { return }
             try self.stillHere()
             let data = try readLimited(file)
             self.importData = data
@@ -198,6 +238,7 @@ extension SettingsModel {
     private func count(_ incoming: [Account],in session: Session) throws {
         let merged = try merge(incoming,into:session.accounts), count = merged.count - session.accounts.count
         guard count > 0 else { importStep = .done(title:"No new accounts",text:"Every account in this file is already in TouchOTP."); return }
+        importSkipped = incoming.count-count
         importSession = session
         importMerged = merged
         importStep = .confirm(count:count)
@@ -207,7 +248,8 @@ extension SettingsModel {
         try session.save(merged)
         importSession = nil
         importMerged = nil
-        importStep = .done(title:count == 1 ? "1 account imported" : "\(count) accounts imported",text:"Identical entries were skipped. Different versions were kept separately. No existing entry was replaced.")
+        let skipped = importSkipped == 0 ? "" : importSkipped == 1 ? "1 account you already have was skipped. " : "\(importSkipped) accounts you already have were skipped. "
+        importStep = .done(title:count == 1 ? "1 account imported" : "\(count) accounts imported",text:skipped+"Nothing was replaced.")
     }
 }
 
@@ -237,7 +279,7 @@ extension SettingsModel {
     var body: some View {
         if let problem = model.problem { ProblemLabel(problem) }
         if let note = model.note { Label(note,systemImage:"checkmark.circle").font(.system(size:15)).foregroundColor(Paper.ink).fixedSize(horizontal:false,vertical:true) }
-        if model.working { ProgressView().controlSize(.small).frame(maxWidth:.infinity).accessibilityLabel("Working") }
+        if model.working || model.saving { ProgressView().controlSize(.small).frame(maxWidth:.infinity).accessibilityLabel("Working") }
     }
 }
 
@@ -320,11 +362,16 @@ extension SettingsModel {
                     Text(title).font(.system(size:26,weight:.bold)).foregroundColor(Paper.ink).accessibilityAddTraits(.isHeader)
                     Text(text).font(.system(size:17)).foregroundColor(Paper.soft)
                     if model.finding == .looking { ProgressView().controlSize(.large).accessibilityLabel("Looking in iCloud") }
-                    if model.finding == .needsKey || model.finding == .choose {
-                        GroupField(label:"Recovery Key",text:$model.typedKey,secret:model.finding == .needsKey,first:true).slab().multilineTextAlignment(.leading)
-                        if model.finding == .needsKey { BigButton("Paste",symbol:"doc.on.clipboard",kind:.plain) { model.paste() } }
+                    if typing || model.finding == .choose {
+                        GroupField(label:"Recovery Key",text:$model.typedKey,secret:typing,first:true).slab().multilineTextAlignment(.leading)
+                        if typing { BigButton("Paste",symbol:"doc.on.clipboard",kind:.plain) { model.paste() } }
                     }
                     Said(model:model).multilineTextAlignment(.leading)
+                    // A key that was replaced still gives the accounts that it opens, so it can be typed beside the one that
+                    // connects by itself.
+                    if model.finding == .shared && !model.cloud {
+                        QuietLink(title:model.anotherKey ? "Use the Key from iCloud Keychain" : "Type Another Recovery Key") { model.typeAnother() }
+                    }
                     if model.finding == .needsKey && model.cloudTools.lockedOut {
                         QuietLink(lead:"Lost your Recovery Key?",title:"Start Over in iCloud") { model.question = .startOver }
                     }
@@ -339,12 +386,13 @@ extension SettingsModel {
                 case .looking: EmptyView()
                 case .driveOff, .slow: BigButton("Try Again") { model.lookInCloud() }.keyboardShortcut(.defaultAction)
                 case .fresh, .choose: BigButton("Turn On",symbol:"icloud") { model.connect() }.keyboardShortcut(.defaultAction)
-                case .shared: BigButton("Connect",symbol:"icloud") { model.connect() }.keyboardShortcut(.defaultAction)
+                case .shared: BigButton("Connect",symbol:"icloud") { model.connect() }.keyboardShortcut(.defaultAction).disabled(model.anotherKey && model.typedKey.trimmed.isEmpty)
                 case .needsKey: BigButton("Connect",symbol:"icloud") { model.connect() }.keyboardShortcut(.defaultAction).disabled(model.typedKey.trimmed.isEmpty)
                 }
             }
         }
     }
+    private var typing: Bool { model.finding == .needsKey || model.anotherKey }
     private var symbol: String {
         switch model.finding {
         case .driveOff: return "icloud.slash"
@@ -381,12 +429,18 @@ extension SettingsModel {
 // After Change Recovery Key or Start Over on another device, when the new key did not arrive by itself.
 @MainActor private struct NewKeyPage: View {
     @ObservedObject var model: SettingsModel
+    private var words: (title: String,text: String,field: String) {
+        if model.cloudTools.stays { return ("Two Recovery Keys are in use","The Recovery Key of this Mac stays. Open TouchOTP on the other device and connect it with this one. Only if you cannot do that, type the Recovery Key of the other device here.","Recovery Key") }
+        switch model.cloudTools.asks {
+        case "over": return ("TouchOTP was started over","Another device started TouchOTP in iCloud over, with a new Recovery Key. Nothing was erased, and your accounts here are kept. Enter the new Recovery Key, and they come together with the others. On that device it is in Settings. If no other device has one, turn iCloud off on this Mac and on again.","New Recovery Key")
+        case "foreign": return ("iCloud has another Recovery Key","The files in iCloud now use a Recovery Key that this Mac never had. Your accounts here are kept. Type that Recovery Key to connect. If no other device has one, turn iCloud off on this Mac and on again. Until then your changes stay on this Mac.","Recovery Key")
+        case "split": return ("Two Recovery Keys are in use","Another device uses a different Recovery Key. Type the Recovery Key of that device, and this Mac connects with it. Your accounts here are kept. On that device it is in Settings.","Recovery Key")
+        default: return ("Your Recovery Key was changed","The Recovery Key was changed on another device. Enter the new one, and this Mac seals its files in iCloud again with it. Nothing is lost. On that device it is in Settings.","New Recovery Key")
+        }
+    }
     var body: some View {
-        let over = model.cloudTools.asks == "over"
-        SettingsPage(title:over ? "TouchOTP was started over" : "Your Recovery Key was changed",
-                     text:over ? "Another device started TouchOTP in iCloud over, with a new Recovery Key. Nothing was erased, and your accounts here are kept. Enter the new Recovery Key, and they come together with the others. On that device it is in Settings."
-                               : "The Recovery Key was changed on another device. Enter the new one, and this Mac seals its files in iCloud again with it. Nothing is lost. On that device it is in Settings.") {
-            GroupField(label:"New Recovery Key",text:$model.typedKey,first:true).slab()
+        SettingsPage(title:words.title,text:words.text) {
+            GroupField(label:words.field,text:$model.typedKey,first:true).slab()
             BigButton("Paste",symbol:"doc.on.clipboard",kind:.plain) { model.paste() }
             Said(model:model)
         } buttons: {
@@ -460,7 +514,7 @@ extension SettingsModel {
                 Said(model:model)
             } buttons: {
                 BigButton("Cancel",kind:.plain) { model.page = nil }
-                BigButton("Save the File",symbol:"square.and.arrow.down") { model.exportSave() }.keyboardShortcut(.defaultAction)
+                BigButton("Save the File",symbol:"square.and.arrow.down") { model.exportSave() }.keyboardShortcut(.defaultAction).disabled(model.saving)
             }
         case .saved(let count):
             SettingsPage(title:"Backup verified",text:"\(count == 1 ? "1 account" : "\(count) accounts"). The file was read back and matches. Store the File Password separately.") {
@@ -546,6 +600,11 @@ extension SettingsModel {
         case .startOver: pair(CloudAsk.startOver.title,CloudAsk.startOver.detail,CloudAsk.startOver.yes) { model.startOver() }
         case .deleteRest: pair(CloudAsk.rest.title,CloudAsk.rest.detail,CloudAsk.rest.yes) { model.deleteRest() }
         case .eraseNow: pair(CloudAsk.eraseNow.title,CloudAsk.eraseNow.detail,CloudAsk.eraseNow.yes) { model.eraseNow() }
+        case .oldKey(let old):
+            QuestionPanel(title:old.title,text:old.text("Mac",now:Date())) {
+                BigButton(old.go,kind:.plain) { model.getAccounts(old) }
+                BigButton(OldKey.stay) { model.dropOldKey() }.keyboardShortcut(.defaultAction)
+            }
         case .removeDevice(let device):
             let ask = CloudAsk.remove(device)
             pair(ask.title,ask.detail,ask.yes,safe:"Keep It") { model.removeDevice(device) }

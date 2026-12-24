@@ -570,6 +570,11 @@ private struct RowWidth: PreferenceKey {
         }
     }
     if VisitLock.locked { return }
+    // The app ended while it was writing a file: said at the next opening.
+    if SafeCopy.cut {
+        try await onRunLoop { notice(SafeCopy.cutTitle,SafeCopy.cutText); if !VisitLock.locked { SafeCopy.cutSaid() } }
+        if VisitLock.locked { return }
+    }
     // The gear ends the visit and opens Settings, which takes this visit's unlock and asks for nothing.
     defer { SettingsWindow.handOver(visit) }
     var filter = VaultFilter(scoped:context?.host != nil)

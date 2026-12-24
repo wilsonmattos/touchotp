@@ -178,7 +178,7 @@ struct AccountListView: View {
     private func take(_ copied: [NSItemProvider]) {
         Task {
             do {
-                let found = try await Pasted.setup(in:copied)
+                let found = try await model.unlessLocked { try await Pasted.setup(in:copied) }
                 if model.isOpen, model.sheet == nil { model.sheet = .add(link:found) }
             } catch { model.explain(error,"Nothing to add") }
         }

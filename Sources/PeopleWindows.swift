@@ -106,6 +106,7 @@ enum PeopleStep: Equatable {
         if keepingSend, let file = cardFile, file == sending {
             Outbox.keepUntilSent(file)
             cardFile = nil
+            SendOut.closeMenu(for:file)         // nothing was chosen yet: it goes with the page, and the file with it
         } else { endCardFile() }
         turn += 1
         (received,checking,checkWords,reply) = (nil,nil,[],nil)

@@ -54,21 +54,25 @@ func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
     static func ask(from window: NSWindow?) { if let window = window { asked = top(window) } }
 
     // A new window. next: one of a visit, which takes the place of the window before it, and with the same kind also its size.
-    static func open(_ window: NSWindow,_ full: NSSize,least: NSSize? = nil,kind: WindowSize? = nil,next: Bool) {
+    // Gives back the size it has where there is room for it.
+    @discardableResult static func open(_ window: NSWindow,_ full: NSSize,least: NSSize? = nil,kind: WindowSize? = nil,next: Bool) -> NSSize {
         let least = least ?? full, size = kind.flatMap { sizes[$0] } ?? full
         let before = next ? last : nil
         guard let point = before ?? asked ?? typing(), let area = Placement.area(at:point,of:screens()) else {
             window.contentMinSize = least; window.setContentSize(size)      // no display at all
-            return
+            return size
         }
         put(window,Placement.frame(size,in:area.visible,top:before),least)
+        return size
     }
     static func closed(_ window: NSWindow,kind: WindowSize? = nil) {
         last = top(window)
         if let kind = kind { sizes[kind] = window.frame.size }
     }
     // The displays changed while the window is open.
-    static func keep(_ window: NSWindow,_ full: NSSize,least: NSSize? = nil) { put(window,Placement.kept(window.frame,full:full,in:screens()),least ?? full) }
+    static func keep(_ window: NSWindow,_ full: NSSize,home: NSRect? = nil,least: NSSize? = nil) {
+        put(window,Placement.kept(window.frame,full:full,home:home,in:screens()),least ?? full)
+    }
     private static func put(_ window: NSWindow,_ frame: NSRect,_ least: NSSize) {
         // Smaller than its least size only on a screen that is too small for it.
         window.contentMinSize = NSSize(width:min(least.width,frame.width),height:min(least.height,frame.height))
@@ -78,6 +82,49 @@ func screenTitle(_ name: String) -> String { "TouchOTP - " + name }
         NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main) { _ in
             MainActor.assumeIsolated { change() }
         }
+    }
+}
+
+// An open window while its displays change. When one goes or gets smaller, macOS fits the window by itself before it
+// tells the app, so the frame it had until then is kept here, and comes back when there is room again.
+@MainActor final class Placed {
+    private weak var window: NSWindow?
+    private let least: NSSize
+    private var full: NSSize                            // the size it has where there is room
+    private var given: (frame: NSRect,home: NSRect?)    // where it was put here, and where it was before it became smaller
+    private var known: [NSRect] = [], last = NSRect.zero        // its frame while the displays were as known here
+    private var watches: [NSObjectProtocol] = []
+    init(_ window: NSWindow,_ full: NSSize,least: NSSize) {
+        (self.window,self.full,self.least,given) = (window,full,least,(window.frame,nil))
+        remember()
+        let center = NotificationCenter.default
+        for name in [NSWindow.didMoveNotification,NSWindow.didResizeNotification] {
+            watches.append(center.addObserver(forName:name,object:window,queue:nil) { [weak self] _ in MainActor.assumeIsolated { self?.framed() } })
+        }
+        watches.append(center.addObserver(forName:NSWindow.didDeminiaturizeNotification,object:window,queue:nil) { [weak self] _ in MainActor.assumeIsolated { self?.back() } })
+        watches.append(WindowPlace.watch { [weak self] in self?.displaysChanged() })
+    }
+    func end() { watches.forEach(NotificationCenter.default.removeObserver); watches = [] }
+    private var displays: [NSRect] { WindowPlace.screens().map(\.frame) }         // without the Dock, which comes and goes
+    private func remember() { if let window = window { (known,last) = (displays,window.frame) } }
+    private func framed() { if let window = window, !window.isMiniaturized, displays == known { last = window.frame } }
+    // From the Dock, where the displays may have changed meanwhile.
+    private func back() { if displays == known { framed() } else { displaysChanged() } }
+    // The person let go of an edge or a corner that they dragged.
+    func dragged(from start: NSRect) {
+        guard let window = window else { return }
+        full = Placement.chosen(from:start,to:window.frame,full:full,least:least) ?? full
+        given = (window.frame,nil)
+        remember()
+    }
+    private func displaysChanged() {
+        guard let window = window, !window.isMiniaturized else { return }
+        // A size that somebody gave it since, also by macOS's own tiling, is its size now. Moved since, it stays there.
+        if last.size != given.frame.size { full = last.size }
+        let home = (last == given.frame ? given.home : nil) ?? (last.size == full ? last : nil)
+        WindowPlace.keep(window,full,home:home,least:least)
+        given = (window.frame,home)
+        remember()
     }
 }
 
@@ -97,6 +144,7 @@ struct ShortScreen<Page: View>: View {
     let least: NSSize, kind: WindowSize?
     private(set) var full: NSSize           // its own size: the remembered one, or the built-in one
     private var start: NSRect?
+    var placed: Placed?
     init(_ size: NSSize,_ kind: WindowSize?) { (least,self.kind) = (size,kind); full = kind?.kept(least:size) ?? size }
     // macOS reports Zoom, and any animated change of size, as a live resize too. No mouse button is down when those start.
     func windowWillStartLiveResize(_ notification: Notification) {
@@ -104,8 +152,9 @@ struct ShortScreen<Page: View>: View {
     }
     func windowDidEndLiveResize(_ notification: Notification) {
         defer { start = nil }
-        guard let kind = kind, let start = start, let window = notification.object as? NSWindow, !window.styleMask.contains(.fullScreen),
-              let size = Placement.chosen(from:start,to:window.frame,full:full,least:least) else { return }
+        guard let start = start, let window = notification.object as? NSWindow, !window.styleMask.contains(.fullScreen) else { return }
+        placed?.dragged(from:start)
+        guard let kind = kind, let size = Placement.chosen(from:start,to:window.frame,full:full,least:least) else { return }
         full = size
         kind.keep(size)
     }
@@ -141,8 +190,8 @@ struct ShortScreen<Page: View>: View {
     let host = NSHostingView(rootView:view.ignoresSafeArea())
     host.sizingOptions = []
     panel.contentView = host
-    WindowPlace.open(panel,closer.full,least:size,kind:kind,next:true)
-    let displays = WindowPlace.watch { WindowPlace.keep(panel,closer.full,least:size) }
+    let placed = Placed(panel,WindowPlace.open(panel,closer.full,least:size,kind:kind,next:true),least:size)
+    closer.placed = placed
     NSApp.activate(ignoringOtherApps:true)
     panel.makeKeyAndOrderFront(nil)
     if let first = first {
@@ -166,7 +215,7 @@ struct ShortScreen<Page: View>: View {
     _ = NSApp.runModal(for:panel)
     timer.invalidate()
     if let observer = observer { NSEvent.removeMonitor(observer) }
-    NotificationCenter.default.removeObserver(displays)
+    placed.end()
     panel.delegate = nil
     WindowPlace.closed(panel,kind:kind)
     panel.close()

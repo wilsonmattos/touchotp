@@ -91,7 +91,7 @@ struct RootView: View {
         case .setupQR: if let first = first { model.path = [first.id]; await model.showSetupQR(first) }
         case .edit: if let first = first { model.path = [first.id]; model.sheet = .edit(first.id) }
         case .add, .cameraOff, .manual, .review: model.sheet = .add(link:nil)
-        case .connect: model.sheet = .connect
+        case .connect, .oldAccounts, .oldAccountsCame, .typeAnother: model.sheet = .connect
         case .startOver: break                          // its question comes up on the page that offers it
         case .trash: model.sheet = .trash
         case .restore where model.phase == .welcome: model.sheet = .restore

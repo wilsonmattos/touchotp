@@ -3,10 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // The Public Suffix List from https://publicsuffix.org/list/public_suffix_list.dat
-// VERSION: 2026-12-22_12-08-17_UTC
-// COMMIT: c3fc87ac38bd6b421d5d767147f99f87e15e1fcc
+// VERSION: 2026-12-23_14-22-00_UTC
+// COMMIT: fb7b2f6c14cfb03225337305b59adbc9a0fadc1e
 // Made by Design/suffixes.swift. Do not edit by hand. Comments are removed and names
-// are in A-label form. 10628 rules are text, 4 are kept as hashes (see the script).
+// are in A-label form. 10633 rules are text, 4 are kept as hashes (see the script).
 // This is the only file in TouchOTP under this license.
 
 let suffixRules = #"""
@@ -8222,6 +8222,7 @@ static-access.net
 merka.space
 craft.me
 realm.cz
+hosting.agentlab.page
 hosting.agentlab.run
 ctfd.io
 crbts.app
@@ -9505,6 +9506,7 @@ mcpre.ru
 mediatech.by
 mediatech.dev
 hra.health
+appmedo.com
 medusajs.app
 medusajs.site
 meetsurge.page
@@ -9975,6 +9977,7 @@ us.platform.sh
 playcode.site
 pley.games
 plurabase.app
+poehali.ws
 cans.page
 onporter.run
 co.bn
@@ -9984,6 +9987,7 @@ mock.pstmn.io
 httpbin.org
 *.prairielearn-user-content.com
 prequalifyme.today
+previewship.net
 xen.prgmr.com
 ec.cc
 eu.cc
@@ -10051,6 +10055,7 @@ readthedocs.io
 rwx.run
 rhcloud.com
 instances.spawn.cc
+apps.redo.cloud
 *.clusters.rdpa.co
 *.srvrless.rdpa.co
 reliantlabs.dev

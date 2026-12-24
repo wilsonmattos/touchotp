@@ -378,12 +378,14 @@ func checked(_ entries: [Account]) throws -> [Account] {
     return entries
 }
 
-// Preserve local data. Skip identical records, keep both versions on conflict.
+// Preserve local data. An account whose setup key is here is the same one, whatever was edited since, as when adding
+// by hand. Of the incoming ones, identical records come once and different versions both.
 func merge(_ incoming: [Account], into local: [Account]) throws -> [Account] {
+    let here = Set(local.map(\.token.key))
     var result = local
     var ids = Set(local.map(\.id))
-    var index = Dictionary(grouping:local,by:{ $0.token.key })
-    for var e in incoming {
+    var index: [Data:[Account]] = [:]
+    for var e in incoming where !here.contains(e.token.key) {
         if index[e.token.key]?.contains(where:{ a in
             var copy = e
             copy.id = a.id

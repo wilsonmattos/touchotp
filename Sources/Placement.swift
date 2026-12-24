@@ -25,11 +25,18 @@ enum Placement {
         let y = min(max((at.y-height).rounded(),visible.minY),visible.maxY-height)
         return CGRect(x:x,y:y,width:width,height:height)
     }
+    // Whether no part of it is off the displays: it lies on one of them, or across several. Displays never overlap.
+    static func covers(_ areas: [ScreenArea],_ window: CGRect) -> Bool {
+        let seen = areas.reduce(0) { sum,area in let part = area.visible.intersection(window); return sum+(part.isNull ? 0 : part.width*part.height) }
+        return seen >= window.width*window.height-1
+    }
     // The displays changed under an open window. It stays where the person has it, unless a part of it is off the screen
-    // now, or it was made smaller for a short screen and has room again (`full` is its own size).
-    static func kept(_ now: CGRect,full: CGSize,in areas: [ScreenArea]) -> CGRect {
+    // now, or it was made smaller for a short screen and has room again (`full` is its own size). `home` is where it
+    // was before a display made it smaller: it goes back there as soon as there is room.
+    static func kept(_ now: CGRect,full: CGSize,home: CGRect? = nil,in areas: [ScreenArea]) -> CGRect {
         let whole = now.width >= full.width && now.height >= full.height
-        if whole && areas.contains(where:{ $0.visible.contains(now) }) { return now }
+        if !whole, let home = home, covers(areas,home) { return home }
+        if whole && covers(areas,now) { return now }
         let top = CGPoint(x:now.midX,y:now.maxY)
         guard let area = area(at:top,of:areas) else { return now }
         return frame(CGSize(width:max(now.width,full.width),height:max(now.height,full.height)),in:area.visible,top:top)

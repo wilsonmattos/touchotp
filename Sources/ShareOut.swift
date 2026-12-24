@@ -44,9 +44,10 @@ enum Outbox {
         keptUntilSent = []
     }
     // The file and its own folder. Never anything outside the outbox.
-    // A save panel still open for it closes, and saves nothing (FileSave).
+    // A share menu or save panel still open for it closes, and sends nothing (SendOut, FileSave).
     @MainActor static func erase(_ url: URL) {
         FileSave.erased(url)
+        SendOut.closeMenu(for:url)
         let inner = url.deletingLastPathComponent()
         guard inner.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL else { return }
         try? FileManager.default.removeItem(at:inner)
@@ -73,6 +74,8 @@ enum Outbox {
 // The Mac's share menu (Messages, Mail, AirDrop, and the rest, and the app's own Save as File…) for one file. `done` says
 // how it ended: sent, saved as a file, or closed (no choice, or the chosen way failed or was canceled). A save that failed
 // says why. Either way the sending is over.
+// The open menu counts as use: Settings does not close under it. A lock, its page closing and the end of its file close
+// it, and so do 5 minutes, because macOS might not say that it has gone. A way that was chosen goes on over all of these.
 @MainActor final class SendOut: NSObject, @preconcurrency NSSharingServicePickerDelegate, @preconcurrency NSSharingServiceDelegate {
     // How the menu appears. Tests replace it, so that nothing opens on the screen.
     // `note`: what the save panel says about the file.
@@ -81,11 +84,13 @@ enum Outbox {
         let out = SendOut(file,done)
         // Once the menu has gone.
         out.save = { [weak out,weak page] in
-            DispatchQueue.main.async { FileSave.start(file,note:note,over:page) { out?.finish($0) } }
+            out?.gone()
+            DispatchQueue.main.async { if out?.over == false { FileSave.start(file,note:note,over:page) { out?.finish($0) } } }
         }
         let picker = NSSharingServicePicker(items:[file])
         picker.delegate = out
         out.keep = out          // held until the menu or the chosen way has finished
+        out.opened { picker.close() }
         picker.show(relativeTo:view.bounds,of:view,preferredEdge:.minY)
     }
     private let file: URL
@@ -97,10 +102,44 @@ enum Outbox {
         }
     private var keep: SendOut?
     private var over = false
+    private static var menu: SendOut?          // the open one
+    static var isOpen: Bool { menu != nil }
+    static var life = TimeInterval(ShareRules.copyKept)
+    static var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    private var close: @MainActor () -> Void = {}
+    private var watch: ScreenWatch?
+    private var clock: Timer?
+    static func closeMenu(for file: URL) { if menu?.file == file { menu?.shut() } }
+    private func opened(_ close: @escaping @MainActor () -> Void) {
+        Self.menu?.shut()
+        Self.menu = self
+        self.close = close
+        watch = ScreenWatch { [weak self] in self?.shut() }
+        let end = Self.now()+Self.life
+        let timer = Timer(timeInterval:1,repeats:true) { [weak self] _ in MainActor.assumeIsolated { if SendOut.now() >= end { self?.shut() } } }
+        RunLoop.main.add(timer,forMode:.common)
+        clock = timer
+    }
+    // The menu has gone: by a choice, by itself, or closed here.
+    private func gone() {
+        guard Self.menu === self else { return }
+        Self.menu = nil
+        watch?.stop()
+        clock?.invalidate()
+        (watch,clock,close) = (nil,nil,{})
+    }
+    // Closed from outside. A choice that macOS still lets through then gets nothing.
+    private func shut() {
+        guard Self.menu === self else { return }
+        let close = close
+        finish(.closed)
+        close()
+    }
     private init(_ file: URL,_ done: @escaping @MainActor (SendEnd) -> Void) { (self.file,self.done) = (file,done) }
     private func finish(_ end: SendEnd) {
         guard !over else { return }
         over = true
+        gone()
         keep = nil
         done(end)
     }
@@ -112,6 +151,7 @@ enum Outbox {
     // anything was saved.
     func sharingServicePicker(_ picker: NSSharingServicePicker,delegateFor service: NSSharingService) -> NSSharingServiceDelegate? { service === saving ? nil : self }
     func sharingServicePicker(_ picker: NSSharingServicePicker,didChoose service: NSSharingService?) {
+        gone()
         // The file may have gone while the menu was open: then nothing is sent, whatever the chosen way says.
         if service == nil || !FileManager.default.fileExists(atPath:file.path) { finish(.closed) }
     }

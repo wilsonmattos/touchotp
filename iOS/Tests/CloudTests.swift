@@ -471,8 +471,11 @@ enum CloudTests { @MainActor static func run() async {
         try expect(outside.asked.contains(file.lastPathComponent),"never asked for it")
         // Once it is here the open app looks again by itself, combines both and sends that.
         try FileManager.default.moveItem(at:kept,to:file)
-        let back = await cloud.status(), bodies = await cloud.others(before.sync!)
+        let back = await cloud.status()
         try expect(back.news,"the open app never goes on")
+        // As every visit does: held first, then the files.
+        let stop = await cloud.held(before.sync!), bodies = await cloud.others(before.sync!)
+        try expect(stop == nil,"\(stop ?? "")")
         await cloud.send(try Sync.merge(less,with:bodies,now:now))
         let done = await cloud.status(), there = try Backup.openShared(readLimited(file),key:SymmetricKey(data:macKey))
         try expect(done.problem == nil && !done.news && there.trash[accounts[1].id]?.account == accounts[1] && there.accounts.count == 2,"\(done)")

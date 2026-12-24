@@ -151,12 +151,41 @@ private struct FormFields: NSViewRepresentable {
     }
 }
 
+// A file panel of the system. Tests answer for it.
+@MainActor enum FilePanel {
+    static var ask: @MainActor (NSSavePanel) -> URL? = { $0.runModal() == .OK ? $0.url : nil }
+    // nil when nothing was chosen, or the screen went away while it was open: it closes then, and its answer counts
+    // for nothing.
+    static func choose(_ panel: NSSavePanel) -> URL? {
+        var gone = false
+        let watch = ScreenWatch { gone = true; panel.cancel(nil) }
+        defer { watch.stop() }
+        let url = ask(panel)
+        return gone ? nil : url
+    }
+}
+
+// Said once no window of the app is in the way, for what ends after its page has gone.
+@MainActor func tellLater(_ title: String,_ detail: String) {
+    RunLoop.main.perform(inModes:[.default]) {
+        MainActor.assumeIsolated { NSApp.activate(ignoringOtherApps:true); notice(title,detail) }
+    }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+}
+
+// Quit waits for a file that is being copied, 10 seconds at most (SafeCopy.quitWait).
+extension MenuController {
+    @objc func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        SafeCopy.whenDone { app.reply(toApplicationShouldTerminate:true) } ? .terminateLater : .terminateNow
+    }
+}
+
 @MainActor func scanFile() throws -> String? {
     if VisitLock.locked { return nil }
     let p = NSOpenPanel()
     p.title = "Choose one authenticator QR image"
     p.allowedContentTypes = [.png,.jpeg,.tiff,.heic]
-    guard p.runModal() == .OK, let file = p.url else { return nil }
+    guard let file = FilePanel.choose(p) else { return nil }
     let data = try readLimited(file)
     guard let image = CIImage(data:data,options:[.applyOrientationProperty:true]) else {
         throw Problem("Cannot read this image. Use a setup key instead.")
@@ -263,11 +292,11 @@ private func accountFormDetail(existing: Account?,qr: String?,enrollment: Enroll
     guard !session.accounts.isEmpty else { throw Problem("No accounts to export.") }
     return (try Backup.seal(session.accounts,password:password),session.accounts.count)
 }
-// Written as a new file only, then read back.
+// Written as a new file only, whole or not at all, then read back.
 func writeBackup(_ data: Data,to target: URL) throws {
     guard target.pathExtension.lowercased() == "touchotp" else { throw Problem("Choose a new filename ending in .touchotp.") }
     guard !FileManager.default.fileExists(atPath:target.path) else { throw Problem("Choose a new filename. Existing backups are preserved.") }
-    try data.write(to:target,options:.withoutOverwriting)
+    try SafeCopy.disk.place(data,target,true)
     guard try readLimited(target) == data else { throw Problem("On-disk backup verification failed. Keep previous backups.") }
 }
 @MainActor func backupSavePanel() -> NSSavePanel {
@@ -282,7 +311,7 @@ func writeBackup(_ data: Data,to target: URL) throws {
     if Cloud.enabled { panel.directoryURL = Cloud.folder.history }
     return panel
 }
-let importWords = "Identical entries are skipped. Different versions are kept separately. No existing entries will be replaced."
+let importWords = "Accounts you already have are skipped. Nothing is replaced."
 
 @MainActor func question(_ title: String,_ detail: String,_ yes: String,no: String = "Cancel") -> NSAlert {
     let alert = NSAlert()
@@ -309,6 +338,22 @@ let importWords = "Identical entries are skipped. Different versions are kept se
     guard event.keyCode == 53 else { return false }
     alert.buttons[0].performClick(nil)
     return true
+}
+
+// The backup into its place. The Terminal command waits for it. The app copies beside the main thread, goes on, and
+// says how it ended.
+@MainActor private func export(_ sealed: (data: Data,count: Int),to target: URL) throws {
+    let good = "\(sealed.count) accounts. Store the File Password separately."
+    if !SettingsWindow.available {
+        try writeBackup(sealed.data,to:target)
+        notice("Backup verified",good)
+        return
+    }
+    let data = sealed.data
+    SafeCopy.start({ data },write:{ try writeBackup($0,to:target) }) { end,_ in
+        if end == .saved { tellLater("Backup verified",good) }
+        if case .failed(let why) = end { tellLater("TouchOTP",why) }
+    }
 }
 
 // The vault as it is after adding, and the new account in it.
@@ -353,31 +398,38 @@ typealias Added = (session: Session,id: UUID)
         } else { return }
         try session.save(entries)
     case .backup:
-        let panel = backupSavePanel()
-        guard panel.runModal() == .OK, let target = panel.url else { return }
+        // A lock ends it, also in Terminal: nothing is asked or written after it.
+        VisitLock.enter()
+        defer { VisitLock.leave() }
+        let born = VisitLock.epoch
+        guard let target = FilePanel.choose(backupSavePanel()) else { return }
         guard target.pathExtension.lowercased() == "touchotp" else { throw Problem("Choose a new filename ending in .touchotp.") }
         guard !FileManager.default.fileExists(atPath:target.path) else { throw Problem("Choose a new filename. Existing backups are preserved.") }
-        guard let password = transferPassword(exporting:true) else { return }
+        guard let password = transferPassword(exporting:true), born == VisitLock.epoch else { return }
         let sealed = try sealBackup(password)
-        try writeBackup(sealed.data,to:target)
-        notice("Backup verified","\(sealed.count) accounts. Store the File Password separately.")
+        guard born == VisitLock.epoch else { return }
+        try export(sealed,to:target)
     case .restore:
-        let panel = backupOpenPanel()
-        guard panel.runModal() == .OK, let file = panel.url else { return }
+        VisitLock.enter()
+        defer { VisitLock.leave() }
+        let born = VisitLock.epoch
+        guard let file = FilePanel.choose(backupOpenPanel()) else { return }
         let data = try readLimited(file)
         // Copies from iCloud open with the password already in the vault.
         let early = Cloud.enabled ? try Session(create:true,reason:"import accounts") : nil
+        guard born == VisitLock.epoch else { return }
         let incoming: [Account]
         if let known = early?.sync?.password, let list = try? Backup.open(data,password:known) { incoming = list }
         else {
-            guard let password = transferPassword(exporting:false) else { return }
+            guard let password = transferPassword(exporting:false), born == VisitLock.epoch else { return }
             incoming = try Backup.open(data,password:password)
         }
         let session = try early ?? Session(create:true,reason:"import accounts")
+        guard born == VisitLock.epoch else { return }
         let result = try merge(incoming,into:session.accounts)
         let count = result.count - session.accounts.count
         guard count > 0 else { notice("No new accounts"); return }
-        guard confirm("Import \(count) accounts?",importWords,"Import") else { return }
+        guard confirm("Import \(count) accounts?",importWords,"Import"), born == VisitLock.epoch else { return }
         try session.save(result)
     }
 }

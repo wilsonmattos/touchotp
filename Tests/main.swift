@@ -1258,9 +1258,15 @@ func runTests() throws {
     var second = example
     second.username = "other"
     second.url = "login.github.com"
-    let merged = try merge([example,second],into:[example])
-    expect(merged.count == 2 && merged[1].id != example.id,"preserve both")
-    expect(try merge([second],into:merged).count == 2,"repeat import")
+    // T-613: an account whose setup key is here is not imported a second time, whatever was edited.
+    expect(try merge([example,second],into:[example]) == [example],"the same setup key is the same account")
+    var renewed = second
+    renewed.token = Token(key:Data(repeating:8,count:20))
+    let apart = try merge([renewed],into:[example])
+    expect(apart.count == 2 && apart[1].token == renewed.token && apart[1].id != example.id,"another key under the same ID is another account")
+    second.id = UUID()
+    let merged = [example,second]
+    expect(try merge([example,second],into:[]).count == 2 && merge([second],into:merged) == merged,"two versions of a file both come, once")
     expect(matches(merged,host:"login.github.com").first?.username == "other","rank exact")
     expect(matches(merged,host:"example.org").isEmpty,"no fallback leak")
     var invalid = example
@@ -1432,9 +1438,10 @@ func runSaveTests() throws {
         let place = files.temporaryDirectory.appendingPathComponent("TouchOTP save test "+UUID().uuidString,isDirectory:true)
         try files.createDirectory(at:place,withIntermediateDirectories:true)
         // Never the outbox of a TouchOTP that runs on this Mac.
-        let outboxFolder = Outbox.folder
+        let outboxFolder = Outbox.folder, kept = SafeCopy.store, suite = place.appendingPathComponent("copies").path
         Outbox.folder = place.appendingPathComponent("Sharing",isDirectory:true)
-        defer { FileSave.ask = real; Outbox.folder = outboxFolder; try? files.removeItem(at:place) }
+        SafeCopy.store = UserDefaults(suiteName:suite)!          // never the preferences of the app
+        defer { FileSave.ask = real; Outbox.folder = outboxFolder; SafeCopy.store.removePersistentDomain(forName:suite); SafeCopy.store = kept; try? files.removeItem(at:place) }
         // The panel that is open: what it was asked, its answer, and how often it was told to close.
         final class Panel { var file: URL?; var note = ""; var answer: (@MainActor (URL?) -> Void)?; var closed = 0; var asked = 0 }
         let panel = Panel()
@@ -1451,13 +1458,19 @@ func runSaveTests() throws {
             FileSave.start(file,note:"note",over:nil) { ends.append($0) }
             return { ends }
         }
+        // The copy ends beside the main thread: waited for here, never longer than it takes.
+        @MainActor func ended(_ ends: () -> [SendEnd]) -> [SendEnd] {
+            let limit = Date()+20
+            while ends().isEmpty && Date() < limit { RunLoop.main.run(until:Date()+0.02) }
+            return ends()
+        }
         try group("T-560 Save as File… writes the sealed file, byte for byte, where the person chose, and says what is true for a save") {
             for name in [ShareRules.shareFileName,"Alex Morgan."+ShareRules.cardExtension] {
                 let file = try outbox(name), copy = place.appendingPathComponent(name), ends = save(file)
                 expect(panel.file?.lastPathComponent == name && panel.note == "note" && FileSave.choosing,"the panel gets the plain name of \(name)")
                 expect(ends().isEmpty,"nothing is reported while the panel is open")
                 panel.answer?(copy)
-                expect(ends() == [.saved] && !FileSave.choosing,"saved, once: \(ends())")
+                expect(ended(ends) == [.saved] && !FileSave.choosing,"saved, once: \(ends())")
                 expect(try Data(contentsOf:copy) == sealed,"the same bytes")
                 Outbox.erase(file)
                 expect(!there(file) && there(copy),"the outbox copy goes, the saved one stays")
@@ -1465,7 +1478,7 @@ func runSaveTests() throws {
                 try Data("older".utf8).write(to:copy)
                 let next = try outbox(name), again = save(next)
                 panel.answer?(copy)
-                expect(try again() == [.saved] && Data(contentsOf:copy) == sealed,"an existing file is replaced")
+                expect(try ended(again) == [.saved] && Data(contentsOf:copy) == sealed,"an existing file is replaced")
                 Outbox.erase(next)
             }
             let canceled = try outbox(), ends = save(canceled)
@@ -1474,7 +1487,7 @@ func runSaveTests() throws {
             // A save that fails says so, and leaves a file already there as it was.
             let nowhere = save(canceled)
             panel.answer?(place.appendingPathComponent("no such folder/"+ShareRules.shareFileName))
-            guard case .failed(let why)? = nowhere().first else { fatalError("FAILED a save into a missing folder: \(nowhere())") }
+            guard case .failed(let why)? = ended(nowhere).first else { fatalError("FAILED a save into a missing folder: \(nowhere())") }
             expect(why.hasPrefix("The file was not saved.") && nowhere().count == 1,"a plain message: \(why)")
             let other = place.appendingPathComponent("Notes.txt"), wrong = save(canceled)
             try Data("mine".utf8).write(to:other)
@@ -1507,7 +1520,7 @@ func runSaveTests() throws {
             Outbox.keepUntilSent(kept)
             expect(FileSave.choosing && panel.closed == closed,"another app in front leaves the panel open")
             panel.answer?(copy)
-            expect(try said() == [.saved] && Data(contentsOf:copy) == sealed && Outbox.sendingOver(kept) && !there(kept),"saved, and then the outbox file goes")
+            expect(try ended(said) == [.saved] && Data(contentsOf:copy) == sealed && Outbox.sendingOver(kept) && !there(kept),"saved, and then the outbox file goes")
             // The menu was still open when the sending ended: no panel at all. A second one for the same file neither.
             let asked = panel.asked, gone = save(kept)
             expect(gone() == [.closed] && panel.asked == asked,"no panel for an erased file")
@@ -1604,7 +1617,7 @@ func runPlacementTests() throws {
                 let f = Placement.frame(size,in:area.visible,top:CGPoint(x:x,y:y))
                 expect(area.visible.contains(f) && f.width == size.width,"next window from (x) (y), (name): (f)")
                 let kept = Placement.kept(CGRect(origin:CGPoint(x:x,y:y),size:size),full:size,in:[main,area])
-                expect(main.visible.contains(kept) || area.visible.contains(kept),"displays changed, from (x) (y), (name): (kept)")
+                expect(Placement.covers([main,area],kept) || main.visible.contains(kept) || area.visible.contains(kept),"displays changed, from \(x) \(y), \(name): \(kept)")
             } }
         } }
         let mine = CGRect(x:40,y:90,width:560,height:720), big = CGRect(x:100,y:80,width:1000,height:800)
@@ -1613,6 +1626,15 @@ func runPlacementTests() throws {
         expect(less == CGRect(x:40,y:130,width:560,height:480) && Placement.kept(less,full:settings,in:[short]) == less,"a short screen: as tall as fits, once")
         expect(Placement.kept(less,full:settings,in:[main]).size == settings,"and its own size again when there is room")
         expect(Placement.kept(mine,full:settings,in:[]) == mine,"no display at all")
+    }
+    try group("T-612 a window has its size and place again when there is room, and stays across two displays") {
+        let across = CGRect(x:-400,y:200,width:900,height:600), size = across.size
+        expect(Placement.covers([main,left],across) && !Placement.covers([main],across) && !Placement.covers([],across),"whole on the two together")
+        expect(Placement.kept(across,full:size,in:[main,left]) == across,"it stays")
+        let home = CGRect(x:-2300,y:200,width:2000,height:1200), small = CGRect(x:0,y:53,width:1512,height:896)
+        expect(Placement.kept(small,full:home.size,home:home,in:[main,left]) == home,"back where it was")
+        expect(Placement.kept(small,full:home.size,home:home,in:[main]) == small,"not while that display is away")
+        expect(Placement.kept(home,full:home.size,home:small,in:[main,left]) == home,"one that was not made smaller stays")
     }
     try group("T-569 the size the person gives the vault is remembered, and nothing else") {
         // Preferences of their own, in a file of a scratch folder: never those of the app.

@@ -25,6 +25,8 @@ struct LockView: View {
             .onChange(of:problem) { _,now in
                 if let words = now?.words(model.unlockName) { AccessibilityNotification.Announcement("\(words.title). \(words.text)").post() }
             }
+            // Locked in front of nobody, after three minutes: what was typed goes too. After a look in another app it stays.
+            .onChange(of:model.visit) { if !model.covered { typed = "" } }
             .task(id:model.phase) { await model.refreshPin() }      // whether the Access PIN is offered
             #if DEBUG
             .onChange(of:model.offersPin,initial:true) { if Demo.screen == .pin, model.offersPin { model.usePin() } }

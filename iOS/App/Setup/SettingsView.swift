@@ -9,7 +9,6 @@ struct SettingsView: View {
     @ScaledMetric(relativeTo:.title3) private var sign: CGFloat = 28
     private var indent: CGFloat { 30+min(sign,62) }        // where the words of a row with a symbol begin
     private var front: Bool { model.settingsPage == nil && model.data.page == nil && model.question == nil }
-    private var canReconnect: Bool { model.cloud.strangers > 0 || model.cloud.problem == CloudWords.split }
 
     var body: some View {
         Group {
@@ -139,13 +138,10 @@ struct SettingsView: View {
         }
         .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading).padding(16)
         .accessibilityElement(children:.combine)
-        if cloud.problem != nil && !canReconnect {
+        if cloud.problem != nil && !cloud.reconnects {
             line(model.refreshing ? "Trying Again…" : "Try Again") { Task { await model.refresh() } }.disabled(model.refreshing)
         }
-        if canReconnect && cloud.asks == nil { line("Reconnect",detail:"Connect with the Recovery Key of your other devices") { model.settingsPage = .connect } }
-        if let asks = cloud.asks, asks != "both" {
-            line("Enter New Recovery Key",detail:asks == "over" ? "TouchOTP was started over on another device" : "It was changed on another device") { model.settingsPage = .connect }
-        }
+        if let row = cloud.keyRow { line(row.title,detail:row.detail) { model.settingsPage = .connect } }
         line("Recovery Key") { model.settingsPage = .recoveryKey }
         line("Devices") { model.openDevices() }
         line("Daily Backups") { model.openDailyBackups() }
@@ -177,8 +173,9 @@ struct SettingsView: View {
             "Your accounts stay on this \(Device.name), and changes here no longer reach your other devices. Keep the iCloud copy for your other devices, or delete it from iCloud. You can turn iCloud on again at any time.",
             stay:"Leave It On",
             .init(title:"Keep the iCloud Copy") { [model] in
+                let turn = model.visit
                 Task {
-                    do { try await model.turnOffCloud(); model.say("iCloud is off") }
+                    do { try await model.turnOffCloud(); model.say("iCloud is off",from:turn) }
                     catch LockProblem.canceled {}
                     catch { model.explain(error,"iCloud could not be turned off") }
                 }

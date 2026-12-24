@@ -14,6 +14,8 @@ final class UserDefaults: @unchecked Sendable {
     func removeObject(forKey key: String) { set(nil,forKey:key) }
     func string(forKey key: String) -> String? { object(forKey:key) as? String }
     func bool(forKey key: String) -> Bool { object(forKey:key) as? Bool ?? false }
+    // The settings of one pretend device in place of another's, see KeySimulation. Returns what was here.
+    func exchange(_ next: [String:Any]) -> [String:Any] { lock.withLock { let now = values; values = next; return now } }
 }
 
 // The app's temporary folder for these tests: test.sh's own, never the real one, where a TouchOTP that runs on this Mac
@@ -99,4 +101,11 @@ func scratchFolder() throws -> URL {
 func demoAccount(_ site: String,digits: Int = 6,period: Int = 30) -> Account {
     Account(site:site,username:"demo@example.com",url:"",tags:"",notes:"",
             token:Token(key:Data((site+"-demo-only-not-a-real-key").utf8),digits:digits,period:period))
+}
+
+// The demo iPhone's sharing keys. A test that makes or erases a vault takes a device of its own: a new vault deletes the keys
+// of its device, and other tests open shares that were made for DemoSharing.this.
+extension DemoSharing {
+    static func own() -> ShareDevice { let made = device("demo-this-iphone"); _ = try? made.handles(create:true); return made }
+    static var isWhole: Bool { (try? this.handles(create:false))??.agreeKey == keys("demo-this-iphone").agree }
 }

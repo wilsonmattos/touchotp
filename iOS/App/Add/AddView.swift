@@ -9,11 +9,8 @@ struct AddView: View {
     @State private var draft: AccountDraft?         // the form starts with it and keeps its own copy
     @State private var problem: String?
     @State private var camera = Camera()
-    @State private var choosing = false
-    @State private var photo: PhotosPickerItem?
-    @State private var reading: Reading?
-    @State private var attempt = 0                  // an answer that comes late counts only for the newest
-    private enum Reading { case photo, copy }
+    @State private var photos = SystemPanel()
+    @State private var reading = LateRead()
     private let linked: Bool
 
     init(link: String?) {
@@ -32,10 +29,16 @@ struct AddView: View {
         }
         .navigationTitle("Add account")
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of:draft == nil && !choosing && !model.showsCover,initial:true) { _,on in camera.run(on) }
+        .onChange(of:draft == nil && !photos.open && !model.showsCover,initial:true) { _,on in camera.run(on) }
         .onDisappear { camera.run(false) }
+        // Whatever is on its way at a lock stays out of the form, which is there in the next opening.
+        .onChange(of:model.visit) { if let dropped = reading.locked() { problem = dropped } }
         .onAppear {
-            camera.found = { link in attempt += 1; take { try AccountDraft(link:link) } }
+            camera.found = { [model] link in
+                guard !model.showsCover else { return }         // the camera starts again after the unlock
+                reading.stop()
+                take { try AccountDraft(link:link) }
+            }
             #if DEBUG
             showDemo()
             #endif
@@ -49,9 +52,9 @@ struct AddView: View {
                     CameraView(camera:camera)
                     words
                     VStack(spacing:12) {
-                        BigButton("Choose Photo",symbol:"photo",kind:.plain,busy:reading == .photo) { problem = nil; choosing = true }
+                        BigButton("Choose Photo",symbol:"photo",kind:.plain,busy:reading.now == .photo) { problem = nil; photos.show(model) }
                         BigPasteButton([.image,.plainText,.url]) { copied in read(.copy) { try await ScanReading.text(Pasted.setup(in:copied)) } }
-                        BigButton("Type It In",symbol:"keyboard",kind:.plain) { attempt += 1; reading = nil; problem = nil; draft = AccountDraft() }
+                        BigButton("Type It In",symbol:"keyboard",kind:.plain) { reading.stop(); problem = nil; draft = AccountDraft() }
                     }
                 }
                 .padding(Metrics.gap)
@@ -60,16 +63,13 @@ struct AddView: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() }.tint(Theme.tint).key(.cancelAction) } }
-        .photosPicker(isPresented:$choosing,selection:$photo,matching:.images)
-        .onChange(of:photo) { _,item in
-            guard let item = item else { return }
-            photo = nil         // so the same photo can be chosen again
+        .choosesPhoto($photos) { item in
             read(.photo) {
                 // As long as iCloud Photos needs. The other ways stay open meanwhile.
                 guard let data = try await item.loadTransferable(type:Data.self) else { throw Problem("This photo could not be opened. Try another one.") }
                 return try await Self.draft(photo:data)
             }
-        }
+        } late: { problem = LateRead.Kind.photo.dropped }
         .task(id:camera.hint) {
             while camera.hint != .point, !Task.isCancelled {
                 try? await Task.sleep(for:.seconds(0.5))
@@ -81,7 +81,7 @@ struct AddView: View {
     }
     // One place for everything there is to say, under the picture.
     @ViewBuilder private var words: some View {
-        if reading == .copy { WorkingLabel("Reading what you copied…") }
+        if reading.now == .copy { WorkingLabel("Reading what you copied…") }
         else if let problem = problem { ProblemLabel(problem) }
         else if camera.state == .on || camera.state == .starting {
             Text(camera.hint.rawValue).font(.headline).multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
@@ -90,7 +90,6 @@ struct AddView: View {
 
     // Opens the form, or says why not.
     private func take(_ make: () throws -> AccountDraft) {
-        reading = nil
         do {
             draft = try make()
             problem = nil
@@ -100,16 +99,9 @@ struct AddView: View {
             model.feel(.warning)
         }
     }
-    private func read(_ kind: Reading,_ work: @escaping () async throws -> AccountDraft) {
-        attempt += 1
-        let turn = attempt
+    private func read(_ kind: LateRead.Kind,_ work: @escaping () async throws -> AccountDraft) {
         problem = nil
-        reading = kind
-        Task {
-            let result: Result<AccountDraft,Error>
-            do { result = .success(try await work()) } catch { result = .failure(error) }
-            if turn == attempt, draft == nil { take { try result.get() } }
-        }
+        reading.read(kind,model,work) { found in if draft == nil { take { try found.get() } } }
     }
 
     private static func draft(photo: Data) async throws -> AccountDraft {

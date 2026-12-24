@@ -28,11 +28,63 @@ struct Notice: Identifiable, Equatable, Sendable {
     let text: String
     var wayOut: LockStep? = nil     // a second button that fixes it
     var opensTrash = false          // or one that opens the Trash
+    var names = false               // it names accounts, so a lock takes it away
 }
 
 struct Banner: Equatable, Sendable {
     let id = UUID()
     let text: String
+}
+
+// One panel of the system: for choosing a file or a photo, or a place for a file. It is not the app's own, so it can answer after
+// a lock, even in the next opening. An answer counts only in the opening its panel was asked for in, see iOS/App/SystemPanels.swift.
+struct SystemPanel {
+    var open = false
+    private(set) var number = 0     // goes up with every panel, so an answer never speaks for a newer one
+    private var visit: Int?
+    @MainActor mutating func show(_ model: AppModel) {
+        visit = model.pagesInFront ? model.visit : nil
+        open = visit != nil
+        if open { number += 1 }
+    }
+    @MainActor @discardableResult func answer(_ model: AppModel,_ use: () -> Void) -> Bool {
+        guard let visit, visit == model.visit else { return false }
+        use()
+        return true
+    }
+}
+
+// What a page that stays through a lock reads from outside the app. One at a time, and the newest counts. A lock ends it, and
+// the page says so.
+@MainActor @Observable final class LateRead {
+    enum Kind: Sendable {
+        case photo, copy, file
+        var dropped: String {
+            switch self {
+            case .photo: return "The photo was not used, because TouchOTP locked. Choose it again."
+            case .copy: return "What you copied was not used, because TouchOTP locked. Paste it again."
+            case .file: return "The file was not opened, because TouchOTP locked. Choose it again."
+            }
+        }
+    }
+    private(set) var now: Kind?
+    @ObservationIgnored private var turn = 0
+    // `use` gets the answer, unless the app locked or something newer took its place.
+    @discardableResult func read<T>(_ kind: Kind,_ model: AppModel,_ work: @escaping () async throws -> T,then use: @escaping (Result<T,Error>) -> Void) -> Task<Void,Never> {
+        turn += 1
+        now = kind
+        let mine = turn, visit = model.visit
+        return Task {
+            let found: Result<T,Error>
+            do { found = .success(try await work()) } catch { found = .failure(error) }
+            guard mine == turn, visit == model.visit else { return }
+            now = nil
+            use(found)
+        }
+    }
+    func stop() { turn += 1; now = nil }
+    // For the page, at every lock: what to say about what was on its way.
+    func locked() -> String? { defer { stop() }; return now?.dropped }
 }
 
 // What the screens show and do. Every wait here can be crossed by a lock, so
@@ -51,6 +103,7 @@ struct Banner: Equatable, Sendable {
     private(set) var offersCloud = false            // accounts here, iCloud off, not yet declined
     private(set) var asking = false                 // our own Face ID question is on screen
     var newKey: String?                             // a Recovery Key that was just made, until its page closes. Emptied at every lock
+    var typedKey = ""                               // a Recovery Key that is being typed on the Connect page. Emptied at every lock, too
     private var expecting = false                   // connected to other devices, and nothing has come yet
     var path: [UUID] = []                           // account pages, by ID
     var sheet: Sheet? {
@@ -101,9 +154,10 @@ struct Banner: Equatable, Sendable {
     @ObservationIgnored private var policy = LockPolicy()
     @ObservationIgnored private var session: (any VaultSession)?
     @ObservationIgnored private var gate: (any VaultGate)?      // the enrolled faces changed, and the password is not here yet
-    @ObservationIgnored private var visit = 0               // goes up at every lock
+    private(set) var visit = 0                              // goes up at every lock
     @ObservationIgnored private var pinPass = StepPass()    // of the step of the Access PIN that runs now, see endPinStep
-    // Looks into iCloud that a lock ends early, so that the opened vault goes with it, see look.
+    @ObservationIgnored private var oldPass = StepPass()    // of Get My Accounts in this opening
+    // Looks into iCloud and questions that a lock ends early, so that the opened vault goes with it, see look and untilLock.
     @ObservationIgnored private var looks: [UUID:(stop: @Sendable () -> Void,over: @Sendable () async -> Void)] = [:]
     @ObservationIgnored private var asksAtStart = false     // the app came to the front before start() ran
     @ObservationIgnored private var copies = 0
@@ -131,6 +185,7 @@ struct Banner: Equatable, Sendable {
     private static var savedHiding: Bool { UserDefaults.standard.bool(forKey:hidingKey) }
 
     var isOpen: Bool { phase == .open }
+    var pagesInFront: Bool { isOpen || phase == .welcome }      // and not the lock screen
     var unlockName: String { services.vault.unlockName }
     var results: [Account] { matches(accounts,query:query) }
     // How many deleted accounts the same search finds, when it finds nothing else.
@@ -147,7 +202,7 @@ struct Banner: Equatable, Sendable {
         if asksAtStart { asksAtStart = false; await unlock() }
     }
     func moved(to scene: AppScene) {
-        let step = policy.moved(to:scene,isOpen:isOpen,now:now())
+        let step = policy.moved(to:scene,isOpen:isOpen || waitsForKey,now:now())
         covered = policy.covered
         follow(step)
         if !covered { takeWaitingFile() }
@@ -162,7 +217,7 @@ struct Banner: Equatable, Sendable {
     func touched() { policy.touched(now()) }
     func tick() {                                           // every few seconds while in front
         guard !covered else { return }
-        follow(policy.check(now(),isOpen:isOpen))
+        follow(policy.check(now(),isOpen:isOpen || waitsForKey))
         lookAgain()
     }
     func openLink(_ url: URL) {
@@ -201,19 +256,22 @@ struct Banner: Equatable, Sendable {
         phase = .unlocking
         let turn = visit
         do {
-            let opened = try await services.vault.open("Unlock your codes")
+            let vault = services.vault, opened = try await untilLock { try await vault.open("Unlock your codes") }
             let list = await opened.accounts(), deleted = await opened.trash(), syncs = await opened.syncing()
             guard turn == visit else { return }
             enter(opened,list,deleted,syncs)
         } catch {
             await refreshPin()      // what the lock screen offers besides its button
             guard turn == visit else { return }
-            if let changed = error as? FaceChanged { gate = changed.gate; phase = .locked(.newFace); return }
+            if let changed = error as? FaceChanged { wait(behind:changed); return }
             if let problem = error as? LockProblem { phase = .locked(problem); return }
             phase = .locked(.canceled)      // the button alone; the notice says why
             explain(error,"TouchOTP could not open")
         }
     }
+    // The vault is open behind the page for the Recovery Key. Not for longer than three minutes without use, as when it is open.
+    private func wait(behind changed: FaceChanged) { gate = changed.gate; phase = .locked(.newFace); policy.touched(now()) }
+    private var waitsForKey: Bool { phase == .locked(.newFace) && gate != nil }
     // The Recovery Key, after the enrolled faces changed. A wrong one throws, and the next try goes on.
     func prove(_ password: String) async throws {
         guard phase == .locked(.newFace) else { return }
@@ -227,6 +285,7 @@ struct Banner: Equatable, Sendable {
     func lock() {
         visit += 1
         endPinStep()
+        oldPass.end(); oldPass = StepPass()
         opensFile = false
         gate = nil
         asking = false
@@ -242,15 +301,16 @@ struct Banner: Equatable, Sendable {
         people.clear()
         if sheet?.isSecret == true { sheet = nil }
         newKey = nil
+        typedKey = ""
         question = nil
         // The lock screen asks, and has the button itself. The other one comes back after it.
-        if notice?.wayOut != nil || notice?.opensTrash == true { notice = nil }
+        if notice?.wayOut != nil || notice?.opensTrash == true || notice?.names == true { notice = nil }
         let leaving = session, late = Array(looks.values)
         session = nil
         looks = [:]
         late.forEach { $0.stop() }
         switch phase {
-        case .open, .unlocking: phase = .locked(nil)
+        case .open, .unlocking, .locked(.newFace?): phase = .locked(nil)
         case .welcome: if services.vault.exists { phase = .locked(nil) }
         case .starting, .locked: break
         }
@@ -269,7 +329,8 @@ struct Banner: Equatable, Sendable {
         if locked { phase = .unlocking } else { asking = true }
         defer { if !locked && turn == visit { asking = false } }
         do {
-            try await services.vault.clearLockout()
+            let vault = services.vault
+            try await untilLock { try await vault.clearLockout() }
             guard turn == visit else { return false }
             if locked { phase = .locked(nil); await unlock() }
             return true
@@ -320,7 +381,8 @@ struct Banner: Equatable, Sendable {
         asking = true
         let turn = visit
         defer { if turn == visit { asking = false } }
-        do { try await services.vault.confirm(reason) } catch {
+        let vault = services.vault
+        do { try await untilLock { try await vault.confirm(reason) } } catch {
             guard turn == visit else { return false }
             if error as? LockProblem == .newFace {      // enrolled since the last unlock: back to the start
                 if isOpen { lock(); Task { await unlock() } }
@@ -329,6 +391,7 @@ struct Banner: Equatable, Sendable {
         }
         guard turn == visit else { return false }
         yesAt = now()
+        touched()           // somebody is there, also when the answer took longer than three minutes
         return true
     }
     private func enter(_ opened: any VaultSession,_ list: [Account],_ deleted: [TrashItem],_ syncs: Bool) {
@@ -354,9 +417,10 @@ struct Banner: Equatable, Sendable {
         let turn = visit
         defer { if turn == visit { asking = false } }
         let opened: any VaultSession
-        do { opened = try await services.vault.open(reason) } catch let changed as FaceChanged {
+        let vault = services.vault
+        do { opened = try await untilLock { try await vault.open(reason) } } catch let changed as FaceChanged {
             // Only a vault that was there before has a gate. The lock screen takes over.
-            if turn == visit { gate = changed.gate; phase = .locked(.newFace) }
+            if turn == visit { wait(behind:changed) }
             throw LockProblem.canceled
         }
         let list = await opened.accounts(), deleted = await opened.trash(), syncs = await opened.syncing()
@@ -473,10 +537,10 @@ struct Banner: Equatable, Sendable {
 
     // iCloud
     func refresh() async {
-        guard let session = session, !refreshing else { return }
+        guard session != nil, !refreshing else { return }
         refreshing = true
         let turn = visit
-        let (list,deleted,gone) = await look { (await session.refresh(),await session.trash(),await session.taken().map(\.id)) }
+        guard let (list,deleted,gone) = await look(with:{ (await $0.refresh(),await $0.trash(),await $0.taken().map(\.id)) }) else { return }
         untold.formUnion(gone)
         guard turn == visit else { return }     // the lock has already cleared everything
         show(list,deleted)
@@ -492,6 +556,24 @@ struct Banner: Equatable, Sendable {
         looks[id] = ({ task.cancel() },{ _ = await task.value })
         defer { looks[id] = nil }
         return await task.value
+    }
+    // The same with the opened vault, which the step that asked does not hold on to, whatever it waits for next. nil: locked.
+    private func look<T: Sendable>(with work: @escaping @Sendable (any VaultSession) async -> T) async -> T? {
+        guard let session = session else { return nil }
+        return await look { await work(session) }
+    }
+    // The same for a wait that changes nothing: a question of Face ID or Touch ID, or iCloud before anything is written there.
+    // What changes something is never in here, or is past every wait by then.
+    private func untilLock<T: Sendable>(_ wait: @escaping @Sendable () async throws -> T) async throws -> T {
+        let answer: Result<T,Error> = await look { do { return .success(try await wait()) } catch { return .failure(error) } }
+        do { return try answer.get() } catch is CancellationError { throw LockProblem.canceled }
+    }
+    // For a page that reads what was copied: an answer that comes after a lock counts for nothing.
+    func unlessLocked<T>(_ read: () async throws -> T) async throws -> T {
+        let turn = visit, found: Result<T,Error>
+        do { found = .success(try await read()) } catch { found = .failure(error) }
+        guard turn == visit, pagesInFront else { throw LockProblem.canceled }
+        return try found.get()
     }
     func refreshStatus() async {
         let now = await services.cloud.status()
@@ -511,12 +593,42 @@ struct Banner: Equatable, Sendable {
     }
     // What iCloud holds, until the reader stops listening.
     func searchCloud() -> AsyncStream<CloudFinding> { services.cloud.search() }
+    // For the question before Start Over.
+    func cloudFilesNeverCame() async -> Bool { await (services.cloud as? PhoneCloud)?.neverCame() ?? false }
     func connect(password: String?) async throws {          // nil: the password from iCloud Keychain
-        try await take(services.cloud.join(password:password),expects:true)
+        let turn = visit, cloud = services.cloud
+        try await take(unlessLocked { try await cloud.join(password:password) },expects:true,in:turn)
+    }
+    // A Recovery Key that was replaced and still opens files, see Sources/OldAccounts.swift. The question and the step hold it, and
+    // nothing else does: Cancel, a lock and the end of the step forget it.
+    func ask(_ old: OldKey,go: @escaping @MainActor () -> Void) {
+        guard pagesInFront else { return }
+        typedKey = ""
+        question = Question(old.title,old.text(Device.name,now:now()),stay:OldKey.stay,.init(title:old.go,act:go))
+    }
+    // Get My Accounts. Face ID or Touch ID first, as for an import; without a vault the accounts begin one. It connects nothing,
+    // and after a lock it adds nothing.
+    @discardableResult func getOldAccounts(_ old: OldKey) async throws -> OldAccounts {
+        let turn = visit, pass = oldPass
+        if session != nil { guard await confirm("Get your accounts") else { throw LockProblem.canceled } }
+        var found = OldAccounts()
+        if phase == .welcome { found = try old.added(to:VaultBody(accounts:[],sync:nil)).result }
+        if phase != .welcome || !found.accounts.isEmpty {       // nothing came: that begins no vault
+            let session = try await visitNow("Protect your accounts")
+            try await change(session) {
+                found = try await $0.getOldAccounts(old,while:pass)
+                return await $0.accounts()
+            }
+        }
+        guard turn == visit else { throw LockProblem.canceled }
+        notice = Notice(title:found.title,text:found.words(Device.name),names:true)
+        services.phone.feel(.done)
+        return found
     }
     func startNewBackup() async throws {                    // only after "No other device"
-        let state = try await services.cloud.startNew(noOtherDevice:true)
-        try await take(state,expects:false)
+        let turn = visit, cloud = services.cloud
+        let state = try await untilLock { try await cloud.startNew(noOtherDevice:true) }
+        try await take(state,expects:false,in:turn)
         await services.cloud.shareChanged(state)            // beside one that was replaced, which iCloud Keychain keeps
         markKey(saved:false)
         advise()
@@ -529,8 +641,9 @@ struct Banner: Equatable, Sendable {
         guard UserDefaults.standard.bool(forKey:Self.adviceKey) else { return }
         let turn = visit
         Task {
-            try? await Task.sleep(for:.seconds(0.8))        // iOS ends an app whose alert is on a page that closes
-            guard turn == visit, isOpen, syncing, notice == nil else { return }
+            // Not while a page closes: iOS ends an app whose alert is on it. Another message goes first, and this one waits.
+            repeat { try? await Task.sleep(for:.seconds(0.8)) } while turn == visit && notice != nil
+            guard turn == visit, isOpen, syncing, keyUnsaved else { return }
             notice = Notice(title:Self.advice,text:"TouchOTP made one for you, and asks for it if \(unlockName) on this \(Device.name) changes. In Settings, tap Recovery Key, then Show Recovery Key. Save it in a password manager that has its own password, not in Apple Passwords on this \(Device.name).")
         }
     }
@@ -559,10 +672,14 @@ struct Banner: Equatable, Sendable {
             if turn == visit, isOpen { sheet = .trash }
         }
     }
-    private func take(_ state: SyncState,expects: Bool) async throws {
-        let session = try await visitNow("Protect your accounts")
-        expect(expects)
-        try await change(session) { try await $0.connect(state) }
+    // Only in the opening it was asked for in: never into the vault of the next one.
+    private func take(_ state: SyncState,expects: Bool,in turn: Int) async throws {
+        guard turn == visit else { throw LockProblem.canceled }
+        do {        // the vault is let go before the status is asked for
+            let session = try await visitNow("Protect your accounts")
+            expect(expects)
+            try await change(session) { try await $0.connect(state) }
+        }
         await refreshStatus()
     }
     // Kept, because the app may well be closed during the wait.
@@ -574,6 +691,8 @@ struct Banner: Equatable, Sendable {
     func turnOffCloud() async throws {                      // asks for Face ID
         // confirm has already said what went wrong, so a "no" is a cancel here.
         guard await confirm("Turn off iCloud on this \(Device.name)") else { throw LockProblem.canceled }
+        let done = services.phone.keepRunning("Turning off iCloud")
+        defer { done() }
         try await openSession().disconnect()
         markKey(saved:true)
         declineCloud()                                      // that was a no, so do not ask again
@@ -591,6 +710,8 @@ struct Banner: Equatable, Sendable {
     func changeRecoveryKey() async throws -> String {
         let turn = visit
         guard await confirm("Change the Recovery Key"), turn == visit, isOpen else { throw LockProblem.canceled }
+        let done = services.phone.keepRunning("Changing the Recovery Key")
+        defer { done() }
         let password = try await openSession().changeKey()
         markKey(saved:false)
         guard turn == visit, isOpen else { throw LockProblem.canceled }
@@ -609,9 +730,9 @@ struct Banner: Equatable, Sendable {
         // iOS gives it time to finish, or to put everything back, when the person leaves now.
         let done = services.phone.keepRunning("Starting over in iCloud")
         defer { done() }
-        let state = try await services.cloud.startOver()
+        let cloud = services.cloud, state = try await untilLock { try await cloud.startOver() }
         // Without a new copy in its place, what was set aside goes back: no device may wait for a key that nobody has.
-        do { try await take(state,expects:false) } catch { throw Cloud.undone(error,left:await services.cloud.undoStartOver()) }
+        do { try await take(state,expects:false,in:turn) } catch { throw Cloud.undone(error,left:await services.cloud.undoStartOver()) }
         await services.cloud.shareChanged(state)
         // Shown at once, "Not saved yet", as after Change Recovery Key. The reminder comes at later unlocks until it is answered.
         markKey(saved:false)
@@ -631,13 +752,16 @@ struct Banner: Equatable, Sendable {
     // The removal is finished also after a lock. Only the look after it ends with the visit.
     func removeDevice(_ device: CloudDevice) async throws -> EraseCheck {
         let session = try openSession()
+        let done = services.phone.keepRunning("Removing a device from iCloud")
+        defer { done() }
         try await session.removeDevice(device)
         return await look { await session.eraseCheck() }
     }
     func eraseCloud(rest: Bool) async throws -> Erased {
         guard await confirm("Delete the iCloud copy") else { throw LockProblem.canceled }
-        let session = try openSession()
-        let erased = rest ? try await session.eraseRest() : try await session.eraseCloud()
+        let done = services.phone.keepRunning("Deleting the iCloud copy")
+        defer { done() }
+        let erased = rest ? try await openSession().eraseRest() : try await openSession().eraseCloud()
         markKey(saved:true)
         expect(false)
         await updateOffer()
@@ -645,9 +769,9 @@ struct Banner: Equatable, Sendable {
         return erased
     }
     func backupPassword() async -> String? {                // asks for Face ID; nil when canceled
-        guard isOpen, await confirm("Show your Recovery Key"), let session = session else { return nil }
+        guard isOpen, await confirm("Show your Recovery Key") else { return nil }
         let turn = visit
-        let password = await session.backupPassword()
+        let password = await session?.backupPassword()
         if password != nil, Cloud.asks == "both" { Cloud.note(asks:nil); await refreshStatus() }     // seen, so it can be saved
         return turn == visit ? password : nil
     }
@@ -710,7 +834,9 @@ struct Banner: Equatable, Sendable {
         return added
     }
 
-    func say(_ text: String) {              // a banner for a moment
+    // A banner for a moment, never over the lock screen. A page whose step can end after a lock names the visit it began in.
+    func say(_ text: String,from turn: Int? = nil) {
+        guard pagesInFront, turn == nil || turn == visit else { return }
         let next = Banner(text:text)
         banner = next
         Task {
@@ -779,7 +905,7 @@ extension AppModel {
             guard turn == visit else { return }
             enter(opened,list,deleted,syncs)
         } catch let changed as FaceChanged {
-            if turn == visit { gate = changed.gate; pin.entry = false; phase = .locked(.newFace) }
+            if turn == visit { pin.entry = false; wait(behind:changed) }
         } catch LockProblem.newFaceWaits(let minutes) {
             if turn == visit { pin.entry = false; phase = .locked(.newFaceWaits(minutes)) }
         } catch {
@@ -800,8 +926,11 @@ extension AppModel {
         (pin.busy,pin.problem,asking) = (true,nil,true)
         defer { if turn == visit { (pin.busy,asking) = (false,false) } }
         do {
-            try await services.vault.setPin(first,for:session,while:pass)
+            // A lock takes the question away. A write that has begun is finished, see pinPass.
+            let vault = services.vault
+            try await untilLock { try await vault.setPin(first,for:session,while:pass) }
             guard turn == visit else { return false }
+            touched()
             await refreshPin()
             services.phone.feel(.done)
             say("Your Access PIN is set")
@@ -865,20 +994,19 @@ extension AppModel {
     }
     // Reads iCloud again for the page in front.
     func reloadData() async {
-        guard let session = session, let page = data.page else { return }
+        guard session != nil, let page = data.page else { return }
         let turn = visit
         data.loading = true
         switch page {
         case .devices:
-            let list = await session.devices()
-            if turn == visit, data.page == page { data.devices = list }
+            if let list = await look(with:{ await $0.devices() }), turn == visit, data.page == page { data.devices = list }
         case .dailyBackups:
-            let list = await session.copies()
-            if turn == visit, data.page == page { data.copies = list }
+            if let list = await look(with:{ await $0.copies() }), turn == visit, data.page == page { data.copies = list }
         }
         if turn == visit { data.loading = false }
     }
-    // One step of a page at a time. A problem is shown on the page; a cancel says nothing.
+    // One step of a page at a time. A problem is shown on the page; a cancel says nothing. What a step reads goes through look or
+    // untilLock, so that a lock ends it; what it writes is finished.
     private func dataWork(_ work: (any VaultSession,Int) async throws -> Void) async {
         guard isOpen, let session = session, !data.working else { return }
         let turn = visit
@@ -894,7 +1022,7 @@ extension AppModel {
     @discardableResult func renameDevice(_ typed: String) async -> Bool {
         var kept = false
         await dataWork { session,turn in
-            let list = try await session.rename(typed)
+            let list = try await untilLock { try await session.rename(typed) }      // the name is kept first, and then the list is read
             guard turn == visit else { return }
             data.devices = list
             kept = true
@@ -916,11 +1044,15 @@ extension AppModel {
         guard data.removing == device else { return }
         data.removing = nil
         guard !device.isThis else { return }
+        let done = services.phone.keepRunning("Removing a device from iCloud")
+        defer { done() }
         await dataWork { session,turn in
             try await session.removeDevice(device)
-            _ = await look { await session.eraseCheck() }
-            let list = await session.devices(), accounts = await session.accounts(), deleted = await session.trash()
-            untold.formUnion(await session.taken().map(\.id))
+            let (list,accounts,deleted,gone) = await look {
+                _ = await session.eraseCheck()
+                return (await session.devices(),await session.accounts(),await session.trash(),await session.taken().map(\.id))
+            }
+            untold.formUnion(gone)
             guard turn == visit else { return }
             show(accounts,deleted)
             data.devices = list
@@ -931,7 +1063,7 @@ extension AppModel {
     // Daily Backups. A day opens with the Recovery Key in the vault, and shows by name what it has and the list does not.
     func openDay(_ copy: DailyCopy) async {
         await dataWork { session,turn in
-            let all = try await session.accounts(in:copy)
+            let all = try await untilLock { try await session.accounts(in:copy) }
             guard turn == visit, data.page == .dailyBackups else { return }
             (data.day,data.missing) = (copy,DailyCopy.missing(all,from:accounts))
         }
@@ -945,7 +1077,7 @@ extension AppModel {
         let turn = visit
         guard await confirm("Bring back \(shown.site)"), turn == visit, isOpen, data.day == copy else { return }
         await dataWork { session,turn in
-            let all = try await session.accounts(in:copy)
+            let all = try await untilLock { try await session.accounts(in:copy) }
             guard turn == visit else { return }         // locked meanwhile: nothing is brought back
             guard let account = all.first(where:{ $0.id == shown.id }) else { throw Problem("This account is not in this backup anymore. Nothing was changed.") }
             let before = Set(accounts.map(\.token.key))
@@ -983,9 +1115,10 @@ extension AppModel {
     }
     // The words of a card are slow on purpose, so they are found away from the screen.
     nonisolated static func words(_ card: Card) async throws -> [String] { try await Task.detached(priority:.userInitiated) { try card.words }.value }
-    // For a card from a distance: from both cards when it answers one of the owner's own, from the card alone otherwise.
-    nonisolated static func words(for card: Card,in book: SharingBook) async throws -> [String] {
-        try await Task.detached(priority:.userInitiated) { try book.words(for:card) }.value
+    // For a card from a distance, as SharingBook.words(for:): from both cards when it answers one of the owner's own, from the card
+    // alone otherwise. `answered`: the digest of that own card. A lock can come meanwhile, so nothing else of People goes along.
+    nonisolated static func words(for card: Card,answered: Data?) async throws -> [String] {
+        try await Task.detached(priority:.userInitiated) { try answered.map { try CardWords.of(answered:$0,reply:card) } ?? card.words }.value
     }
     // For the owner's reply to a card: from both cards.
     nonisolated static func words(of reply: Card,answering original: Card) async throws -> [String] {
@@ -1116,7 +1249,7 @@ extension AppModel {
                 people.canReply = book.canAnswer(card)
                 sheet = .card
                 let mine = people.startWords()
-                let words = try await Self.words(for:card,in:book)
+                let words = try await Self.words(for:card,answered:book.answered(card))
                 guard people.wordsTurn == mine, people.checking == card else { return }
                 people.checkWords = words
             }

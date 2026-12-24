@@ -9,6 +9,7 @@ enum SendEnd: Equatable { case sent, saved, closed, failed(String) }
 // One save, from the panel to the copy. It is over when the copy was made, when the panel was canceled, when the outbox
 // file is erased (the 5 minutes, the page or Settings closing) and when the screen goes away. The panel then closes, and
 // an answer that still comes from it writes nothing. The app never touches the copy again.
+// The copy is made beside the main thread (SafeCopy.swift). One that has begun to write when the save is over goes on.
 @MainActor final class FileSave {
     // Shows the panel and gives back what closes it. Tests replace it, so that nothing opens on the screen.
     static var ask: @MainActor (_ file: URL,_ note: String,_ page: NSWindow?,_ chosen: @escaping @MainActor (URL?) -> Void) -> (@MainActor () -> Void) = { file,note,page,chosen in
@@ -32,7 +33,9 @@ enum SendEnd: Equatable { case sent, saved, closed, failed(String) }
         }
     }
     private static var open: [URL:FileSave] = [:]
-    // A panel is open: Settings is not idle then.
+    // A copy that failed after the sending was over, such as one whose page had closed. The app's pages say it.
+    static var failedLate: @MainActor (_ why: String) -> Void = { _ in }
+    // A panel is open or its copy is being made: Settings is not idle then.
     static var choosing: Bool { !open.isEmpty }
     // `done` is called once, whatever ends it.
     static func start(_ file: URL,note: String,over page: NSWindow?,done: @escaping @MainActor (SendEnd) -> Void) {
@@ -52,15 +55,25 @@ enum SendEnd: Equatable { case sent, saved, closed, failed(String) }
     private var watch: ScreenWatch?
     private var close: (@MainActor () -> Void)?
     private var over = false
+    private var work: SafeCopy?
     private init(_ file: URL,_ done: @escaping @MainActor (SendEnd) -> Void) { (self.file,self.done) = (file,done) }
     private func chosen(_ target: URL?) {
-        guard !over else { return }
+        guard !over, work == nil else { return }
         close = nil         // the panel closed itself
-        finish(target.map { Self.copy(file,to:$0) } ?? .closed)
+        guard let target = target else { finish(.closed); return }
+        guard target.pathExtension.lowercased() == file.pathExtension.lowercased() else {
+            finish(.failed("The file was not saved. Its name must end in .\(file.pathExtension)."))
+            return
+        }
+        let file = file
+        work = SafeCopy.start({ try Self.read(file) },write:{ try Self.write($0,to:target) }) { end,wrote in
+            if !self.over { self.finish(end) } else if wrote, case .failed(let why) = end { Self.failedLate(why) }
+        }
     }
     private func finish(_ end: SendEnd) {
         guard !over else { return }
         over = true
+        work?.end()
         Self.open[file] = nil
         watch?.stop()
         watch = nil
@@ -68,16 +81,16 @@ enum SendEnd: Equatable { case sent, saved, closed, failed(String) }
         close = nil
         done(end)
     }
+    private nonisolated static func read(_ file: URL) throws -> Data {
+        do { return try SafeCopy.disk.read(file) } catch { throw Problem("The file was not saved. \(error.localizedDescription)") }
+    }
     // Byte for byte, then read back. In one step, so a file being replaced (the panel asked) stays whole if this fails.
-    static func copy(_ file: URL,to target: URL) -> SendEnd {
-        guard target.pathExtension.lowercased() == file.pathExtension.lowercased() else {
-            return .failed("The file was not saved. Its name must end in .\(file.pathExtension).")
-        }
+    private nonisolated static func write(_ data: Data,to target: URL) throws {
+        let back: Data
         do {
-            let data = try Data(contentsOf:file)
-            try data.write(to:target,options:.atomic)
-            guard try Data(contentsOf:target) == data else { return .failed("The file was not saved correctly. Save it again.") }
-            return .saved
-        } catch { return .failed("The file was not saved. \(error.localizedDescription)") }
+            try SafeCopy.disk.place(data,target,false)
+            back = try SafeCopy.disk.read(target)
+        } catch { throw Problem("The file was not saved. \(error.localizedDescription)") }
+        guard back == data else { throw Problem("The file was not saved correctly. Save it again.") }
     }
 }

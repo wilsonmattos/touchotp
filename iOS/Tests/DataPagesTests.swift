@@ -117,6 +117,15 @@ private final class FreshVault: VaultService, @unchecked Sendable {
     func clearLockout() async throws {}
     func setAside() async throws {}
 }
+// A disk that does not answer for as long as the test wants.
+private final class Stuck: @unchecked Sendable {
+    private let lock = NSCondition()
+    private var _stuck = false, _waits = false
+    var waits: Bool { lock.withLock { _waits } }
+    func hold() { lock.withLock { _stuck = true } }
+    func release() { lock.withLock { _stuck = false; lock.broadcast() } }
+    func pass() { lock.withLock { while _stuck { _waits = true; lock.wait() }; _waits = false } }
+}
 private func fresh() throws {
     Cloud.scratch = try scratchFolder()
     Cloud.scratchIsMissing = false
@@ -360,6 +369,54 @@ enum DataPagesTests { @MainActor static func run() async {
             model.lock()
             try await gone("a new account")
             try expect(try Backup.openShared(Data(contentsOf:a.own()),key:SymmetricKey(data:key)).accounts.map(\.site).sorted() == ["Harbor","Juniper"],"the new account never reached iCloud")
+        }
+    }
+
+    await test("T-573 a read of Devices, Daily Backups or one day that hangs on this device's disk does not keep the opened vault after a lock, and its late answer is dropped") {
+        try fresh()
+        let a = try Phone("A"), disk = Stuck()
+        defer { disk.release() }
+        try await a.ready(["Harbor","Juniper"])
+        try Cloud.folder.keepDaily(try Backup.sealShared(try a.saved().shared!,key:SymmetricKey(data:key),salt:salt),try a.device(),day:"2026-12-01")
+        try await a.act { _ = try await a.vault.remove(await a.vault.accounts().first { $0.site == "Juniper" }!); await a.vault.finishSending() }
+        let day = DailyCopy(file:"TouchOTP-"+(try a.device()).uuidString.prefix(8)+"-2026-12-01"+SyncFolder.suffix,day:"2026-12-01"), sight = a.lister.sight
+        let cloud = PhoneCloud(keys:CloudKeys(load:{ nil },share:{ _ in true }),sight:CloudSight(signedIn:{ disk.pass(); return true },watch:sight.watch),pace:0.005,limit:0.3)
+        let service = FreshVault(a.visit(cloud)), model = AppModel(Services(vault:service,cloud:cloud))
+        let steps: [(name: String,first: @MainActor () async -> Void,run: @MainActor () async -> Void)] = [
+            ("Devices",{},{ model.data.page = .devices; await model.reloadData() }),
+            ("Daily Backups",{},{ model.data.page = .dailyBackups; await model.reloadData() }),
+            ("one day",{ model.data.page = .dailyBackups },{ await model.openDay(day) }),
+            ("Bring Back",{ model.data.page = .dailyBackups; await model.openDay(day) },{ if let one = model.data.missing.first { await model.takeBack(one) } })]
+        try await a.act {
+            await model.start()
+            for (name,first,run) in steps {
+                await model.unlock()
+                for _ in 0..<400 where !model.refreshing { await Task.yield(); try await Task.sleep(for:.milliseconds(1)) }
+                for _ in 0..<2000 where !model.isOpen || model.refreshing { try await Task.sleep(for:.milliseconds(5)) }
+                await first()
+                try expect(model.isOpen && service.last != nil,"\(name): no vault is open, so this proves nothing")
+                disk.hold()
+                let step = Task { await run() }
+                for _ in 0..<2000 where !disk.waits { try await Task.sleep(for:.milliseconds(5)) }
+                try expect(disk.waits,"\(name): nothing is being read, so this proves nothing")
+                model.lock()
+                for _ in 0..<400 where service.last != nil { try await Task.sleep(for:.milliseconds(5)) }
+                try expect(service.last == nil && disk.waits,"\(name): the vault is still in memory while the disk hangs")
+                await step.value
+                disk.release()
+                try expect(model.data.devices.isEmpty && model.data.copies.isEmpty && model.data.missing.isEmpty && model.data.problem == nil && model.banner == nil,"\(name): something came after the lock")
+            }
+            disk.hold()
+            let asked = Task { await cloud.status() }        // of a visit that ends: it must not say that iCloud is off
+            for _ in 0..<2000 where !disk.waits { try await Task.sleep(for:.milliseconds(5)) }
+            asked.cancel()
+            let said = await asked.value
+            try expect(disk.waits && said.on,"a status that is canceled \(disk.waits ? "says that iCloud is off" : "waits for the disk")")
+            disk.release()
+            await model.unlock()
+            for _ in 0..<2000 where !model.isOpen { try await Task.sleep(for:.milliseconds(5)) }
+            try expect(model.accounts.map(\.site) == ["Harbor"],"the next opening has \(model.accounts.map(\.site))")
+            model.lock()
         }
     }
 
