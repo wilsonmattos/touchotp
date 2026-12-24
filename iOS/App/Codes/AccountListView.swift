@@ -19,8 +19,14 @@ struct AccountListView: View {
                     .unseenKey("Clear Search",.cancelAction,when:model.sheet == nil && (searching || !model.query.isEmpty)) { model.query = ""; searching = false }
             }
         }
+        // The name is in the row of the two buttons, so the codes begin higher up. Bars grow no further than this either.
         .navigationTitle("TouchOTP")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement:.principal) {
+                Text("TouchOTP").font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityAddTraits(.isHeader)
+            }
             ToolbarItem(placement:.topBarLeading) { tool("Settings","gearshape") { model.sheet = .settings }.key(.init(","),when:model.sheet == nil) }
             ToolbarItem(placement:.topBarTrailing) { tool("Add account","plus") { model.sheet = .add(link:nil) }.key(.init("n"),when:model.sheet == nil) }
         }
