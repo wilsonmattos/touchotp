@@ -72,6 +72,7 @@ import SwiftUI
 // `given`: a model made beforehand, for the tests that drive the page.
 @MainActor func shareAccount(_ account: Account,in session: Session,model given: ShareModel? = nil) -> (session: Session,sent: String?) {
     let model = given ?? ShareModel(account,in:session)
+    FileSave.failedLate = { tellLater("The file was not saved",$0) }
     runWindow(ShareView(model:model),SettingsWindow.size,title:"Share via TouchOTP",lifetime:.infinity,secret:false,resizable:false) { model.key($0) }
     model.end()
     return (model.session,model.sent)

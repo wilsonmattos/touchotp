@@ -58,12 +58,12 @@ enum Cloud {
     }
 
     // A finished update clears it.
-    static func note(problem: String) { UserDefaults.standard.set(problem,forKey:trouble) }
+    static func note(problem: String?) { UserDefaults.standard.set(problem,forKey:trouble) }
 
     // A file with an earlier salt may be locked with a Recovery Key that this one replaced.
     static func key(_ state: SyncState,_ salt: Data) throws -> SymmetricKey {
         if salt == state.salt, let saved = state.key { return SymmetricKey(data:saved) }
-        if let old = state.earlier?.first(where:{ $0.salt == salt }) { return SymmetricKey(data:old.key) }
+        if let old = state.before.first(where:{ $0.salt == salt }) { return SymmetricKey(data:old.key) }
         return try Backup.derive(state.password,salt:salt)
     }
     // iCloud downloads on demand, usually in under a second. Ask for anything that
@@ -76,16 +76,24 @@ enum Cloud {
         try? FileManager.default.startDownloadingUbiquitousItem(at:url)
         return false
     }
-    @discardableResult static func prepare() -> Bool { folder.files().map(ready).allSatisfy { $0 } }
+    // A file that never comes holds nothing up once its time is over, see Arrivals.
+    @discardableResult static func prepare() -> Bool { folder.files().map { url in
+        let newest = "newest "+url.lastPathComponent
+        if ready(url) { looking.forget(newest); return true }
+        return looking.wait(newest) == .never
+    }.allSatisfy { $0 } }
     // What iCloud has, this device's own file included. That one is newer than the vault when the vault
     // came back from an older copy, or when the trash beside it cannot be read.
     static func others(_ state: SyncState) -> [SharedBody] {
         // Give a late file two seconds. After that the vault opens without it.
         let limit = Date().addingTimeInterval(2)
         while !prepare() || away(folder.file(state.device)), Date() < limit { usleep(100_000) }
-        return folder.files().filter { FileManager.default.isReadableFile(atPath:$0.path) && !missing($0) }.compactMap { url in
-            guard let data = try? readLimited(url), let salt = Backup.salt(of:data), let k = try? key(state,salt) else { return nil }
-            return try? Backup.openShared(data,key:k)
+        let files = folder.files().filter { FileManager.default.isReadableFile(atPath:$0.path) && !missing($0) }, mine = folder.file(state.device)
+        looking.read = Dictionary(uniqueKeysWithValues:files.filter { $0.lastPathComponent != mine.lastPathComponent }.map { ($0.lastPathComponent,Arrivals.stamp($0)) })
+        return files.compactMap { url in
+            guard let data = try? readLimited(url), let salt = Backup.salt(of:data), let k = try? key(state,salt), var body = try? Backup.openShared(data,key:k) else { return nil }
+            body.late = !state.counts(salt)
+            return body
         }
     }
     // An older local copy is still worth reading; a placeholder is not.
@@ -101,28 +109,41 @@ enum Cloud {
     }
     static let waiting = "iCloud is still downloading this device's own TouchOTP file. Your changes are saved here and are sent after that."
     static let behind = "iCloud has newer changes from this device. They are combined with your accounts the next time you unlock TouchOTP."
-    // Also while it is still locked with a Recovery Key that this one replaced: it may know more all the same.
-    private static func own(_ state: SyncState) -> (body: SharedBody,salt: Data)? {
+    // Also while it is still locked with a Recovery Key that this one replaced: it may know more all the same. `damaged`: it is
+    // no file of ours, or its own key does not open it, so nobody can. One with a key that this vault never had: see held.
+    private enum OwnFile { case none, damaged, newer, read(SharedBody,Data) }
+    private static func own(_ state: SyncState) -> OwnFile {
         let mine = folder.file(state.device)
-        guard !missing(mine), let data = try? readLimited(mine), let salt = Backup.salt(of:data), state.knows(salt), let secret = try? key(state,salt),
-              let body = try? Backup.openShared(data,key:secret) else { return nil }
-        return (body,salt)
+        guard !missing(mine), let data = try? readLimited(mine) else { return .none }
+        guard let salt = Backup.salt(of:data), state.knows(salt), let secret = try? key(state,salt) else { return .damaged }
+        do { return .read(try Backup.openShared(data,key:secret),salt) }
+        catch is CryptoKitError { return .damaged }
+        catch { return .newer }
     }
     // Whether this device's own file has exactly this, locked with the Recovery Key it has now. One that
     // cannot be read right now proves nothing, so the answer is no and it is written again.
-    static func holds(_ vault: VaultBody) -> Bool { vault.sync.flatMap { state in own(state).map { $0.salt == state.salt && $0.body == vault.shared } } ?? false }
+    static func holds(_ vault: VaultBody) -> Bool { vault.sync.map { state in if case .read(let body,let salt) = own(state) { return salt == state.salt && body == vault.shared }; return false } ?? false }
     // Does nothing without sync.
     //
     // Never writes over a file of its own that knows more than this vault: it may be the last place
     // that has a deleted account. The next visit reads it, combines both and sends the result. A file
-    // that is not there, or that nobody can open, holds nothing up.
+    // that is not there, or that nobody can open, holds nothing up. One with a key that this vault never had
+    // does: the vault came back from an older copy, and the page asks for that key, see held.
     //
     // `leaving`: Turn Off. The file says, as its last word, that iCloud is off here, and no daily copy is made.
-    static func push(_ vault: VaultBody,leaving: Bool = false) {
+    static func push(_ vault: VaultBody,leaving: Bool = false,_ shared: [CloudKey] = CloudKey.all(),_ view: Arrivals = looking) {
         guard let state = vault.sync, var body = vault.shared else { return }
-        if away(folder.file(state.device)) { note(problem:waiting); return }
-        if let stop = held(state) { note(problem:stop); return }
-        if let there = own(state), !Sync.covers(body,there.body) { note(problem:behind); return }
+        // One that is here while iCloud has a newer copy may know less than that one: the vault and this file can both have come
+        // back from an older copy. The newer one is waited for, for two minutes at the most.
+        let mine = folder.file(state.device)
+        if away(mine) || here(mine) && view.look(mine.lastPathComponent,newest:true) == .late { note(problem:waiting); return }
+        if let stop = held(state,shared,view) { note(problem:stop); return }
+        switch own(state) {
+        case .none, .damaged: break
+        case .newer: note(problem:CloudText.newer); return
+        // Locked with a key that is over: only what is missing here is read from it, so only that has to be here.
+        case .read(let there,let salt): if state.counts(salt) ? !Sync.covers(body,there) : !Sync.missing(in:vault,from:there).isEmpty { note(problem:behind); return }
+        }
         do {
             let secret = try key(state,state.salt)
             try FileManager.default.createDirectory(at:folder.url,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
@@ -144,32 +165,23 @@ enum Cloud {
             UserDefaults.standard.removeObject(forKey:trouble)
         } catch { note(problem:error.localizedDescription) }
     }
-    // False means wrong password. Files still downloading are a different problem.
+    // False means that it does not connect. Files still downloading are a different problem.
     static func matches(_ password: String) throws -> Bool {
-        guard folder.files().allSatisfy({ ready($0) }) else { throw Problem("iCloud is still downloading your TouchOTP files. Try again in a minute.") }
-        return (try? unlock(password)) != nil
+        do { _ = try unlock(password); return true } catch let late as Problem where late.localizedDescription == CloudText.downloading { throw late } catch { return false }
     }
-    // Find what this password opens. Used once, when a Mac joins.
-    static func unlock(_ password: String) throws -> (salt: Data,key: Data,bodies: [SharedBody]) {
-        let files = folder.files()
-        guard files.allSatisfy({ ready($0) }) else { throw Problem("iCloud is still downloading your TouchOTP files. Try again in a minute.") }
-        var found: (Data,Data)?, bodies: [SharedBody] = []
-        let aside = setAside().salts         // a late file with a key that a Start Over set aside is no key to connect to
-        let past = past(CloudKey.all())
-        var old = false                      // it opens only what was locked with a key that was replaced
-        for url in files {
-            guard let data = try? readLimited(url), let salt = Backup.salt(of:data), !aside.contains(salt) else { continue }
-            let k = try Backup.derive(password,salt:salt)
-            guard let body = try? Backup.openShared(data,key:k) else { continue }
-            if replaced(salt,past,key:{ k }) == true { old = true; continue }
-            bodies.append(body)
-            found = found ?? (salt,k.withUnsafeBytes { Data($0) })
+    // Find what this password opens, on a Mac that joins, or on one that is connected with another key (`state`). Throws an
+    // OldKey when it opens a file and was replaced.
+    static func unlock(_ password: String,_ state: SyncState? = nil) throws -> (salt: Data,key: Data,bodies: [SharedBody]) {
+        let shared = CloudKey.all()
+        switch try answer([password],own:state.map { Own($0,past(shared,$0)) },shared) {
+        case .opens(let state,let bodies): return (state.salt,state.key!,bodies)
+        case .old(let old): throw old
+        case .late: throw Problem(CloudText.downloading)
+        case .replaced: throw Problem(CloudText.replaced)
+        case .perhaps: throw Problem(CloudText.maybeReplaced)
+        case .unproven: throw Problem(CloudText.unproven)
+        case .wrong, .nothing: throw Problem(state == nil ? "That Recovery Key does not open the files in iCloud Drive → TouchOTP. Nothing was changed." : CloudText.notNew)
         }
-        guard let match = found else {
-            if try old || wasReplaced(password,past) { throw Problem(CloudText.replaced) }
-            throw Problem("That Recovery Key does not open the files in iCloud Drive → TouchOTP. Nothing was changed.")
-        }
-        return (match.0,match.1,bodies)
     }
 }
 
@@ -220,10 +232,12 @@ struct EraseCheck: Equatable, Sendable {
 struct Erased: Equatable, Sendable {
     var devices = 0, copies = 0, folders = 0, others = 0
     var left = 0                        // entries still in iCloud. Then the Recovery Key stays in iCloud Keychain too
+    var stopped = false                 // a "Not Put Back" folder could not go, so nothing after it was erased
     var keys = 0, keysLeft = 0          // Recovery Keys removed from iCloud Keychain, and those that could not be
     // Nothing is left in iCloud, and no Recovery Key in iCloud Keychain. Until then Settings offers Delete the Rest.
     var finished: Bool { left == 0 && keysLeft == 0 }
     var words: String {
+        if stopped { return "The folder Not Put Back could not be erased from iCloud, so nothing else was." }
         func count(_ n: Int,_ one: String,_ many: String) -> String? { n == 0 ? nil : n == 1 ? "1 \(one)" : "\(n) \(many)" }
         let parts = [count(devices,"device file","device files"),count(copies,"daily copy","daily copies"),
                      count(folders,"Set Aside folder","Set Aside folders"),count(others,"other file","other files")].compactMap { $0 }
@@ -236,11 +250,18 @@ struct Erased: Equatable, Sendable {
 }
 
 enum CloudText {
-    static let startedOver = "TouchOTP in iCloud was started over on another device, with a new Recovery Key. Nothing was erased. Enter the new Recovery Key to connect. Until then your changes stay on this device."
+    static let startedOver = "TouchOTP in iCloud was started over on another device, with a new Recovery Key. Nothing was erased. Enter the new Recovery Key to connect. If no other device has one, turn iCloud off on this device and on again. Until then your changes stay on this device."
     static let asideWaits = "iCloud is still downloading this device's file that was set aside. Your changes are saved here and are sent after that."
     static let gathering = "iCloud is still bringing the files of your other devices. Your changes are saved here and are sent after that."
+    // Its own file is gone or came from a newer vault, and the files there have keys that this one never had.
+    static let foreign = "The files in iCloud now use a Recovery Key that this device never had. Your accounts here are kept. Type that Recovery Key to connect. If no other device has one, turn iCloud off on this device and on again. Until then your changes stay on this device."
+    static let newer = "This device's file in iCloud is from a newer version of TouchOTP. Update the app on this device. Your changes are saved here and are sent after that."
     static let changed = "The Recovery Key was changed on another device. Enter the new one to share accounts with it again. Your accounts here are kept."
-    static let stillOld = "A device still uses the Recovery Key that was set aside. Open TouchOTP there and enter the new Recovery Key."
+    static let stillOld = "A device still uses a Recovery Key that was replaced. Open TouchOTP there and enter the new Recovery Key."
+    // Two keys in use, and this device's is the one that stays, see Cloud.first.
+    static let twoKeysHere = "Another device uses a different Recovery Key. Connect with that one to share accounts with it."
+    static var twoKeys: [String] { [otherKey,twoKeysHere] }
+    static let otherKey = "Another device uses a different Recovery Key. Open TouchOTP there and connect it with the Recovery Key of this device."
     static let stillUsed = "Another device still uses iCloud. Turn iCloud off there first, or remove it here. Nothing was erased."
     static let downloading = "iCloud is still downloading your TouchOTP files. Try again in a minute."
     static let notAside = "Some TouchOTP files in iCloud could not be set aside. Nothing was erased. Try again."
@@ -250,7 +271,11 @@ enum CloudText {
     }
     static let unreachable = "iCloud could not be reached. Check that this device is online and that iCloud Drive is on."
     static let both = "Your Recovery Key was also changed on another device at the same time. TouchOTP uses that one now, on every device. Show it and save it."
-    static let replaced = "This Recovery Key was replaced by a newer one. Enter the newer one. Nothing was changed."
+    static let replaced = "This Recovery Key was replaced by a newer one. Type the newer one. Nothing was changed."
+    static let maybeReplaced = "A newer Recovery Key may have replaced this one. Type the newer one. Nothing was changed."
+    static let unproven = "No TouchOTP file in iCloud opens with that Recovery Key yet. If it is your newest one, check that this device is online and wait for the file of your other device. Nothing was changed."
+    static let changeWaits = "iCloud does not have this device's newest file yet, so your other devices could not learn of a new Recovery Key. Nothing was changed. Try again in a minute."
+    static let neverCame = "iCloud has not brought every file that it names. They may hold accounts that are not here, and Start Over sets them aside unread."
     static let notNew = "That Recovery Key does not open the newest TouchOTP files in iCloud. Enter the new one. Nothing was changed."
 }
 
@@ -273,44 +298,45 @@ extension Cloud {
         defer { try? handle.close() }
         return (try? handle.read(upToCount:Backup.magic.count+60)).flatMap(Backup.salt)
     }
-    private static func here(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:url.path) && !missing(url) }
-    private static func fetch(_ url: URL) { try? FileManager.default.startDownloadingUbiquitousItem(at:url) }
+    fileprivate static func here(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:url.path) && !missing(url) }
+    fileprivate static func fetch(_ url: URL) { try? FileManager.default.startDownloadingUbiquitousItem(at:url) }
 
-    // What a Start Over set aside: the salts of the device files in there, and those of its device files
-    // that are not on this device yet, by name.
-    static func setAside() -> (salts: Set<Data>,waiting: Set<String>) {
-        var salts: Set<Data> = [], waiting: Set<String> = []
-        for folder in folder.asideFolders() {
-            for raw in (try? FileManager.default.contentsOfDirectory(atPath:folder.path)) ?? [] {
-                guard let name = SyncFolder.deviceFile(raw) else { continue }
-                let url = folder.appendingPathComponent(name)
-                guard here(url) else { fetch(url); waiting.insert(name); continue }
-                if let salt = salt(url) { salts.insert(salt) }      // a file here that is no file of ours has none, and never will
-            }
-        }
-        return (salts,waiting)
-    }
     // Why this device must not read or write in iCloud right now. nil: it may.
-    // - A Start Over on another device set its Recovery Key aside. The new iCloud belongs to a new key, and the
-    //   two must never mix. The person enters the new key; until then the accounts here stay as they are.
-    // - Its own file in such a folder is still on its way, so it cannot tell yet.
+    // - A Start Over on another device set its Recovery Key aside, or one that came after it. The new iCloud belongs to a new
+    //   key, and the two must never mix. The person enters the new key; until then the accounts here stay as they are.
+    // - Its own file in such a folder is still on its way, so it cannot tell yet. That one is waited for as long as it takes,
+    //   everything else that would tell only for a while, see Arrivals.
+    // - Its own file has a key that this vault never had: the vault came back from a copy older than a change of the key. The
+    //   file may be the last place that has an account, so it is never written over. The person types that key.
     // - It had sent its file, the file is gone, and no file of another device can be read: iCloud may still
-    //   list files that were just erased with the iCloud copy. A removed device joins again once one can be read.
-    static func held(_ state: SyncState) -> String? {
-        let aside = setAside(), mine = folder.file(state.device)
-        if aside.salts.contains(state.salt) { return CloudText.startedOver }
-        // The same for a device that was away while its key was changed and then set aside: the note went along.
-        if !aside.salts.isEmpty || !aside.waiting.isEmpty, let key = try? key(state,state.salt) {
-            switch replaced(state.salt,past(CloudKey.all()),in:folder.asideFolders(),key:{ key }) {
-            case true?: return CloudText.startedOver
-            case nil: return CloudText.asideWaits
-            case false?: break
-            }
+    //   list files that were just erased with the iCloud copy. A removed device joins again once one can be read. When every
+    //   file that came has a key that it never had, the person types that one. When none ever comes, it goes on. So it does when
+    //   there is no device file at all and the copy was not deleted either, see copyGone: a folder of a Start Over is there.
+    static func held(_ state: SyncState,_ shared: [CloudKey] = CloudKey.all(),_ view: Arrivals = looking) -> String? { held(state,past(shared,state,view)) }
+    static func held(_ state: SyncState,_ past: Past) -> String? {
+        let mine = folder.file(state.device).lastPathComponent, view = past.view
+        if isBehind(state,past) { return CloudText.startedOver }
+        if past.asideAway.keys.contains(where:{ ($0 as NSString).lastPathComponent == mine }) { return CloudText.asideWaits }
+        if (past.notes[state.salt] ?? []).contains(where:{ $0.hasPrefix(SyncFolder.asidePrefix) && view.look($0,newest:true) == .late })
+            || past.asideAway.values.contains(.late) && !line(state.salt,past).isEmpty { return CloudText.asideWaits }
+        func stranger() -> String { onward(state,past) == nil ? CloudText.foreign : CloudText.changed }
+        if let there = past.tops[mine] { return there.salt.map(state.knows) == false ? stranger() : nil }
+        guard updated != nil else { return nil }
+        // A Start Over that did not finish could not put it back. Then nothing was deleted, and it writes its file again.
+        if let left = past.left[mine] {
+            let salts = left.compactMap { salt(folder.url.appendingPathComponent($0)) }
+            if salts.contains(where:state.knows) { return nil }
+            if !salts.isEmpty { return stranger() }
+            if left.contains(where:{ view.look($0) == .late }) { return CloudText.gathering }
         }
-        if aside.waiting.contains(mine.lastPathComponent) { return CloudText.asideWaits }
-        guard updated != nil, !FileManager.default.fileExists(atPath:mine.path), !away(mine) else { return nil }
-        let others = folder.files().filter { $0 != mine && here($0) }
-        return others.contains { salt($0).map(state.knows) ?? false } ? nil : CloudText.gathering
+        if past.tops.values.contains(where:{ $0.salt.map(state.counts) == true }) { return nil }
+        // Its own file is in a folder of a Start Over, locked with a key that still counts here: the app ended in the middle of
+        // a change of the key, so the new one is in no file and isBehind cannot tell. With a key that is over this device has
+        // joined the new copy since, and its old file stays in there for good.
+        if past.asideOwn(mine).contains(where:state.counts) { return CloudText.startedOver }
+        if !view.complete || past.tops.values.contains(where:{ $0.coming == .late }) { return CloudText.gathering }
+        if past.tops.isEmpty { return view.wait("no device file",for:view.whenEmpty) == .late ? CloudText.gathering : nil }
+        return past.tops.values.contains { $0.salt != nil } ? stranger() : nil
     }
     // Whether the iCloud copy was deleted, with Delete the iCloud Copy on another device or in the iCloud
     // settings: this device had sent its file there, and no file of any device is left, not even in a folder
@@ -321,10 +347,14 @@ extension Cloud {
     // answer at a second look, at least ten minutes after the first, is believed. Until then nothing is written there.
     static let emptyWait = 600
     private static let emptyKey = "cloudEmptySince"
-    static func copyGone(listed: Set<String>? = nil,complete: Bool = true,now: Int = Trash.now) -> Bool {
+    // A device whose own file stayed in a "Not Put Back" folder writes it again, see held: nothing was deleted.
+    static func copyGone(_ state: SyncState? = nil,listed: Set<String>? = nil,complete: Bool = true,now: Int = Trash.now) -> Bool {
         guard available, complete, updated != nil else { return false }
         let top = folder.top()
-        let empty = !top.contains { SyncFolder.deviceFile($0) != nil || $0.hasPrefix(SyncFolder.asidePrefix) } && !(listed ?? []).contains { SyncFolder.deviceFile($0) != nil }
+        let mine = state.map { folder.file($0.device).lastPathComponent }, names = Set(top).union(listed ?? [])
+        let left = folder.leftFolders().contains { each in mine.map { FileManager.default.fileExists(atPath:each.appendingPathComponent($0).path) || FileManager.default.fileExists(atPath:each.appendingPathComponent("."+$0+".icloud").path) } ?? false }
+            || names.contains { $0.hasPrefix(SyncFolder.leftPrefix) && ($0 as NSString).lastPathComponent == mine }
+        let empty = !left && !top.contains { SyncFolder.deviceFile($0) != nil || $0.hasPrefix(SyncFolder.asidePrefix) } && !(listed ?? []).contains { SyncFolder.deviceFile($0) != nil }
         guard empty else { UserDefaults.standard.removeObject(forKey:emptyKey); return false }
         if listed != nil { return true }
         guard let first = UserDefaults.standard.object(forKey:emptyKey) as? Int, first <= now else { UserDefaults.standard.set(now,forKey:emptyKey); return false }
@@ -395,23 +425,6 @@ extension Cloud {
         guard let uploaded = values?.ubiquitousItemIsUploaded else { return nil }
         return uploaded && values?.ubiquitousItemIsUploading != true
     }
-    // Change Recovery Key, on another device: the salt of the key after this one, as the note sealed with this one says.
-    // nil when there is no such note, or it is not here yet.
-    static func next(_ state: SyncState,notes: Set<String> = []) -> Data? {
-        guard let key = try? key(state,state.salt) else { return nil }
-        if let next = note(state.salt,key:key,notes:notes).next { return next == state.salt ? nil : next }
-        // Its folder can be one that did not go back after a Start Over.
-        return folder.leftFolders().lazy.compactMap { try? readLimited($0.appendingPathComponent("Keys/"+SyncFolder.noteName(state.salt))) }
-            .compactMap { KeyNote.open($0,key:key) }.first { $0 != state.salt }
-    }
-    // Two devices changed the same key at about the same time, and iCloud kept the note of the other one in its place. The
-    // salt of that key, which this device takes in place of its own, so that both end with one. nil: no such note.
-    static func lost(_ state: SyncState,notes: Set<String> = []) -> Data? {
-        for old in state.earlier ?? [] where old.changedHere == true {
-            if let next = note(old.salt,key:SymmetricKey(data:old.key),notes:notes).next, !state.knows(next) { return next }
-        }
-        return nil
-    }
     // On the device that changed it, at every send until the old key goes: one note for each key it replaced.
     #if TESTING
     // Tests: another device writes its note between this device's look and its write.
@@ -421,7 +434,7 @@ extension Cloud {
     nonisolated(unsafe) static var noteFacts: ((URL) -> (current: Bool?,sent: Bool?))?      // nil: iCloud says nothing
     #endif
     private static func noteChanges(_ state: SyncState) throws {
-        for old in state.earlier ?? [] where old.changedHere == true {
+        for old in state.run where old.salt != state.salt {
             let url = folder.note(old.salt), key = SymmetricKey(data:old.key)
             // A note that names another key is never overwritten: that one came first, and this device takes it, see lost.
             if let data = try? readLimited(url), KeyNote.open(data,key:key) != nil { continue }
@@ -451,51 +464,72 @@ extension Cloud {
     private static func reseal(_ state: SyncState,_ secret: SymmetricKey) throws {
         for url in folder.copies(state.device) {
             guard here(url) else { fetch(url); continue }
-            guard let salt = salt(url), salt != state.salt, let old = state.earlier?.first(where:{ $0.salt == salt }),
+            guard let salt = salt(url), salt != state.salt, let old = state.before.first(where:{ $0.salt == salt }),
                   let data = try? readLimited(url), let body = try? Backup.openShared(data,key:SymmetricKey(data:old.key)) else { continue }
             try folder.replace(Backup.sealShared(body,key:secret,salt:state.salt),at:url)
         }
     }
-    // Whether the keys this one replaced are needed no more: this device's own file and daily copies are locked
-    // with this one, and no device file in iCloud, also none that is still on its way, with one of them.
-    static func settled(_ state: SyncState,listed: Set<String> = [],notes: Set<String> = []) -> Bool {
+    // Whether the keys this one replaced are needed no more, so that from now on they only read: this device's own file and
+    // daily copies are locked with this one, every note of a change made here is sure, no other change won over one of them,
+    // and every device file that iCloud lists is here and locked with this one. Only after this device's own file was written.
+    static func settled(_ state: SyncState,_ shared: [CloudKey] = CloudKey.all(),_ view: Arrivals = looking) -> Bool {
         let old = state.earlierSalts
         guard !old.isEmpty else { return true }
-        guard salt(folder.file(state.device)) == state.salt else { return false }
-        // A key changed here is settled only once its note names this key and is sure of itself (iCloud's newest, sent, no
-        // double): another device may have changed it at the same time, iCloud may still put that device's note in the place,
-        // and then this one has to take that key (lost) and needs the old one to read the note.
-        for old in state.earlier ?? [] where old.changedHere == true {
+        guard view.complete, salt(folder.file(state.device)) == state.salt else { return false }
+        // Another device may have changed the same key at the same time, iCloud may still put that device's note in the place,
+        // and then this one has to take that key (lost) and needs the old one to read the note. One that lost to a key that
+        // nobody here uses holds nothing up.
+        // The same for a note about a key that another device changed, as soon as there is one: a double of it may still win.
+        let notes = view.listed.filter { $0.hasPrefix("Keys/") }, past = past(shared,state,view), run = Set(state.run.map(\.salt))
+        for old in state.earlier ?? [] {
+            let name = "Keys/"+SyncFolder.noteName(old.salt)
+            guard run.contains(old.salt) || past.notes[old.salt]?.contains(name) == true && view.look(name,newest:true) != .never else { continue }
             let look = note(old.salt,key:SymmetricKey(data:old.key),notes:notes)
-            guard look.sure, look.next == state.salt else { return false }
+            guard look.sure, look.next != nil else { return false }
         }
+        guard lost(state,past) == nil else { return false }
         for url in folder.copies(state.device) {
             guard here(url) else { return false }
             if let salt = salt(url), old.contains(salt) { return false }
         }
-        // And only when every device file that iCloud lists, this device's own included and one only in iCloud's list too,
-        // is here, opens, and is sealed with this device's key. A file sealed with a key that is not this device's shows
-        // that another device changed the same key and may have won, whatever this device's note says: iCloud can call a
-        // note sent and single before its rename reaches this device. Only the files prove that the two keys became one.
+        // A file sealed with a key that is not this device's shows that another device changed the same key and may have won,
+        // whatever this device's note says: iCloud can call a note sent and single before its rename reaches this device. Only
+        // the files prove that the two keys became one.
         guard let current = try? key(state,state.salt) else { return false }
-        for name in Set(folder.top().compactMap(SyncFolder.deviceFile)).union(listed) {
+        let mine = folder.file(state.device).lastPathComponent, names = Set(folder.top().compactMap(SyncFolder.deviceFile)).union(view.listed.filter { SyncFolder.deviceFile($0) == $0 })
+        let read = view.read
+        guard names.isSuperset(of:read.keys) else { return false }      // one has gone missing since this visit read it
+        for name in names {
             let url = folder.url.appendingPathComponent(name)
-            guard here(url), salt(url) == state.salt, let data = try? readLimited(url), (try? Backup.openShared(data,key:current)) != nil else { return false }
+            // iCloud's word first, and only then the file. A newer copy may say that a device is on again and still uses the old
+            // key, so an older one here says nothing, not even that the device is off. The other way around, a newer copy that
+            // lands in between would settle the change on what was read before it.
+            if noteCopy(url) == .older { fetch(url); return false }
+            guard here(url), let data = try? readLimited(url), let salt = Backup.salt(of:data) else { return false }
+            // Another one than this visit read may hold an edit with the old key that nobody has taken in yet, also when it says
+            // that the device is off. The next visit reads it and decides.
+            guard name == mine || read[name] == Arrivals.stamp(url) else { return false }
+            if salt == state.salt { if (try? Backup.openShared(data,key:current)) != nil { continue }; return false }
+            // A key that is over has no say. A device that turned iCloud off writes nothing anymore, and need not take the new key.
+            // These two belong together: a device that comes back with the old key finds it here, and it only adds.
+            guard state.knows(salt), let key = try? key(state,salt), let body = try? Backup.openShared(data,key:key) else { return false }
+            guard !state.counts(salt) || body.off && name != mine else { return false }
         }
         return true
     }
 
     // Delete the iCloud Copy: the other devices that may still use iCloud. A device does not when its own file,
     // read just now, says that it turned iCloud off. One whose file is not here, or cannot be read with this
-    // device's keys, still counts. So does one that is only in iCloud's list.
-    static func eraseCheck(_ state: SyncState,listed: Set<String> = []) -> EraseCheck {
+    // device's keys, still counts. So does one that is only in iCloud's list, and one of which iCloud has a newer copy: that
+    // one may say that the device is on again. iCloud is asked before the file is read, as in settled.
+    static func eraseCheck(_ state: SyncState,listed: Set<String> = [],_ shared: [CloudKey] = CloudKey.all(),_ view: Arrivals = looking) -> EraseCheck {
         guard available else { return EraseCheck(problem:CloudText.unreachable) }
-        if let stop = held(state) { return EraseCheck(problem:stop) }
+        if let stop = held(state,shared,view) { return EraseCheck(problem:stop) }
         let mine = folder.file(state.device).lastPathComponent
         var devices: [CloudDevice] = []
         for name in Set(folder.top().compactMap(SyncFolder.deviceFile)).union(listed).subtracting([mine]).sorted() {
             let url = folder.url.appendingPathComponent(name)
-            guard here(url) else { fetch(url); devices.append(CloudDevice(file:name,changed:nil)); continue }
+            guard here(url), noteCopy(url) != .older else { fetch(url); devices.append(CloudDevice(file:name,changed:nil)); continue }
             if let data = try? readLimited(url), let salt = Backup.salt(of:data), let key = try? key(state,salt),
                let body = try? Backup.openShared(data,key:key), body.off { continue }
             devices.append(CloudDevice(file:name,changed:(try? FileManager.default.attributesOfItem(atPath:url.path))?[.modificationDate] as? Date))
@@ -515,13 +549,15 @@ extension Cloud {
     }
     // Everything in TouchOTP's folder in iCloud, also what a Start Over set aside and what this version does not
     // know. Only after this device turned iCloud off and the check before it found no other device that uses iCloud.
-    // The device files go first, so that a device that comes back meanwhile finds no file of any device and stops.
+    // What a Start Over could not put back goes first, or a device would find its own file there and write it again in the
+    // middle of this. When it cannot go, nothing after it is erased.
+    // Then the device files, so that a device that comes back meanwhile finds no file of any device and stops.
     // Then the daily copies and the notes, the folders that were set aside, and the rest. Only when nothing is left,
     // the Recovery Keys in iCloud Keychain. Delete the Rest is the same, for whatever is left.
     static func eraseAll(forget: () -> (removed: Int,left: Int)) -> Erased {
         let fm = FileManager.default
         func rank(_ top: String) -> Int {
-            SyncFolder.deviceFile(top) != nil ? 0 : ["History","Keys"].contains(top) ? 1 : top.hasPrefix(SyncFolder.asidePrefix) ? 2 : 3
+            top.hasPrefix(SyncFolder.leftPrefix) ? -1 : SyncFolder.deviceFile(top) != nil ? 0 : ["History","Keys"].contains(top) ? 1 : top.hasPrefix(SyncFolder.asidePrefix) ? 2 : 3
         }
         func files(_ url: URL) -> Int {
             var folder: ObjCBool = false
@@ -531,7 +567,10 @@ extension Cloud {
         }
         var erased = Erased()
         guard available else { erased.left = 1; return erased }
-        for top in folder.top().sorted(by:{ (rank($0),$0) < (rank($1),$1) }) {
+        for top in folder.top().sorted(by:{ (rank($0),$0) < (rank($1),$1) }) where !erased.stopped {
+            #if TESTING
+            erasesNext?(top)
+            #endif
             let url = folder.url.appendingPathComponent(top)
             // A folder that could not be erased whole may have lost some of its files all the same. They count.
             let inside = files(url), whole = (try? fm.removeItem(at:url)) != nil
@@ -542,6 +581,7 @@ extension Cloud {
             case 2: erased.folders += whole ? 1 : 0
             default: erased.others += gone
             }
+            if !whole, rank(top) < 0 { erased.stopped = true }
         }
         erased.left = folder.top().count
         if erased.left == 0 { (erased.keys,erased.keysLeft) = forget() }
@@ -549,25 +589,30 @@ extension Cloud {
         if erased.finished { note(erasing:false) }
         return erased
     }
+    #if TESTING
+    nonisolated(unsafe) static var erasesNext: ((String) -> Void)?        // Tests: told what is erased next
+    #endif
     // Start Over in iCloud: every device file at the top, the daily copies and the notes are moved, byte for
-    // byte, into a folder of their own, the device files first. Only when every device file is here, so that
-    // none arrives later at the top. When something cannot be moved, everything goes back (putBack) and it throws.
-    @discardableResult static func setAsideAll() throws -> String? {
+    // byte, into a folder of their own, the device files first. Only when every device file is here, or iCloud has not brought
+    // it in all the time it gets: that one goes along when the system can move it, and stays otherwise. When it comes later
+    // with a key that was set aside, it has no say. When anything else cannot be moved, everything goes back (putBack) and it throws.
+    // `begins`: asked right before the first change, and may throw.
+    @discardableResult static func setAsideAll(_ view: Arrivals = looking,begins: () throws -> Void = {}) throws -> String? {
         guard available else { throw Problem(CloudText.unreachable) }
         let fm = FileManager.default, top = folder.top(), devices = top.filter { SyncFolder.deviceFile($0) != nil }
-        guard !devices.contains(where:{ $0.hasPrefix(".") || !here(folder.url.appendingPathComponent($0)) }) else {
-            devices.forEach { fetch(folder.url.appendingPathComponent(SyncFolder.deviceFile($0)!)) }
-            throw Problem(CloudText.downloading)
-        }
+        let coming = devices.reduce(into:[String:Arrivals.Coming]()) { $0[$1] = view.look(SyncFolder.deviceFile($1)!) }
+        guard !coming.values.contains(.late) else { throw Problem(CloudText.downloading) }
         let moving = devices.sorted()+["History","Keys"].filter(top.contains)
         guard !moving.isEmpty else { return nil }
         var name = SyncFolder.asideName(), n = 2
         while fm.fileExists(atPath:folder.url.appendingPathComponent(name).path) { name = SyncFolder.asideName()+" \(n)"; n += 1 }
         let aside = folder.url.appendingPathComponent(name,isDirectory:true)
+        try begins()
         try fm.createDirectory(at:aside,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         do {
             for each in moving {
-                try fm.moveItem(at:folder.url.appendingPathComponent(each),to:aside.appendingPathComponent(each))
+                do { try fm.moveItem(at:folder.url.appendingPathComponent(each),to:aside.appendingPathComponent(each)) }
+                catch { if coming[each] != .never { throw error } }
                 #if TESTING
                 movedAside?(each)
                 #endif
@@ -611,109 +656,478 @@ extension Cloud {
     }
 }
 
-// MARK: A Recovery Key that was replaced never connects a device again. iCloud Keychain keeps every key, the first one first,
-// and none has a date. So what iCloud Drive holds decides: the device files, and the notes of Change Recovery Key.
+// MARK: Which Recovery Key counts. iCloud Keychain keeps every key, the first one first, and none has a date. So what iCloud
+// Drive holds decides: the device files, and the notes of Change Recovery Key. Design/SYNC.md, "Which key connects a device".
+
+// A replaced Recovery Key that somebody typed and that opens device files at the top. It connects nothing, and is no dead end
+// either: the accounts in those files can still be brought to this device.
+struct OldKey: Error, Equatable, Sendable {
+    var certain: Bool           // another key took its place. false: probably
+    var connects: Bool          // iCloud Keychain has the newer one, so Connect works without typing
+    var bodies: [SharedBody]    // what its files hold
+    var others: Int             // how many files at the top it does not open
+    var newest: Date?           // when the newest of those changed
+    var unread: Unread
+}
+private extension Backup {
+    // A backup of a later format, by its first bytes.
+    static func isNewer(_ file: Data) -> Bool { file.starts(with:magic.prefix { $0 != UInt8(ascii:"1") }) && !file.starts(with:magic) }
+}
+// Device files at the top that nobody could read: not here, damaged, or from a newer version
+struct Unread: Equatable, Sendable { var away = 0, broken = 0, newer = 0 }
+extension OldKey: LocalizedError {
+    var errorDescription: String? { certain ? CloudText.replaced : CloudText.maybeReplaced }
+}
+
+// What one device sees of the files in iCloud's folder, by their paths in it, such as "Keys/…" and "Set Aside …/TouchOTP-….touchotp".
+// iCloud can name a file and never bring it. Each such file is waited for for two minutes from when it was first missed, as
+// long as the app runs, also over a lock, and then nothing waits for it anymore.
+final class Arrivals: @unchecked Sendable {
+    enum Coming { case here, late, never }
+    static let longest: TimeInterval = 120
+    // For how long no device file at all is believed to be a list that is not whole yet, or a copy that is just being deleted.
+    // The Mac has no list of iCloud's own, so there as long as in copyGone.
+    let whenEmpty: TimeInterval
+    private let lock = NSLock()
+    private var since: [String:TimeInterval] = [:], awaited: Set<String> = []
+    private var names: Set<String> = [], whole = true
+    private let clock: @Sendable () -> TimeInterval, isHere: @Sendable (URL) -> Bool, fetch: @Sendable (URL) -> Void
+    init(complete: Bool = true,whenEmpty: TimeInterval = TimeInterval(Cloud.emptyWait),clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },isHere: @escaping @Sendable (URL) -> Bool = { Cloud.here($0) },
+         fetch: @escaping @Sendable (URL) -> Void = { Cloud.fetch($0) }) {
+        self.clock = clock; self.isHere = isHere; self.fetch = fetch; self.whenEmpty = whenEmpty; whole = complete
+    }
+    // iCloud's own list, as the iPhone has it, and whether it is complete. The Mac has none, so there the folder has to do.
+    var listed: Set<String> { lock.withLock { names } }
+    var complete: Bool { lock.withLock { whole } }
+    func list(_ names: Set<String>,complete: Bool) { lock.withLock { (self.names,whole) = (names,complete) } }
+
+    // `newest`: a copy that is not iCloud's newest is as good as none. For notes, which another device's can still replace.
+    // That has a clock of its own: the same file, looked at without it, is here all the time.
+    func look(_ path: String,newest: Bool = false) -> Coming {
+        let url = Cloud.folder.url.appendingPathComponent(path), what = (newest ? Self.newer : "")+path
+        if isHere(url), !newest || !Cloud.isOlder(url) { lock.withLock { since[what] = nil }; return .here }
+        fetch(url)
+        return wait(what)
+    }
+    private static let newer = "newer "
+    // The same for something that has no file: how long this has been so.
+    func wait(_ what: String,for time: TimeInterval = longest) -> Coming {
+        let now = clock()
+        return lock.withLock {
+            let first = since[what] ?? now
+            since[what] = first
+            if now-first >= time { return .never }
+            awaited.insert(what)
+            return .late
+        }
+    }
+    func forget(_ what: String) { lock.withLock { since[what] = nil } }
+    // The other devices' files as they were just before this visit read them. A change of the key is settled only over these.
+    struct Stamp: Equatable { var date: Date?, size: Int? }
+    private var files: [String:Stamp] = [:]
+    var read: [String:Stamp] { get { lock.withLock { files } } set { lock.withLock { files = newValue } } }
+    static func stamp(_ url: URL) -> Stamp {
+        let facts = try? FileManager.default.attributesOfItem(atPath:url.path)
+        return Stamp(date:facts?[.modificationDate] as? Date,size:facts?[.size] as? Int)
+    }
+    // A visit to iCloud begins, and finds out anew what it waits for. In between, whether something of that came or has had its time.
+    func begin() { lock.withLock { awaited = [] } }
+    var turned: Bool {
+        let now = clock(), (all,first) = lock.withLock { (awaited,since) }
+        return all.contains { what in
+            let url = Cloud.folder.url.appendingPathComponent(what.hasPrefix(Self.newer) ? String(what.dropFirst(Self.newer.count)) : what)
+            return first[what].map { now-$0 >= Self.longest } ?? true || isHere(url) && !Cloud.isOlder(url)
+        }
+    }
+}
+
 extension Cloud {
-    // What iCloud shows of earlier keys, from one look.
+    nonisolated(unsafe) static var looking = Arrivals()         // this Mac's
+    fileprivate static func isOlder(_ url: URL) -> Bool { noteCopy(url) == .older }
+
+    // A key that opens a note. Deriving one takes a moment, so only when a note has to be read.
+    final class NoteKey {
+        private let make: () throws -> SymmetricKey
+        private(set) lazy var key: SymmetricKey? = try? make()
+        init(_ make: @escaping () throws -> SymmetricKey) { self.make = make }
+    }
+    // What iCloud shows of the keys, from one look.
     struct Past {
-        var aside: Set<Data> = []       // locked a device file that a Start Over set aside: replaced
-        var seen: Set<Data> = []        // keys that are known to exist: they lock a device file, or iCloud Keychain has them
-        var stayed = false              // a device file could not go back after a Start Over
-        var waiting = 0                 // set-aside device files that are not here yet
-        var listed: Set<String> = []    // what iCloud's own list names of all this, as the iPhone has it
-        var any = false                 // a note, or a folder of a Start Over: this iCloud had another key before
+        let view: Arrivals
+        var aside: Set<Data> = []                       // locked a device file that a Start Over set aside: replaced
+        var asideFiles: [String:Set<Data>] = [:]        // the same for each device file there
+        var asideAway: [String:Arrivals.Coming] = [:]   // set-aside device files that are not here, so their keys are not known
+        var noted: Set<Data> = []                       // have a note in a folder that was set aside: from before that Start Over
+        var left: [String:[String]] = [:]               // where device files are that could not go back after a Start Over
+        var tops: [String:(salt: Data?,coming: Arrivals.Coming)] = [:]      // the device files at the top
+        var notes: [Data:[String]] = [:]                // the notes about each key, the one at the top first
+        var seen: Set<Data> = []                        // keys that are known to exist: they lock a device file, or iCloud Keychain has them
+        var any = false                                 // a note, or a folder of a Start Over: this iCloud had another key before
+        var keys: [Data:NoteKey] = [:]                  // those that this device has, to read the notes
+        func asideOwn(_ name: String) -> Set<Data> { asideFiles[name] ?? [] }
+        var topSalts: Set<Data> { Set(tops.values.compactMap(\.salt)) }
+        var topsLate: Bool { tops.values.contains { $0.coming == .late } }
     }
-    // `listed`: device files that were set aside, and notes, such as "Set Aside …/TouchOTP-….touchotp" and "Keys/…".
-    static func past(_ shared: [CloudKey],listed: Set<String> = []) -> Past {
-        let aside = setAside()
-        let away = listed.filter { SyncFolder.deviceFile(($0 as NSString).lastPathComponent) != nil && $0.hasPrefix(SyncFolder.asidePrefix) && !here(folder.url.appendingPathComponent($0)) }
-        away.forEach { fetch(folder.url.appendingPathComponent($0)) }
-        let left = folder.leftFolders(), folders = folder.asideFolders()+left
-        let stayed = left.flatMap { each in ((try? FileManager.default.contentsOfDirectory(atPath:each.path)) ?? []).filter { SyncFolder.deviceFile($0) == $0 }.compactMap { salt(each.appendingPathComponent($0)) } }
-        let notes = (try? FileManager.default.contentsOfDirectory(atPath:folder.keys.path)) ?? []
-        return Past(aside:aside.salts,seen:aside.salts.union(folder.files().compactMap(salt)).union(stayed).union(shared.map(\.salt)),
-                    stayed:!stayed.isEmpty,waiting:max(aside.waiting.count,away.count),listed:listed,any:!folders.isEmpty || !listed.isEmpty || !notes.isEmpty)
-    }
-    // Whether another key took the place of the one with this salt: a Start Over set a file of it aside, or a note says so and
-    // names a key that is known to exist. A note alone does not count: the device that wrote it may be lost, and with it the
-    // only copy of the new key. nil: a note is there and not here yet. `key` is asked for only when there is a note.
-    static func replaced(_ salt: Data,_ past: Past,in folders: [URL]? = nil,key: () throws -> SymmetricKey) -> Bool? {
-        if past.aside.contains(salt) { return true }
-        let name = SyncFolder.noteName(salt), fm = FileManager.default
-        var late = false
-        for each in folders ?? [folder.url]+folder.asideFolders()+folder.leftFolders() {
-            let url = each.appendingPathComponent("Keys/"+name)
-            guard here(url) else {
-                if missing(url) || fm.fileExists(atPath:each.appendingPathComponent("Keys/."+name+".icloud").path) { fetch(url); late = true }
-                continue
+    // `state`: of a device that is connected. The keys that it had open notes too.
+    static func past(_ shared: [CloudKey],_ state: SyncState? = nil,_ view: Arrivals = looking) -> Past {
+        func inside(_ path: String) -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath:folder.url.appendingPathComponent(path).path)) ?? []).map(SyncFolder.plain)
+        }
+        var past = Past(view:view), names = view.listed
+        for top in inside("") {
+            if SyncFolder.deviceFile(top) != nil { names.insert(top) }
+            else if top == "Keys" { for each in inside(top) { names.insert(top+"/"+each) } }
+            else if top.hasPrefix(SyncFolder.asidePrefix) || top.hasPrefix(SyncFolder.leftPrefix) {
+                past.any = true
+                for part in [top+"/",top+"/Keys/"] { for each in inside(part) { names.insert(part+each) } }
             }
-            guard let data = try? readLimited(url) else { late = true; continue }
-            if let next = successor(data,key), next != salt, past.seen.contains(next) { return true }
         }
-        for name in past.listed where name.hasSuffix("Keys/"+SyncFolder.noteName(salt)) && !here(folder.url.appendingPathComponent(name)) {
-            fetch(folder.url.appendingPathComponent(name))
-            late = true
+        for name in names.sorted(by:{ ($0.hasPrefix("Keys/") ? 0 : 1,$0) < ($1.hasPrefix("Keys/") ? 0 : 1,$1) }) {
+            let parts = name.split(separator:"/").map(String.init), last = parts.last ?? "", wasSetAside = name.hasPrefix(SyncFolder.asidePrefix)
+            let moved = wasSetAside || name.hasPrefix(SyncFolder.leftPrefix)
+            if parts.count == (moved ? 3 : 2), parts[parts.count-2] == "Keys", let salt = SyncFolder.noteSalt(last) {
+                past.any = true
+                past.notes[salt,default:[]].append(name)
+                if wasSetAside { past.noted.insert(salt) }
+            } else if SyncFolder.deviceFile(last) == last, parts.count == (moved ? 2 : 1) {
+                let coming = view.look(name), salt = coming == .here ? salt(folder.url.appendingPathComponent(name)) : nil
+                if let salt { past.seen.insert(salt) }
+                if !moved { past.tops[name] = (salt,coming); continue }
+                past.any = true
+                if !wasSetAside { past.left[last,default:[]].append(name); continue }
+                if let salt { past.aside.insert(salt); past.asideFiles[last,default:[]].insert(salt) }         // a file here that is no file of ours has none, and never will
+                if coming != .here { past.asideAway[name] = coming }
+            }
         }
-        return late ? nil : false
+        past.seen.formUnion(shared.map(\.salt))
+        for each in shared { past.keys[each.salt] = NoteKey { try Backup.derive(each.password,salt:each.salt) } }
+        for old in state?.before ?? [] { past.keys[old.salt] = NoteKey { SymmetricKey(data:old.key) } }
+        if let state { past.keys[state.salt] = NoteKey { try key(state,state.salt) } }
+        return past
     }
-    // The key that a note names. Deriving a key takes a moment and Settings looks often, so each note is opened once.
-    // Only salts are kept, never a key.
+
+    private enum NoteText { case late, never, closed, next(Data) }
+    private static func text(_ path: String,_ key: NoteKey?,_ past: Past) -> NoteText {
+        switch past.view.look(path,newest:true) { case .late: return .late; case .never: return .never; case .here: break }
+        guard let data = try? readLimited(folder.url.appendingPathComponent(path)) else { return past.view.wait(path) == .late ? .late : .never }
+        guard let key, let next = successor(data,key) else { return .closed }
+        return .next(next)
+    }
+    // The key that a note names. Settings looks often, so each note is opened once. Only salts are kept, never a key.
     private static let opened = NSLock()
     nonisolated(unsafe) private static var successors: [Data:Data] = [:]
-    private static func successor(_ note: Data,_ key: () throws -> SymmetricKey) -> Data? {
+    private static func successor(_ note: Data,_ key: NoteKey) -> Data? {
         let mark = Data(SHA256.hash(data:note))
         if let known = opened.withLock({ successors[mark] }) { return known }
-        guard let next = (try? key()).flatMap({ KeyNote.open(note,key:$0) }) else { return nil }
+        guard let next = key.key.flatMap({ KeyNote.open(note,key:$0) }) else { return nil }
         opened.withLock { successors[mark] = next }
         return next
     }
-    // A typed key that opens nothing at the top: whether it is one that was replaced, to say so.
-    static func wasReplaced(_ password: String,_ past: Past) throws -> Bool {
-        let aside = folder.asideFolders(), fm = FileManager.default
-        for each in aside {
-            for name in (try? fm.contentsOfDirectory(atPath:each.path)) ?? [] where SyncFolder.deviceFile(name) == name {
-                guard let data = try? readLimited(each.appendingPathComponent(name)), let salt = Backup.salt(of:data) else { continue }
-                if (try? Backup.openShared(data,key:Backup.derive(password,salt:salt))) != nil { return true }
-            }
-        }
-        for each in [folder.url]+aside+folder.leftFolders() {
-            for name in (try? fm.contentsOfDirectory(atPath:each.appendingPathComponent("Keys").path)) ?? [] {
-                guard let data = try? readLimited(each.appendingPathComponent("Keys/"+name)), data.starts(with:KeyNote.magic) else { continue }
-                let salt = Data(data.dropFirst(KeyNote.magic.count).prefix(32)), key = try Backup.derive(password,salt:salt)
-                if KeyNote.open(data,key:key) != nil, replaced(salt,past,key:{ key }) == true { return true }
-            }
-        }
-        return false
+    // The key after this one, as far as this device can read the notes. A note that names its own key says nothing.
+    private static func after(_ salt: Data,_ past: Past) -> Data? {
+        for path in past.notes[salt] ?? [] { if case .next(let next) = text(path,past.keys[salt],past), next != salt { return next } }
+        return nil
+    }
+    // There is a note about it, and nothing here could read it: it was changed to a key that is not known here.
+    private static func unread(_ salt: Data,_ past: Past) -> Bool {
+        guard let all = past.notes[salt] else { return false }
+        return !all.contains { if case .next = text($0,past.keys[salt],past) { return true }; return false }
+    }
+    // The keys that came after this one.
+    private static func line(_ salt: Data,_ past: Past) -> Set<Data> {
+        var all: Set<Data> = [], at = salt
+        while let next = after(at,past), next != salt, all.insert(next).inserted { at = next }
+        return all
     }
 
+    // Whether another key took the place of one.
+    // `certain`: a Start Over set a file of it aside, or the notes lead from it to a key that is known to exist.
+    // `probably`: its note names a key that is nowhere and was changed again, which only that key could tell, and a device file
+    // at the top has a key that none of these notes names. That one is probably the newest, and can be a stranger's.
+    // `late`: a note about it is not here yet, or the key that its note names may lock a file at the top that is not here.
+    // `never`: its note did not come in all the time that it gets, so nobody can say.
+    // A note alone says nothing: the device that wrote it may be lost, and with it the only copy of the new key.
+    // Only `no` connects a device or is offered to one. Age decides nothing.
+    enum Fate { case no, late, never, probably, certain }
+    static func fate(_ salt: Data,_ past: Past) -> Fate {
+        if past.aside.contains(salt) { return .certain }
+        var late = false, never = false, probably = false
+        for path in past.notes[salt] ?? [] {
+            switch text(path,past.keys[salt],past) {
+            case .late: late = true
+            case .never: never = true
+            case .closed: break
+            case .next(let next):
+                guard next != salt else { continue }
+                switch followed(next,past,after:salt) {
+                case .certain: return .certain
+                case .probably: probably = true
+                default: if past.topsLate { late = true }
+                }
+            }
+        }
+        return late ? .late : never ? .never : probably ? .probably : .no
+    }
+    private static func followed(_ salt: Data,_ past: Past,after first: Data) -> Fate {
+        var at = salt, been: Set<Data> = [first]
+        while been.insert(at).inserted {
+            if past.seen.contains(at) { return .certain }
+            guard let next = after(at,past) else { return unread(at,past) && !past.topSalts.subtracting(been).subtracting(past.aside).isEmpty ? .probably : .no }
+            at = next
+        }
+        return .no
+    }
+
+    // MARK: A connected device
+
+    // A Start Over set its key aside, or one that came after it. Its note can have gone along while no file did.
+    private static func isBehind(_ state: SyncState,_ past: Past) -> Bool {
+        if past.aside.contains(state.salt) || !line(state.salt,past).isDisjoint(with:past.aside) { return true }
+        return (past.notes[state.salt] ?? []).contains { path in
+            if path.hasPrefix(SyncFolder.asidePrefix), case .next(let next) = text(path,past.keys[state.salt],past) { return next != state.salt && past.seen.contains(next) }
+            return false
+        }
+    }
+    // The key that takes the place of this device's own, by its salt. nil: it stays with the one it has.
+    // Forward, when a note says that its key was changed and the new one is known to exist.
+    // Back, only for a change that a person made here and that lost, see lost.
+    // Taking any key ends the run of changes made here. So this ends: each step goes forward along notes, which never form a
+    // circle because each names a key made later, or it empties the run, and only a person fills it again.
+    static func onward(_ state: SyncState,_ past: Past) -> (next: Data,lost: Bool)? {
+        if let next = after(state.salt,past), [.certain,.probably].contains(followed(next,past,after:state.salt)) { return (next,false) }
+        return lost(state,past).map { ($0,true) }
+    }
+    // Another device changed one of the same keys, and iCloud kept its note. The earliest one of the run decides, because all
+    // after it were made on a key that was replaced already. Only when a device file that is here has the key that won or one
+    // after it: one that is only in iCloud Keychain is no reason, its device is gone and the others go on. Nor while another
+    // device here has this device's key, or this one would leave those that followed it: then they are two keys in use, and a
+    // person joins them. Nor while the notes break off at a key that was changed again: nobody is asked for that one.
+    private static func lost(_ state: SyncState,_ past: Past) -> Data? {
+        let run = state.run, made = Set(run.dropFirst().map(\.salt)+[state.salt]), mine = folder.file(state.device).lastPathComponent
+        for old in run {
+            guard let next = after(old.salt,past), !made.contains(next), !state.knows(next) else { continue }
+            let line = line(next,past).union([next])
+            if !line.isDisjoint(with:past.aside) || !line.isDisjoint(with:made) { continue }         // that is over as well
+            let others = past.tops.filter { $0.key != mine }
+            guard others.values.contains(where:{ $0.salt.map(line.contains) == true }), !line.contains(where:{ unread($0,past) }) else { continue }
+            // An older copy that says "off" proves nothing: the device may be on again.
+            if others.contains(where:{ $0.value.salt == state.salt && (isOlder(folder.url.appendingPathComponent($0.key)) || look($0.key,state).says?.off != true) }) { continue }
+            return next
+        }
+        return nil
+    }
+    // Whether a key of this vault opens a device file at the top, and what it says. One of a newer version opens and says nothing.
+    private static func look(_ name: String,_ state: SyncState) -> (opens: Bool,says: SharedBody?) {
+        guard let data = try? readLimited(folder.url.appendingPathComponent(name)), let salt = Backup.salt(of:data), state.knows(salt), let key = try? key(state,salt) else { return (false,nil) }
+        do { return (true,try Backup.openShared(data,key:key)) } catch is CryptoKitError { return (false,nil) } catch { return (true,nil) }
+    }
+    // What this device goes on with. Keys that a Start Over set aside are over at once. The key that takes the place of its own
+    // is the last one that the notes lead to, in one step, when iCloud Keychain has it and `may` allows it without typing.
+    // `asks`: the one it wants and does not have.
+    static func going(_ state: SyncState,_ shared: [CloudKey],_ past: Past,may: () -> Bool = { true }) -> (state: SyncState,lost: Bool,asks: Data?) {
+        let now = state.retiring(past.aside.union(past.noted))
+        guard let way = onward(now,past) else { return (now,false,nil) }
+        var at = way.next, been: Set<Data> = [state.salt], last: CloudKey?
+        while been.insert(at).inserted {
+            guard past.keys[at] != nil else { last = nil; break }
+            let gone = fate(at,past)
+            last = gone == .no && !now.knows(at) ? shared.first { $0.salt == at } : nil
+            guard gone != .no, let next = after(at,past) else { break }
+            at = next
+        }
+        guard let last, may(), let key = try? Backup.derive(last.password,salt:last.salt).withUnsafeBytes({ Data($0) }) else { return (now,way.lost,way.next) }
+        return (now.taking(password:last.password,salt:last.salt,key:key,changedHere:false),way.lost,nil)
+    }
+
+    // Two Recovery Keys in use. `others`: files with a key that was not replaced and is not this device's, also when this device
+    // had it before, or two devices could each go on with a key of their own and nobody would know. Not those of a device that
+    // turned iCloud off. `old`: files that do not open, with a key that was replaced: their devices have to take the new one.
+    // `first`: this device's key is the one that stays, see yields.
+    struct Apart: Equatable { var others: Set<String> = [], old: Set<String> = [], first = false }
+    static func apart(_ state: SyncState,_ past: Past) -> Apart {
+        let mine = folder.file(state.device).lastPathComponent
+        var found = Apart(), lowest = state.salt
+        for (name,file) in past.tops where name != mine {
+            guard let salt = file.salt else { continue }
+            let (opens,says) = look(name,state)
+            if says?.off == true || salt == state.salt && opens { continue }
+            var gone = past.aside.contains(salt) || past.noted.contains(salt), late = false
+            if !gone {
+                if past.keys[salt] == nil { gone = past.notes[salt] != nil }        // it cannot be read. That there is one says that a person changed this key
+                else { switch fate(salt,past) { case .certain, .probably: gone = true; case .late: late = true; case .no, .never: break } }
+            }
+            // A change that was made here just now: its note is still to be written, and that device takes the new key by itself.
+            let unsaid = "unsaid "+SyncFolder.noteName(salt)
+            if !gone, !late, state.run.contains(where:{ $0.salt == salt }), after(salt,past) == nil { late = past.view.wait(unsaid) == .late } else { past.view.forget(unsaid) }
+            // Replaced, but not by this device's key or one before it: that device goes on with another one, or knows of none, so it
+            // does not come here by itself. It gets a while to go on.
+            let elsewhere = "elsewhere "+SyncFolder.noteName(salt), strays = gone && opens && !past.aside.contains(salt) && !past.noted.contains(salt) && !line(salt,past).contains(state.salt)
+            if strays { late = past.view.wait(elsewhere) == .late } else { past.view.forget(elsewhere) }
+            if late { continue }
+            if gone, !strays { if !opens { found.old.insert(name) }; continue }
+            found.others.insert(name)
+            if !gone, yields(lowest,to:salt,past) { lowest = salt }
+        }
+        found.first = !found.others.isEmpty && lowest == state.salt && !found.others.contains { past.tops[$0]?.salt == state.salt }
+        return found
+    }
+    // Which of two keys in use stays, and is offered by one touch: one that nobody changed before one with a note about it, then
+    // the one with the lower salt. A salt has no time in it, but both devices see the same salts and the same names of notes. So
+    // both pick the same key, without anything new to remember and whatever iCloud Keychain has brought to one of them. A key
+    // with a note can count as replaced on one device and not on the other, which does not know the newer one. The other
+    // device says to connect that one, so two people never pass each other.
+    static func yields(_ a: Data,to b: Data,_ past: Past) -> Bool {
+        let (x,y) = (past.notes[a] != nil,past.notes[b] != nil)
+        return x != y ? x : lower(b,a)
+    }
+    static func lower(_ a: Data,_ b: Data) -> Bool { a.lexicographicallyPrecedes(b) }
+
+    // MARK: Connecting
+
+    // A device that is connected and is given another key. Salts and names only.
+    struct Own: Sendable {
+        var salt: Data, file: String
+        var moves = false               // its key was changed, set aside or is nowhere at the top: any key that counts is the way on
+        var line: Set<Data> = []        // the keys that came after its own
+        var closed: Set<String> = []    // device files at the top that its keys do not open
+        init(_ state: SyncState,_ past: Past) {
+            (salt,file) = (state.salt,folder.file(state.device).lastPathComponent)
+            let stop = held(state,past)
+            moves = [CloudText.startedOver,CloudText.foreign,CloudText.changed].contains(stop) || onward(state,past) != nil
+            line = Cloud.line(state.salt,past)
+            closed = Set(past.tops.filter { $0.value.salt != nil && !look($0.key,state).opens }.keys)
+        }
+    }
     enum KeyChoice: Equatable {
         case none                       // iCloud Keychain has no key that fits the files at the top, or none at all
         case replaced                   // no device file at the top, and only keys that were replaced: a new copy may begin
-        case wait                       // a set-aside file or a note is still on its way
+        case wait                       // a set-aside file or a note is not here
         case ask                        // a key is there that no file proves, and this iCloud had another one before. Or its files stayed in a "Not Put Back" folder
         case take(CloudKey)
     }
+    // `good`: every key that was not replaced. `files`: the device files at the top that count. `waits`: what would tell still has time.
+    struct Choice { var choice: KeyChoice, good: [CloudKey], files: [String], waits: Bool }
     // Which Recovery Key from iCloud Keychain connects this device. One that opens a device file at the top, or, with no such
     // file, the only one there is in an iCloud that never had another. Everything else waits for a file or for the person.
-    // `top`: the device files that count, the ones of this device left out. `good`: every key that was not replaced.
-    static func choose(_ shared: [CloudKey],top: [URL] = folder.files(),listed: Set<String> = []) -> (choice: KeyChoice,good: [CloudKey]) {
-        let past = past(shared,listed:listed)
-        var good: [CloudKey] = [], late = past.waiting > 0
+    static func choose(_ shared: [CloudKey],own: Own? = nil,_ past: Past) -> Choice {
+        var good: [CloudKey] = [], bad = past.aside.union(past.noted), unsure = false, waits = past.asideAway.values.contains(.late)
         for each in shared {
-            switch replaced(each.salt,past,key:{ try Backup.derive(each.password,salt:each.salt) }) {
-            case true?: continue
-            case nil: late = true
-            case false?: break
+            switch fate(each.salt,past) {
+            case .certain, .probably: bad.insert(each.salt)
+            case .late: (unsure,waits) = (true,true)
+            case .never: unsure = true          // never taken by itself, and it holds up no other one
+            case .no: good.append(each)
             }
-            good.append(each)
         }
-        if late { return (.wait,good) }
-        let salts = top.map(salt), old = Set(shared.map(\.salt)).subtracting(good.map(\.salt)).union(past.aside)
-        if let fits = good.first(where:{ salts.contains($0.salt) }) { return (.take(fits),good) }
-        if salts.contains(where:{ $0.map { !old.contains($0) } ?? true }) { return (.none,good) }
-        if salts.isEmpty, past.stayed { return (.ask,good) }        // Start Over is offered again, as its message says
-        if good.isEmpty { return (salts.isEmpty && !shared.isEmpty ? .replaced : .none,good) }
-        return (shared.count == 1 && !past.any && salts.isEmpty ? .take(good[0]) : .ask,good)
+        var files = past.tops.filter { $0.value.salt.map { !bad.contains($0) } ?? true }.map(\.key).sorted()
+        if let own { files = files.filter { name in own.closed.contains(name) || name != own.file && past.tops[name]?.salt != own.salt } }
+        func answer(_ choice: KeyChoice) -> Choice { Choice(choice:choice,good:good,files:files,waits:waits) }
+        // A set-aside file that is missing can lock any of them, so it holds up all, also once it had its time and never came.
+        // A key that fits a file at the top is no proof then: a device that missed the Start Over still writes there with the
+        // old key, and one touch would connect with a key that was replaced. The person types the key instead, see finding and
+        // answer, or starts over.
+        if !past.asideAway.isEmpty || waits { return answer(.wait) }
+        let salts = Set(files.compactMap { past.tops[$0]?.salt })
+        let fits = good.filter { key in salts.contains(key.salt) && own.map { $0.moves || !yields(key.salt,to:$0.salt,past) } ?? true }
+        if let best = fits.min(by:{ a,b in
+            let (x,y) = (own?.line.contains(a.salt) == true,own?.line.contains(b.salt) == true)
+            return x != y ? x : yields(b.salt,to:a.salt,past)
+        }) { return answer(.take(best)) }
+        if unsure { return answer(.wait) }
+        if !files.isEmpty { return answer(.none) }
+        if past.tops.isEmpty, !past.left.isEmpty { return answer(.ask) }        // Start Over is offered again, as its message says
+        if good.isEmpty { return answer(past.tops.isEmpty && !shared.isEmpty ? .replaced : .none) }
+        return answer(shared.count == 1 && !past.any && (own != nil || past.tops.isEmpty) ? .take(good[0]) : .ask)
+    }
+    static func choose(_ shared: [CloudKey]) -> Choice { choose(shared,past(shared)) }
+
+    // What a typed key does. Tried on every device file at the top but those that this device's own key opens: having been
+    // replaced is the only reason not to connect with one that opens a file.
+    enum KeyAnswer {
+        case opens(SyncState,[SharedBody])
+        case old(OldKey)                // it opens files and was replaced, on a device that is not connected
+        case replaced, perhaps          // replaced, for certain or probably, and nothing more to say
+        case late                       // something that would tell is not here yet
+        case wrong, unproven, nothing   // it opens no file, nothing shows the newest key, or there is nothing in iCloud
+    }
+    // `words`: the key as it was typed, and as TouchOTP would write it.
+    static func answer(_ words: [String],own: Own? = nil,_ shared: [CloudKey],_ view: Arrivals = looking,trusts: (CloudKey) -> Bool = { _ in true }) throws -> KeyAnswer {
+        var past = past(shared,nil,view)
+        let found = choose(shared,own:own,past)
+        if found.waits || own == nil && past.topsLate { return .late }
+        let all = past.tops.filter { $0.value.salt != nil }.map(\.key).sorted()
+        let others = own.map { own in all.filter { past.tops[$0]?.salt != own.salt || own.closed.contains($0) } } ?? all
+        let names = others.isEmpty ? all : others       // every file has the key of this device already: then that one is no mistake
+        for word in words {
+            guard let (salt,key) = opens(names,word) else { continue }
+            past.keys[salt] = NoteKey { key }
+            let fate = fate(salt,past)
+            switch fate {
+            case .no:
+                return .opens(SyncState(password:word,salt:salt,key:key.withUnsafeBytes { Data($0) }),read(past,salt,key).bodies)
+            case .late: return .late
+            // A note that never came may say that it was replaced, and nobody can tell.
+            case .never, .probably, .certain:
+                if own != nil { return fate == .certain ? .replaced : .perhaps }
+                let (bodies,unread,others) = read(past,salt,key)
+                var connects = false
+                if case .take(let newer) = found.choice { connects = trusts(newer) }
+                let newest = others.compactMap { (try? FileManager.default.attributesOfItem(atPath:folder.url.appendingPathComponent($0).path))?[.modificationDate] as? Date }.max()
+                return .old(OldKey(certain:fate == .certain,connects:connects,bodies:bodies,others:others.count,newest:newest,unread:unread))
+            }
+        }
+        if past.topsLate { return .late }
+        // No file proves this key, and the person says it is the one. Taken only when iCloud Keychain has it and it was not
+        // replaced. A file that is named and never came says no more than none, nor does one with a key that was changed,
+        // whether or not this device could read the note about it.
+        func changed(_ salt: Data) -> Bool {
+            unread(salt,past) || after(salt,past).map { followed($0,past,after:salt) != .no } == true
+        }
+        if found.files.allSatisfy({ past.tops[$0]?.salt.map(changed) ?? true }), let same = found.good.first(where:{ words.contains($0.password.trimmed) }) {
+            return .opens(SyncState(password:same.password,salt:same.salt,key:try Backup.derive(same.password,salt:same.salt).withUnsafeBytes { Data($0) }),[])
+        }
+        if wasReplaced(words,past) { return .replaced }
+        if !found.files.isEmpty { return .wrong }
+        if past.any || own != nil { return .unproven }
+        return found.good.isEmpty ? .nothing : .wrong
+    }
+    // The first of these files that a password opens: its salt and the key. A key is made once for each salt.
+    private static func opens(_ names: [String],_ password: String) -> (salt: Data,key: SymmetricKey)? {
+        var keys: [Data:SymmetricKey] = [:]
+        for name in names {
+            guard let data = try? readLimited(folder.url.appendingPathComponent(name)), let salt = Backup.salt(of:data),
+                  let key = keys[salt] ?? (try? Backup.derive(password,salt:salt)) else { continue }
+            keys[salt] = key
+            do { _ = try Backup.openShared(data,key:key); return (salt,key) } catch is CryptoKitError {} catch { return (salt,key) }     // a newer version wrote it, with this key
+        }
+        return nil
+    }
+    // What one key opens at the top, what nobody could read, and the files of other keys. One that has the salt of this key
+    // and does not open is damaged.
+    private static func read(_ past: Past,_ salt: Data,_ key: SymmetricKey) -> (bodies: [SharedBody],unread: Unread,others: [String]) {
+        var bodies: [SharedBody] = [], unread = Unread(), others: [String] = []
+        for (name,file) in past.tops.sorted(by:{ $0.key < $1.key }) {
+            guard file.coming == .here else { unread.away += 1; continue }
+            guard let data = try? readLimited(folder.url.appendingPathComponent(name)) else { unread.broken += 1; continue }
+            guard let its = Backup.salt(of:data) else { if Backup.isNewer(data) { unread.newer += 1 } else { unread.broken += 1 }; continue }
+            guard its == salt else { others.append(name); continue }
+            do { bodies.append(try Backup.openShared(data,key:key)) } catch is CryptoKitError { unread.broken += 1 } catch { unread.newer += 1 }
+        }
+        return (bodies,unread,others)
+    }
+    // A typed key that opens nothing that counts: whether it is one that was replaced, to say so.
+    private static func wasReplaced(_ words: [String],_ past: Past) -> Bool {
+        for folder in folder.asideFolders() {
+            let names = ((try? FileManager.default.contentsOfDirectory(atPath:folder.path)) ?? []).filter { SyncFolder.deviceFile($0) == $0 }.sorted().map { folder.lastPathComponent+"/"+$0 }
+            if words.contains(where:{ opens(names,$0) != nil }) { return true }
+        }
+        for (salt,paths) in past.notes { for word in words {
+            guard let key = try? Backup.derive(word,salt:salt), paths.contains(where:{ (try? readLimited(folder.url.appendingPathComponent($0))).flatMap { KeyNote.open($0,key:key) } != nil }) else { continue }
+            var past = past
+            past.keys[salt] = NoteKey { key }
+            if fate(salt,past) == .certain { return true }
+        } }
+        return false
     }
 }
 

@@ -148,7 +148,7 @@ Choose Show setup QR and cancel the second Touch ID prompt. No QR should appear.
 4. Use `otp demo`. Confirm one fingerprint prompt before showing results. Select with Return, watch the countdown and wait for a code change. The clipboard must remain unchanged until a second Return. Check that copying ordinary text afterward prevents cleanup from clearing the newer clipboard.
 5. Open https://example.org in Safari or Chrome. Press Control–Option–O and grant Automation for that browser. Confirm the demo appears. Repeat on https://example.com and verify the scoped results are empty. Test Search all, the keyboard and closing on focus loss. Test a denied permission or an unsupported browser.
 6. Test editing and searching the username, site name, URL, tags and notes. Add two accounts for one hostname with different keys to exercise the chooser. Confirm closing and reopening requires a new biometric prompt.
-7. Export a test backup. Import with an incorrect File Password first. Verify that no records change. Import on the other Mac with the right File Password, compare codes and check that repeating the import adds no duplicates. Test a conflict by editing metadata first. Check that the original entry survives.
+7. Export a test backup. Import with an incorrect File Password first. Verify that no records change. Import on the other Mac with the right File Password, compare codes and check that repeating the import adds no duplicates. Edit the notes of one account and import again: it is skipped, and your edit stays.
 8. When satisfied, remove disposable records. Pilot a low-risk account with its recovery method available. Do not depend solely on this build for access.
 
 If a build or device check fails, preserve the error text, macOS version and output of `xcrun swiftc --version`. Never share your setup QR, backup file, password, recovery codes, or screenshots containing active credentials.
@@ -194,6 +194,31 @@ On real devices, with demo accounts only. No step here uses Start Over or Change
 1. iPhone, iCloud on: delete a demo account that an earlier day's backup has. Open **Settings → Daily Backups**, choose that day and the account, confirm, and lock the iPhone at once. The lock screen names no account. Unlock and open TouchOTP: the account is either back, whole, or still missing.
 2. Mac: choose **Import encrypted backup** from the shield and, with its window open, lock the screen (Control-Command-Q). Unlock: the window is gone, nothing was imported, and opening the vault asks for Touch ID. Do the same with **Export encrypted backup**: no file was written.
 3. iPhone: in **Settings → Access PIN**, set a PIN and lock the iPhone while Face ID asks. Unlock and open the page again: no PIN was set. With a PIN already set, do the same with **Change Access PIN**: the old PIN still works.
+
+## Recovery Keys and locks in 2.8.0
+
+On real devices. Use demo accounts only.
+
+**Locks, panels and windows**
+
+1. Mac: choose **Send My Card** and leave the share menu open. Lock the screen (Control-Command-Q) and unlock: the menu is gone and nothing was sent. Do the same from **Share via TouchOTP…** on an account's page. Then leave a share menu open for 5 minutes: it closes by itself.
+2. Mac: save to a file server or a slow USB drive, once with **Export encrypted backup** and once with **Save as File…**. The app keeps working while it copies, and the file in that place opens. Try again and disconnect the drive or the network during the copy: TouchOTP says that it did not work, and there is no half file under that name. If a copy takes more than 10 seconds, quit TouchOTP during it: it waits up to 10 seconds, and at the next opening it says that the file may not be saved.
+3. Mac: lock the screen with the panel of **Add from QR image** open, then with **Import encrypted backup**, then while drawing the box of **Scan QR from screen**. After you unlock, the panel or the box is gone and nothing was added.
+4. iPhone: lock it with the file panel of **Import** open, with the place to save an **Export** open, and with the photo picker of **Add an account** open. After you unlock, the panel is gone and nothing was added or saved.
+5. iPhone: choose **Show setup QR** and lock while Face ID asks. The question leaves the screen, and no code is shown after you unlock.
+6. iPhone: with another device connected and iCloud off on this one, open the page that connects, choose **Type Another Recovery Key** if it shows only **Connect**, type part of a key, and lock. Open the page again: the field is empty.
+7. iPhone, iCloud on: add another face in the iPhone's settings, open TouchOTP and leave the page that asks for the Recovery Key alone for 3 minutes. It locks. Remove the extra face afterward.
+8. Mac with a second display: drag the vault larger on the larger display, then unplug that display with the vault open. The vault moves to the other screen, all of it in view. Plug the display in again: the vault has its size and place back. Do the same with Settings.
+
+**Recovery Keys, once, with a test Apple Account**
+
+Use a throwaway Apple Account and invented accounts, and export a backup first. These steps change or set aside what TouchOTP keeps in that iCloud.
+
+1. Import: export a backup on the Mac, edit the notes of one account, then import the file. It says that there are no new accounts, and your edit is still there.
+2. Get My Accounts: connect the Mac and the iPhone, and save the Recovery Key. Delete TouchOTP from the iPhone. On the Mac, choose **Change Recovery Key**. Install TouchOTP on the iPhone again, choose **Type Another Recovery Key** and type the old key. The question says that a newer key replaced this one. Lock the iPhone with the question open: after you unlock it is gone, and nothing was added. Ask again and choose **Get My Accounts**: the accounts are in the list, and iCloud is still off. Then **Connect**: no account is there twice.
+3. Two changes at once: with the iPhone in Airplane Mode and the Mac offline, choose **Change Recovery Key** on both. Go online and open both, more than once. They end on one key, the one whose change lost says that the key was also changed on another device, and no account is gone.
+4. A restored Mac: quit TouchOTP and copy the folder `~/Library/Application Support/TouchOTP` to another place. Open TouchOTP, change the Recovery Key, add an account, and check that Settings says that iCloud is on. Quit, put the old copy of the folder back in place of the new one, and open TouchOTP. It takes the new key by itself or asks for it, and then the added account is there again.
+5. Start Over with one device offline: connect the Mac and the iPhone. Put the iPhone in Airplane Mode and add an account on it. On the Mac, choose **Turn Off iCloud**, **Keep the iCloud Copy**, remove the Recovery Key from iCloud Keychain, connect, and choose **Start Over in iCloud** where it asks for the key. Then take the iPhone online, open TouchOTP and wait two minutes. It says that TouchOTP was started over, and keeps every account, the new one too. Enter the new key: both devices have every account, none twice.
 
 ## iCloud key tools in 2.5
 

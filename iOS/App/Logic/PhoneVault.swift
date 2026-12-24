@@ -90,6 +90,14 @@ actor PhoneVault: VaultSession {
         return try save(next)
     }
     func importAccounts(_ incoming: [Account]) async throws -> [Account] { try save(adding(incoming,to:body.accounts)) }
+    // Get My Accounts: from the vault as it is now, and saved in the same step. A lock before the write adds nothing, and one
+    // during it waits for its end, see StepPass.
+    func getOldAccounts(_ old: OldKey,while pass: StepPass = StepPass()) async throws -> OldAccounts {
+        guard !retired else { throw LockProblem.canceled }
+        let (next,result) = try old.added(to:body)
+        try pass.run { _ = try put(next) }
+        return result
+    }
 
     // Backup files
     func backup(password: String) async throws -> Data {
@@ -130,17 +138,21 @@ actor PhoneVault: VaultSession {
         }
         // Started over elsewhere, or not ready to tell: nothing is read or sent until that is solved.
         // The 30 days end all the same, in the files of this device only. Nothing is sent.
-        if await cloud.held(before) != nil {
+        // First, the Recovery Key may have been changed on another device. From iCloud Keychain it is taken at once, for the same
+        // faces, and the next send seals this phone's files again with it. Otherwise the person is asked. That also ends a wait
+        // for a file of this phone that has the new key, or that was removed. Never the one after a Start Over.
+        var stop = await cloud.held(before)
+        if stop == nil || [CloudText.gathering,CloudText.foreign,CloudText.changed].contains(stop), let taken = await cloud.taking(after:before),
+           !retired, let now = body.sync, now.salt == before.salt {
+            var next = body
+            next.sync = now.with(keysOf:taken)
+            try? store(next)
+            if let now = body.sync { stop = await cloud.held(now) }
+        }
+        if stop != nil {
             let tidy = Sync.tidied(body,now:time().now)
             if !retired, tidy != body { try? store(tidy) }
             return body.accounts
-        }
-        // The Recovery Key was changed on another device. From iCloud Keychain it is taken at once, for the same
-        // faces, and the next send seals this phone's files again with it. Otherwise the person is asked.
-        if let taken = await cloud.taking(after:before), let key = taken.key, !retired, let now = body.sync, now.salt == before.salt {
-            var next = body
-            next.sync = now.taking(password:taken.password,salt:taken.salt,key:key,changedHere:false)
-            try? store(next)
         }
         guard let before = body.sync else { return body.accounts }
         let others = await cloud.others(before)
@@ -163,10 +175,14 @@ actor PhoneVault: VaultSession {
         return body.accounts
     }
     func connect(_ state: SyncState) async throws -> [Account] {
-        let others = await cloud.others(joined(state))
+        // After a Start Over the keys before this one only read, from the first file on.
+        let first = joined(state)
+        var over: Set<Data> = []
+        if let kept = await cloud.taking(after:first), kept.salt == first.salt { over = first.earlierSalts.subtracting(kept.earlierSalts) }
+        let others = await cloud.others(first.retiring(over))
         // From the vault as it is now: an account may have been saved during the wait.
         var mine = body
-        mine.sync = joined(state)
+        mine.sync = joined(state).retiring(over)
         let now = time().now, old = body
         try store(Sync.merge(mine,with:others,now:now,joining:true),keepPrevious:true)
         moved += Sync.moved(old,body,now:now)
@@ -205,6 +221,11 @@ actor PhoneVault: VaultSession {
         guard let state = body.sync else { throw Problem(CloudWords.off) }
         if let stop = await cloud.held(state) { throw Problem(stop) }
         try offMain()
+        // Only while this phone's own file is here and has everything, locked with the key it has now. Otherwise nothing could be
+        // written there, no note would tell of the new key, and turning iCloud off would forget the change.
+        // It is sent once more in any case: that says whether iCloud takes it now, see Cloud.push.
+        send(); await finishSending()
+        guard iCloudHas(body), Cloud.problem == nil else { throw Problem(CloudText.changeWaits) }
         let password = Sync.newPassword(), salt = Sync.newSalt()
         let key = try Backup.derive(password,salt:salt).withUnsafeBytes { Data($0) }
         guard let now = body.sync, now.salt == state.salt else { throw Problem("iCloud changed meanwhile. Nothing was changed. Try again.") }

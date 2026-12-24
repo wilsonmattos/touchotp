@@ -735,7 +735,9 @@ enum Sharing {
         guard let card = received.card, case .update = received.cardCheck else { return (received,body) }
         return (received,try add(card,proven:false,in:body,now:now).body)
     }
-    // Adds what was opened, and remembers the share so that no device of the owner adds it again.
+    // Adds what was opened, and remembers the share so that no device of the owner adds it again. The deadline is for opening
+    // the file, see ShareFile.open. A share that was opened in time is on this device already, so refusing it here would
+    // protect nothing and only lose it.
     static func take(_ received: ReceivedShare,into body: VaultBody,now: Int,from first: Int = 1) throws -> VaultBody {
         guard body.sharing.taken[received.id] == nil else { throw ShareRefusal.taken }
         guard !body.accounts.contains(where:{ $0.token.key == received.account.token.key }) else {

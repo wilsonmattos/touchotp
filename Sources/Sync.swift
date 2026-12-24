@@ -31,14 +31,16 @@ struct SyncState: Codable, Equatable {
     var marks: [UUID:Mark] = [:]
     var gone: [UUID:Mark] = [:]
     var since: Int? = nil  // when iCloud was turned on here. 0: no believed clock has said so yet. Earlier versions drop it
-    var earlier: [EarlierKey]? = nil    // Recovery Keys this one replaced, while a file in iCloud may still be locked with one
+    var earlier: [EarlierKey]? = nil    // Recovery Keys this one replaced, while a file in iCloud may still be locked with one. In their order
+    var over: [EarlierKey]? = nil       // and those before them, for good: they only read, see Sync.adding. Earlier versions drop them
     var name: String? = nil             // what the person called this device, see DeviceName. nil: DeviceName.standard
     var highest: Int { max(marks.values.map(\.count).max() ?? 0,gone.values.map(\.count).max() ?? 0) }
 }
 
-// A Recovery Key that this device used before the one it has now. It stays in the vault until no
-// file in iCloud is locked with it anymore, so every file there can be read here at any moment of a
-// change. It never leaves the device. See "Changing the Recovery Key" in Design/SYNC.md.
+// A Recovery Key that this device used before the one it has now. In `earlier` it counts in full: every file it locks says as
+// much as any other, so a change of the key can stop at any moment. Once the change is settled, or a Start Over set the key
+// aside, it is in `over`: a file that comes late can still be read with it, and only adds what is missing here. It never
+// leaves the device. See "Changing the Recovery Key" in Design/SYNC.md.
 struct EarlierKey: Codable, Equatable {
     var password: String
     var salt: Data
@@ -46,20 +48,45 @@ struct EarlierKey: Codable, Equatable {
     var changedHere: Bool? = nil        // the person changed it on this device: a note in iCloud tells the others
 }
 extension SyncState {
-    // Whether a file with this salt is one of this vault's: locked with its Recovery Key or one it replaced.
-    func knows(_ salt: Data) -> Bool { salt == self.salt || earlier?.contains { $0.salt == salt } == true }
+    // Whether a file with this salt says as much as any other: locked with the Recovery Key of this vault or one it replaced.
+    func counts(_ salt: Data) -> Bool { salt == self.salt || earlier?.contains { $0.salt == salt } == true }
+    // Whether this vault can open it at all, also with a key that is over.
+    func knows(_ salt: Data) -> Bool { counts(salt) || over?.contains { $0.salt == salt } == true }
     var earlierSalts: Set<Data> { Set((earlier ?? []).map(\.salt)) }
-    // Another Recovery Key takes the place of this one, which is kept as an earlier one. Nothing else
-    // changes: the device, its marks and its removals stay. One without a derived key cannot be kept.
+    var before: [EarlierKey] { (over ?? [])+(earlier ?? []) }
+    // The unbroken row of changes that a person made on this device, up to the key it has now, the first one first. Only these
+    // can have lost to a change on another device, see Cloud.lost. A vault of an earlier version can still have marks from
+    // before a key that came from elsewhere, so it is counted from the end.
+    var run: [EarlierKey] { (earlier ?? []).reversed().prefix { $0.changedHere == true }.reversed() }
+    // Another Recovery Key takes the place of this one, which is kept as an earlier one. Nothing else changes: the device, its
+    // marks and its removals stay. One without a derived key cannot be kept. A key that was not made here ends the run: what was
+    // changed here before never speaks again, so no change that a person makes later is undone for it.
     func taking(password: String,salt: Data,key: Data,changedHere: Bool) -> SyncState {
         var next = self
         var kept = (earlier ?? []).filter { $0.salt != salt && $0.salt != self.salt }
         if salt != self.salt, let old = self.key { kept.append(EarlierKey(password:self.password,salt:self.salt,key:old,changedHere:changedHere ? true : nil)) }
-        (next.password,next.salt,next.key,next.earlier) = (password,salt,key,kept.isEmpty ? nil : kept)
+        if salt != self.salt, !changedHere { for i in kept.indices { kept[i].changedHere = nil } }
+        let over = (self.over ?? []).filter { $0.salt != salt && $0.salt != self.salt }
+        (next.password,next.salt,next.key,next.earlier,next.over) = (password,salt,key,kept.isEmpty ? nil : kept,over.isEmpty ? nil : over)
         return next
     }
-    // Once no file in iCloud needs them.
-    var settled: SyncState { var next = self; next.earlier = nil; return next }
+    // These of the earlier keys are over.
+    func retiring(_ salts: Set<Data>) -> SyncState {
+        var next = self
+        let gone = (earlier ?? []).filter { salts.contains($0.salt) }, kept = (earlier ?? []).filter { !salts.contains($0.salt) }
+        guard !gone.isEmpty else { return self }
+        next.earlier = kept.isEmpty ? nil : kept
+        next.over = (over ?? [])+gone.map { var old = $0; old.changedHere = nil; return old }
+        return next
+    }
+    // Once no file in iCloud needs any of them in full, see Cloud.settled.
+    var settled: SyncState { retiring(earlierSalts) }
+    // The keys of `other`, which began as this vault's own state. What was saved here meanwhile stays.
+    func with(keysOf other: SyncState) -> SyncState {
+        var next = self
+        (next.password,next.salt,next.key,next.earlier,next.over) = (other.password,other.salt,other.key,other.earlier,other.over)
+        return next
+    }
 }
 
 // The note that a Recovery Key was changed, in iCloud as Keys/<salt of the old key>. It is sealed with the
@@ -202,6 +229,7 @@ struct SharedBody: Equatable {
     var off = false         // the last word of a device that turned iCloud off. Only for Delete the iCloud Copy
     var name: String? = nil // what the device that wrote it is called, for the Devices page. Nothing secret, see DeviceName
     var sharing: SharingBook? = nil     // this device's public sharing keys, the owner's name on cards, People and the shares taken
+    var late = false        // never written: it was locked with a key that is over, so it only adds, see Sync.adding
 }
 // Earlier versions skip the trash, `off`, the name and sharing. Without them the file looks as they write it.
 extension SharedBody: Codable {
@@ -275,12 +303,15 @@ enum Sync {
 
     // The same inputs lead to the same result on every device, in any order.
     //
+    // A file that was locked with a key that is over has no say here. What it still has to add comes last, see adding.
+    //
     // `joining`: iCloud is being turned on here. What is live on this device must not vanish
     // because it was deleted elsewhere in the meantime, however long ago or for good. It goes
     // to the trash with 30 days of its own.
     // `opened`: this device was open then, at least two days ago. See TrashTime.
-    static func merge(_ body: VaultBody,with others: [SharedBody],now time: Int,opened: Int = 0,joining first: Bool = false) throws -> VaultBody {
+    static func merge(_ body: VaultBody,with files: [SharedBody],now time: Int,opened: Int = 0,joining first: Bool = false) throws -> VaultBody {
         guard let state = body.sync else { return tidied(body,now:time) }
+        let others = files.filter { !$0.late }
         // People merge on their own, by stamp. Accounts never depend on them.
         let sharing = body.sharing.merged(with:others.compactMap(\.sharing),now:time)
         // Turned on with a clock that is not believed. Nobody can say what is older than that, so it
@@ -374,7 +405,29 @@ enum Sync {
         next.marks = live.mapValues { $0.1 }
         next.gone = gone
         if joining { next.since = Trash.sensible(time) ? time : 0 }
-        return tidied(VaultBody(accounts:try checked(order.map { live[$0]!.0 }),sync:next,trash:trash,sharing:sharing),now:time)
+        let all = VaultBody(accounts:try checked(order.map { live[$0]!.0 }),sync:next,trash:trash,sharing:sharing)
+        return tidied(try adding(files.filter(\.late),to:all),now:time)
+    }
+    // What a file has that is missing here, by its ID and by its setup key: not in the list, not in the Trash, and not deleted
+    // here, however long ago. One of each setup key.
+    static func missing(in body: VaultBody,from file: SharedBody) -> [Account] {
+        let ids = Set(body.accounts.map(\.id)).union(body.trash.keys).union(body.sync.map { Set($0.gone.keys) } ?? [])
+        var keys = Set(body.accounts.map(\.token.key)).union(body.trash.values.compactMap { $0.account?.token.key })
+        return file.accounts.filter { !ids.contains($0.id) && keys.insert($0.token.key).inserted }
+    }
+    // Files that were locked with a key that is over. Somebody may have seen such a key, and nobody writes with it anymore, so
+    // they delete, change and remove nothing: they only add the accounts that are missing here. Each keeps the mark it has in
+    // its file, so what a device has done to it since still counts when that device's file arrives.
+    static func adding(_ files: [SharedBody],to body: VaultBody) throws -> VaultBody {
+        guard let state = body.sync else { return body }
+        var next = body
+        for file in files {
+            let new = missing(in:next,from:file)
+            next.accounts += new
+            for a in new { next.sync!.marks[a.id] = file.marks[a.id] ?? Mark(count:0,device:state.device) }
+        }
+        next.accounts = try checked(next.accounts)
+        return next
     }
     // Whether `body` knows everything that `file` does, so that it may take its place. A device whose vault
     // was restored, or whose trash cannot be read, knows less than its own file in iCloud. No clock is asked.
@@ -539,12 +592,12 @@ struct SyncFolder {
     // The name of a device file, also while an older system keeps only a hidden placeholder
     // (.TouchOTP-1A2B3C4D.touchotp.icloud). nil for everything else, such as a daily copy.
     static func deviceFile(_ name: String) -> String? {
-        var plain = name[...]
-        if plain.hasPrefix("."), plain.hasSuffix(".icloud") { plain = plain.dropFirst().dropLast(7) }
+        let plain = plain(name)
         guard plain.hasPrefix("TouchOTP-"), plain.hasSuffix(suffix) else { return nil }
         let device = plain.dropFirst(9).dropLast(suffix.count)
-        return device.count == 8 && device.allSatisfy(\.isHexDigit) ? String(plain) : nil
+        return device.count == 8 && device.allSatisfy(\.isHexDigit) ? plain : nil
     }
+    static func plain(_ name: String) -> String { name.hasPrefix(".") && name.hasSuffix(".icloud") ? String(name.dropFirst().dropLast(7)) : name }
     // Everything at the top of the folder, hidden names too.
     func top() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath:url.path)) ?? [] }
 
@@ -552,6 +605,13 @@ struct SyncFolder {
     var keys: URL { url.appendingPathComponent("Keys",isDirectory:true) }
     func note(_ salt: Data) -> URL { keys.appendingPathComponent(Self.noteName(salt)) }
     static func noteName(_ salt: Data) -> String { salt.map { String(format:"%02x",$0) }.joined() }
+    // nil: no note, such as a double that iCloud made of one.
+    static func noteSalt(_ name: String) -> Data? {
+        let hex = Array(name.utf8)
+        guard hex.count == 64 else { return nil }
+        let bytes = stride(from:0,to:64,by:2).compactMap { UInt8(String(decoding:hex[$0..<$0+2],as:UTF8.self),radix:16) }
+        return bytes.count == 32 && noteName(Data(bytes)) == name ? Data(bytes) : nil
+    }
 
     // Start Over in iCloud moves everything into a folder of its own, such as "Set Aside 2026-12-20 15.30.12".
     // Nothing in there is read as anybody's iCloud again, written or erased, except by Delete the iCloud Copy.

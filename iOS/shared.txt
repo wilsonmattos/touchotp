@@ -11,3 +11,4 @@ AccessPin.swift
 Sharing.swift
 ShareWords.swift
 ShareKeys.swift
+OldAccounts.swift

@@ -316,7 +316,7 @@ Turn this on once and every change is backed up by itself. It is also how severa
 2. Install TouchOTP, open **Settings**, and choose **Connect** in the **iCloud** group. Opening an empty vault offers the same thing.
 3. Accounts from both Macs are combined.
 
-If the new Mac asks for the Recovery Key, enter the one that **Settings → Recovery Key** shows on the first Mac.
+If the new Mac asks for the Recovery Key, enter your newest one, which **Settings → Recovery Key** shows on a Mac that is connected.
 
 **Good to know**
 
@@ -325,6 +325,7 @@ If the new Mac asks for the Recovery Key, enter the one that **Settings → Reco
 - **Deleting an account moves it to the [Trash](#the-trash) on every connected Mac.** Putting it back returns it on all of them.
 - **Connecting a Mac never takes an account away for good.** If that Mac still has an account that you deleted on another one, the account goes to the Trash for 30 days, even if you had deleted it for good. TouchOTP tells you and offers to open the Trash. An account that you put back on that Mac while iCloud was off stays in the list.
 - Each Mac keeps its own vault, so your codes work without iCloud or the internet.
+- **A Mac restored from a backup** can have an older Recovery Key than its own file in iCloud. It takes the newer key from iCloud Keychain when it can, and otherwise asks you for it. Until then it does not write over that file.
 - The files are in **iCloud Drive → TouchOTP**. Please leave them where they are. To remove them, use [Delete the iCloud Copy](#delete-the-icloud-copy).
 - **Turn Off iCloud** asks with three choices. **Keep the iCloud Copy** stops sending and receiving on this device and leaves what is in iCloud for your other devices. **Delete the iCloud Copy** erases it, see [below](#delete-the-icloud-copy). **Leave It On**, the strong button, changes nothing. Either way your accounts stay here.
 - [Devices](#devices) lists every device that uses your iCloud copy, and [Daily Backups](#bring-back-an-account) brings back an account from an earlier day.
@@ -342,7 +343,7 @@ If the new Mac asks for the Recovery Key, enter the one that **Settings → Reco
 
 ### Change the Recovery Key
 
-Choose **Recovery Key** in the **iCloud** group of Settings, then **Change Recovery Key** at the bottom of that page, on the Mac, the iPhone or the iPad. Do it for example when somebody may have seen the old one.
+Choose **Recovery Key** in the **iCloud** group of Settings, then **Change Recovery Key** at the bottom of that page, on the Mac, the iPhone or the iPad. Do it for example when somebody may have seen the old one. The key is changed only while this device's own file in iCloud is up to date. If it is not, TouchOTP says so, changes nothing, and you try again a little later.
 
 1. **A warning** says that a new key is made and that the old one stops working once your devices have the new one. Then Touch ID or Face ID, asked again even if Settings is already open. Without it nothing changes.
 2. **The new key is shown at once** on the same page, marked **Not saved yet**, with **Later** and **Saved**. Save it in your password manager, then choose **Saved**. It goes into iCloud Keychain beside the old one, which stays there but no longer connects a new device.
@@ -350,12 +351,14 @@ Choose **Recovery Key** in the **iCloud** group of Settings, then **Change Recov
 
 **What your other devices do.** At their next visit each one reads the note. When the new key has arrived through iCloud Keychain, it takes it by itself and seals its own files again. Otherwise it goes on with the old key, which the device that changed it can still read, and asks for the new one in the **iCloud** group of Settings: on the Mac, **Type the New Recovery Key**; on the iPhone and iPad, **Enter New Recovery Key**. The old key is refused there. If two devices change the key at about the same time, the change that reached iCloud first counts on every device, and the other one says in Settings that its key was replaced and shows the one in use. Exported backups have their own File Password and are not affected.
 
+**Two keys in use.** If two of your devices end up with two different Recovery Keys, both say so in Settings. It can take two minutes while iCloud is still bringing a file. One of them says to connect with the other one's key: **Reconnect** does that in one step when iCloud Keychain has the key, and otherwise you type it.
+
 ### If you lost your Recovery Key
 
 When no device has the Recovery Key and a device cannot open your files in iCloud, the page that asks for it also offers **Start Over in iCloud**, below the field for the key, on the Mac, the iPhone and the iPad. It is offered only while iCloud is off on that device and the files there do not open. Update TouchOTP on every device first, because an older version may still use the old key.
 
 1. **A warning** says what happens. Then Touch ID or Face ID, asked again even if Settings is already open. Without it nothing changes.
-2. **Everything TouchOTP has in iCloud is set aside.** The device files, the daily copies and the notes are moved, unchanged, into a folder of their own, named like `Set Aside 2026-12-20 15.30.12`. Nothing is erased.
+2. **Everything TouchOTP has in iCloud is set aside.** The device files, the daily copies and the notes are moved, unchanged, into a folder of their own, named like `Set Aside 2026-12-20 15.30.12`. Nothing is erased. If iCloud names a file and has not brought it after two minutes, Start Over goes on without it, and the warning says that such a file may hold accounts that are not here.
 3. **This device begins a new iCloud copy** with a new Recovery Key, shown at once, and its accounts go into it.
 
 The folder that was set aside is never read as anybody's iCloud again, never changed, and never erased by TouchOTP, except by [Delete the iCloud Copy](#delete-the-icloud-copy). It takes up space in iCloud until then.
@@ -363,6 +366,19 @@ The folder that was set aside is never read as anybody's iCloud again, never cha
 If Start Over cannot finish, everything goes back where it was and your other devices keep syncing. Anything that cannot go back stays, unchanged, in a folder named **Not Put Back**: TouchOTP names the folder, and you leave it there and try Start Over again. If TouchOTP quits in the middle, choose **Start Over in iCloud** again to finish. If Start Over is not offered, wait a minute and choose **Turn On**.
 
 **What your other devices see.** A device that still has the old key notices at its next visit that its key was set aside. It then reads, writes and sends nothing in iCloud, so the two keys never mix. Its accounts and its Trash stay as they are, and it keeps working. Settings says **TouchOTP was started over** and asks for the new key. The old key is refused there. Once it has the new key, its accounts come together with the new iCloud copy, as on any new device.
+
+### A Recovery Key that was replaced
+
+A key that **Change Recovery Key** or **Start Over in iCloud** replaced connects nothing. It may still open the file of a device in iCloud that was not used since (files that a Start Over set aside do not count), and you can still get the accounts in it.
+
+1. On a device that is not connected, type the old key where TouchOTP asks for the Recovery Key. If TouchOTP offers **Connect** in one touch, choose **Type Another Recovery Key** first.
+2. TouchOTP asks before it adds anything. If another device has the newer key, choose **Cancel** and connect with that one.
+3. Choose **Get My Accounts**. When a file could not be read, the button says **Go On Without It** or **Go On Without Them**.
+
+- Only accounts that are not in your list and not in your Trash come, judged by the account and by its setup key. An account that is here stays as it is. If the old files have another version of it, TouchOTP names it.
+- Nothing connects, nothing in iCloud changes, and the old key is not kept. People and daily backups are not read.
+- Accounts that you deleted since may come back.
+- Connect with your newest key afterward. If you change one of these accounts before that, the version in iCloud can replace your change.
 
 ### Delete the iCloud copy
 
@@ -374,7 +390,7 @@ TouchOTP can remove everything it keeps in your iCloud by itself.
 2. **The page** says what happens: everything TouchOTP keeps in iCloud is erased, the files of your devices, the daily copies and any **Set Aside** folders. On the Mac that is the whole TouchOTP folder in iCloud Drive. Your accounts and the Trash stay on this device. Your other devices keep their own accounts, but stop syncing.
 3. **Only when no other device uses iCloud.** A device counts until it turned iCloud off itself (**Turn Off iCloud**, **Keep the iCloud Copy**, which tells the others) or was removed. The page lists each device that still counts, with **Remove** beside it. Turn iCloud off there first, or remove it here. **Check Again** looks once more. Until then **Delete** stays unavailable.
 4. **Delete** asks once more. Touch ID or Face ID is asked too, at the moment you delete and again even on the Mac where Settings is already open. Without it nothing changes.
-5. This device turns iCloud off first, as **Turn Off iCloud** does. Then everything in iCloud is erased, the device files first, and only then the Recovery Key in iCloud Keychain. The page says how much was erased.
+5. This device turns iCloud off first, as **Turn Off iCloud** does. Then everything in iCloud is erased: a **Not Put Back** folder first, then the device files, and only at the end the Recovery Key in iCloud Keychain. If that folder cannot be erased, nothing else is, and the page says so. The page says how much was erased.
 
 If something cannot be erased, the page says so, nothing on this device changes, the Recovery Key stays in iCloud Keychain, and Settings offers **Delete the Rest**, also after TouchOTP was closed in between. Delete the Rest erases whatever is still in TouchOTP's iCloud folder. It does not check your devices again: if another device turned iCloud on in between, that new iCloud copy is erased too. Every device keeps its own accounts.
 
@@ -394,7 +410,7 @@ To open a whole day as a file instead:
 
 1. Choose **Import encrypted backup** from the shield. It opens the History folder.
 2. Pick a file from a day when you still had the account. The Recovery Key is filled in for you on a connected Mac.
-3. Missing accounts are added. Accounts you have changed since that day appear a second time, so you can compare them and delete the one you don't want.
+3. Missing accounts are added. An account whose setup key is already in your list is skipped, also when you changed it since that day.
 
 The full rules are in [Design/SYNC.md](Design/SYNC.md).
 
@@ -406,7 +422,9 @@ An exported file is useful as an extra copy outside iCloud, or to move accounts 
 2. Choose a File Password and enter it twice, then choose **Export**. We recommend a strong one of 12 or more characters, because it protects the backup; TouchOTP does not enforce any rule. This File Password is only for this file, and is not your Recovery Key.
 3. Use Touch ID. TouchOTP reads the file back to make sure it works.
 
-Keep the file and its File Password in separate places. To use it, choose **Import encrypted backup** on any Mac with TouchOTP, pick the file and enter its File Password. Identical accounts are skipped, and nothing already there is replaced. An exported file is a snapshot and does not update itself.
+Keep the file and its File Password in separate places. To use it, choose **Import encrypted backup** on any Mac with TouchOTP, pick the file and enter its File Password. An account whose setup key is already in your list is skipped, also when you edited it since the backup, and nothing already there is replaced. An exported file is a snapshot and does not update itself.
+
+A server or a slow USB drive does not stop the app: it copies in the background and says when the file is there, and a copy that has begun to write goes on over a lock. If TouchOTP quits before the copy is done, it tells you at the next opening that the file may not be saved.
 
 ## Put an account on your phone
 
@@ -429,7 +447,7 @@ Give one account to someone else who uses TouchOTP, near you or far away, throug
 - **Apart:** choose **Send My Card** and send the file. When they open it, both screens show the same 6 words. Call each other and read them. They add you only if every word is the same. If the words differ, the card may not be yours, so do not add it.
 - **Both ways, with one call:** after you open someone's card, TouchOTP offers **Send Your Card Back**. The 6 words come from both cards, so reading them once checks both directions. When you both confirm them, each of you has added the other.
 
-The file TouchOTP makes for **Send My Card** or **Send Your Card Back** is temporary. It is erased once you have sent it or closed the share sheet, after 5 minutes at the latest, or when TouchOTP locks. On an iPhone or iPad, a share sheet that is still open closes then. If the page is still open, **Send Again** (on a Mac after a reply, **Send Your Card Again**) makes a new one.
+The file TouchOTP makes for **Send My Card** or **Send Your Card Back** is temporary. It is erased once you have sent it or closed the share sheet, after 5 minutes at the latest, or when TouchOTP locks. A share sheet or share menu that is still open closes then. If the page is still open, **Send Again** (on a Mac after a reply, **Send Your Card Again**) makes a new one.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/people-dark.png"><img src="Design/screenshots/people.png" width="560" alt="People in Settings on the Mac, with the people you share with"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Design/screenshots/words-dark.png"><img src="Design/screenshots/words.png" width="560" alt="Check the 6 Words on the Mac, with Send Your Card Back"></picture>
@@ -445,7 +463,7 @@ When the person gets a new phone, their old device signs a new card that include
 
 **Share an account.** Open the account, choose **Share via TouchOTP** and pick the person. TouchOTP seals the account for each of their devices and hands the file to the share sheet, named **TouchOTP Share** so the site shows in no preview. It carries the site, the username, the address, the setup key with its settings and the icon. Notes and tags stay with you.
 
-**Save it as a file.** On a Mac, the share menu also has **Save as File…**, for Send My Card, Send Your Card Back and Share via TouchOTP. It saves the file in a folder you choose, so you can send it any other way, and TouchOTP never deletes that saved file.
+**Save it as a file.** On a Mac, the share menu also has **Save as File…**, for Send My Card, Send Your Card Back and Share via TouchOTP. It saves the file in a folder you choose, so you can send it any other way, and TouchOTP never deletes that saved file. A slow drive does not stop the app, and the file appears whole or not at all.
 
 **Every share carries your card.** If the person already trusts you, opening the share updates your entry quietly and the name they gave you stays. If they do not, the share still opens, but it never adds you to their People. You could not read them the 6 words from a share, so a card inside a file proves nothing about who sent it. New people are added only from their card or their QR code. After you reinstall TouchOTP or choose Start Again, your contacts see that device's card as new and check the 6 words once.
 
@@ -592,7 +610,7 @@ Commands that need a form or a file open a normal window. `otp scan` asks for Sc
 | Settings says the iCloud update failed | Your accounts are safe on this Mac. TouchOTP tries again the next time you open the vault or make a change. If it says that a file is still downloading, or that iCloud has newer changes, wait a minute and open the vault again |
 | "The Recovery Key was changed on another device" | Your accounts here are kept. Choose **Enter New Recovery Key** and type the new key, which that device shows in Settings, see [Change the Recovery Key](#change-the-recovery-key) |
 | "TouchOTP was started over on another device" | Another device chose **Start Over in iCloud**. Your accounts here are kept. Enter the new key to connect, see [If you lost your Recovery Key](#if-you-lost-your-recovery-key) |
-| "This Recovery Key was replaced by a newer one" | Enter the newer key. A device that is still connected shows it under **Settings → Recovery Key**. If no device has it, see [If you lost your Recovery Key](#if-you-lost-your-recovery-key) |
+| "This Recovery Key was replaced by a newer one" | Enter the newer key. A device that is still connected shows it under **Settings → Recovery Key**. If no device has it, see [If you lost your Recovery Key](#if-you-lost-your-recovery-key). For accounts that only the old key opens, see [A Recovery Key that was replaced](#a-recovery-key-that-was-replaced) |
 | Nobody has the Recovery Key anymore | Choose **Start Over in iCloud** where TouchOTP asks for it. What is in iCloud is set aside, not erased, and this device starts a new iCloud copy with its own accounts. Update TouchOTP on every device first, because an older version may still use the old key. |
 | "The iCloud copy was deleted" | Another device chose **Delete the iCloud Copy**, or TouchOTP's data was deleted in your iCloud settings. Your accounts here are kept. **Turn On** begins a new iCloud copy |
 | "Deleting the iCloud copy did not finish" | Part of it could not be erased. Nothing on this device changed. Choose **Delete the Rest** in Settings |

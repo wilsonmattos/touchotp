@@ -92,6 +92,9 @@ protocol VaultSession: Sendable {
     func remove(_ account: Account) async throws -> [Account]
     func fillIcon(_ icon: Data,for id: UUID) async throws -> [Account]
     func importAccounts(_ incoming: [Account]) async throws -> [Account]
+    // The accounts that a replaced Recovery Key still opens and that are missing here, see Sources/OldAccounts.swift. In one save.
+    // Refused while iCloud is on. `pass`: of the opening that asked. Once it has ended, nothing is added.
+    func getOldAccounts(_ old: OldKey,while pass: StepPass) async throws -> OldAccounts
     // What can still be put back, without setup keys. The newest deletion first.
     func trash() async -> [TrashItem]
     func putBack(_ id: UUID) async throws -> [Account]
@@ -129,6 +132,7 @@ protocol VaultSession: Sendable {
 
 // Change Recovery Key and Delete the iCloud Copy, see Design/SYNC.md. Each has a default for a vault without them.
 extension VaultSession {
+    func getOldAccounts(_ old: OldKey,while pass: StepPass) async throws -> OldAccounts { throw Problem("iCloud is not available here.") }
     // A new Recovery Key. The old one stays until no file in iCloud needs it. Returns the new one, to be shown at once.
     func changeKey() async throws -> String { throw Problem("iCloud is not available here.") }
     // Reads iCloud once more, then says what still needs the iCloud copy.
@@ -155,6 +159,8 @@ enum CloudFinding: Equatable, Sendable {
     case downloading(Int)       // files that are still on their way
     case ready(Int)             // one tap connects. 0 means the password is here before the files
     case needsPassword(Int)     // files are here, the password is not
+    case missing(Int)           // the same, and iCloud named files that it never brought
+    case unproven               // no file here shows which Recovery Key is the newest
     case asksPassword(Int)      // both are here, but the enrolled faces changed, so somebody has to type it
     case nothing                // a full answer, and it is empty
 }
@@ -171,6 +177,23 @@ struct CloudStatus: Equatable, Sendable {
     var stillOld = 0            // files of a device that still uses a key that a Start Over set aside
     var gone = false            // off: the iCloud copy was deleted elsewhere, so iCloud was turned off here
     var erasing = false         // off: Delete the iCloud Copy did not finish
+    var keyStays = false        // two Recovery Keys are in use, and the one of this device stays: the other device connects
+}
+extension CloudStatus {
+    // One touch or a typed key joins this device to the key of the others.
+    var reconnects: Bool { !keyStays && (strangers > 0 || problem == CloudWords.split) }
+    // The row in Settings that leads to the page for a Recovery Key. nil: there is nothing to type.
+    var keyRow: (title: String,detail: String)? {
+        switch asks {
+        case "both"?: return nil
+        case "over"?: return ("Enter New Recovery Key","TouchOTP was started over on another device")
+        case "foreign"?: return ("Enter Another Recovery Key","The files in iCloud use one that this \(Device.name) never had")
+        case .some: return ("Enter New Recovery Key","It was changed on another device")
+        // Its problem says to connect the other device. That one may be lost, and typing its key here still works.
+        case nil: return reconnects ? ("Reconnect","Connect with the Recovery Key of your other devices")
+                       : keyStays ? ("Type Another Recovery Key","Only if you cannot connect the other device") : nil
+        }
+    }
 }
 
 protocol CloudService: Sendable {

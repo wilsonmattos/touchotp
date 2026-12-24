@@ -64,6 +64,7 @@ enum SettingsQuestion: Equatable {
     case removeDevice(CloudDevice)
     case removeDevicePage(CloudDevice)          // Remove on the Devices page
     case removePerson(UUID,String)              // Remove on a person's page, with their name
+    case oldKey(OldKey)                         // a replaced Recovery Key was typed: Get My Accounts
     case message(title: String,text: String)
 }
 
@@ -98,12 +99,23 @@ enum SettingsQuestion: Equatable {
     @Published private(set) var cloudNote = ""
     @Published private(set) var cloudTools = CloudTools()
     @Published private(set) var keySaved = KeySaved.saved
-    struct CloudTools: Equatable { var asks: String?, gone = false, erasing = false, lockedOut = false }
+    struct CloudTools: Equatable { var asks: String?, gone = false, erasing = false, lockedOut = false, join = false, stays = false }
+    // Two Recovery Keys are in use, this Mac is to take the other one, and iCloud Keychain has it. Only an open vault can
+    // tell, and what it said holds until the two keys are no longer noted.
+    private var canJoin: Bool {
+        guard Cloud.enabled, Cloud.asks == "split" || Cloud.problem == CloudText.twoKeysHere else { return false }
+        guard let state = unlock.held?.sync else { return cloudTools.join }
+        return Cloud.canJoin(state)
+    }
     func refreshCloud() {
-        cloudTools = CloudTools(asks:Cloud.enabled ? Cloud.asks : nil,gone:Cloud.gone,erasing:!Cloud.enabled && Cloud.erasing,lockedOut:Cloud.lockedOut)
+        // Two keys in use, and the one of this Mac stays: the other device is the one to connect (Store.swift).
+        let stays = Cloud.enabled && Cloud.asks == nil && Cloud.problem == CloudText.otherKey
+        cloudTools = CloudTools(asks:Cloud.enabled ? Cloud.asks : nil,gone:Cloud.gone,erasing:!Cloud.enabled && Cloud.erasing,lockedOut:Cloud.lockedOut,join:canJoin,stays:stays)
         cloud = Cloud.enabled
         keySaved = KeySaved.saved
-        cloudNote = cloud ? (Cloud.problem.map { "The last iCloud update failed: " + $0 } ?? "") : ""
+        // Some of these only say what to do: nothing failed there.
+        let toDo = CloudText.twoKeys+[CloudText.foreign,CloudText.changed,CloudText.startedOver,CloudText.changeWaits]
+        cloudNote = cloud ? (Cloud.problem.map { toDo.contains($0) ? $0 : "The last iCloud update failed: " + $0 } ?? "") : ""
         cloudFound = Cloud.found
         guard cloud else {
             cloudText = cloudFound ? "Your accounts from another Mac are in iCloud. Connect to use them here."
@@ -136,6 +148,7 @@ enum SettingsQuestion: Equatable {
     @Published var pinTwo = ""
     @Published var shownKey: String?            // the Recovery Key, uncovered after Touch ID
     @Published var typedKey = ""                // a Recovery Key typed to connect
+    @Published var anotherKey = false           // one is typed beside the key that connects by itself
     @Published var finding = CloudFinding.looking   // what Connect found in iCloud
     var lookingSince = Date()
     @Published var fileOne = ""                 // a File Password, and again
@@ -156,6 +169,8 @@ enum SettingsQuestion: Equatable {
     var importData: Data?
     var importSession: Session?
     var importMerged: [Account]?
+    var importSkipped = 0                       // of the file, the accounts that are here already
+    @Published var saving = false               // the export is being copied to its place
     var lookTimer: Timer?
 
     private var monitor: Any?
@@ -234,7 +249,9 @@ enum SettingsQuestion: Equatable {
         if recording { stopRecording(); return }
         guard !working else { return }
         if let asked = question {
+            if case .oldKey = asked { dropOldKey(); return }
             question = nil
+            if case .message(SafeCopy.cutTitle,_) = asked { SafeCopy.cutSaid() }
             if case .message = asked, page == .erase, erase?.erased != nil { page = nil }
             return
         }
@@ -253,10 +270,11 @@ enum SettingsQuestion: Equatable {
         note = nil
         pinOne = ""; pinTwo = ""
         shownKey = nil
-        typedKey = ""
+        typedKey = ""; anotherKey = false
         fileOne = ""; fileTwo = ""; fileShown = false
-        exportStep = .password; sealed = nil
+        exportStep = .password; sealed = nil; saving = false
         importStep = .choose; importData = nil; importSession = nil; importMerged = nil
+        if case .oldKey? = question { question = nil }
         if page != .erase { erase = nil }
         if page != .devices { devicesPage = nil }
         if page != .dailyBackups { backupsPage = nil }
@@ -493,9 +511,14 @@ enum SettingsQuestion: Equatable {
                     }
                     .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading).padding(16)
                     .accessibilityElement(children:.combine)
-                    if let asks = tools.asks, asks != "both" {
-                        line(asks == "over" ? "Connect with the New Recovery Key" : "Type the New Recovery Key",
-                             asks == "over" ? "TouchOTP was started over on another device" : "It was changed on another device") { model.page = .newKey }
+                    if tools.join {
+                        line("Reconnect","Connect with the Recovery Key of your other devices") { model.reconnect() }
+                    } else if let asks = tools.asks, asks != "both" {
+                        let row = askRow(asks)
+                        line(row.title,row.detail) { model.page = .newKey }
+                    } else if tools.stays {
+                        // Its problem says to connect the other device. That one may be lost, and typing its key here still works.
+                        line("Type Another Recovery Key","Only if you cannot connect the other device") { model.page = .newKey }
                     }
                     line("Recovery Key",model.keySaved ? nil : "Not saved yet") { model.page = .recoveryKey(new:false) }
                     line("Devices",nil) { showDevices() }               // DataWindows.swift
@@ -508,6 +531,15 @@ enum SettingsQuestion: Equatable {
                     BigButton(model.cloudFound ? "Connect" : "Turn On",symbol:"icloud") { model.page = .connect }.padding([.horizontal,.bottom],16)
                 }
             }.slab()
+        }
+    }
+    // The row that leads to typing a key, by what this Mac asks for.
+    private func askRow(_ asks: String) -> (title: String,detail: String) {
+        switch asks {
+        case "over": return ("Connect with the New Recovery Key","TouchOTP was started over on another device")
+        case "foreign": return ("Type the Other Recovery Key","iCloud has another Recovery Key")
+        case "split": return ("Type the Other Recovery Key","Another device uses a different Recovery Key")
+        default: return ("Type the New Recovery Key","It was changed on another device")
         }
     }
     private func offText(_ tools: SettingsModel.CloudTools) -> String {
@@ -639,7 +671,7 @@ enum SettingsQuestion: Equatable {
     private static var wanted = false
     private static var escape: Any?
     private static var closing: NSObjectProtocol?
-    private static var displays: NSObjectProtocol?
+    private static var placed: Placed?
     // From show() until it is closed, also while the app is hidden.
     private static var isOpen = false
     // The gear: finish the window in front, then open Settings.
@@ -667,6 +699,8 @@ enum SettingsQuestion: Equatable {
         show()
         guard let model = model else { return }
         if let session = session { model.adopt(session) } else { model.unlockOnOpen() }
+        // The app ended while it was writing a file. Said until it was answered with OK.
+        if SafeCopy.cut { model.question = .message(title:SafeCopy.cutTitle,text:SafeCopy.cutText) }
     }
     // Three minutes without use close Settings (SettingsIdle). A var only for the windows test.
     static var idleLimit = SettingsIdle.limit
@@ -675,11 +709,12 @@ enum SettingsQuestion: Equatable {
     private static var use: Any?
     private static func idleTick() {
         guard let shown = window, shown.isVisible else { return }
-        if model?.working == true || FileSave.choosing { lastUse = SettingsModel.uptime; return }
+        if model?.working == true || model?.saving == true || FileSave.choosing || SendOut.isOpen { lastUse = SettingsModel.uptime; return }
         if SettingsIdle.closes(lastUse:lastUse,now:SettingsModel.uptime,working:false,limit:idleLimit) { shown.close() }
     }
     static func show() {
         lastUse = SettingsModel.uptime
+        FileSave.failedLate = { tellLater("The file was not saved",$0) }
         if idleWatch == nil {
             let timer = Timer(timeInterval:min(1,idleLimit/4),repeats:true) { _ in MainActor.assumeIsolated { idleTick() } }
             RunLoop.main.add(timer,forMode:.common)
@@ -717,12 +752,15 @@ enum SettingsQuestion: Equatable {
                 }
             }
             closing = NotificationCenter.default.addObserver(forName:NSWindow.willCloseNotification,object:created,queue:.main) { _ in
-                MainActor.assumeIsolated { isOpen = false; model?.closed() }
+                MainActor.assumeIsolated { isOpen = false; placed?.end(); placed = nil; model?.closed() }
             }
-            displays = WindowPlace.watch { if isOpen, let window = window { WindowPlace.keep(window,size) } }
         }
         // One that is open stays where the person has it.
-        if !isOpen, let window = window { WindowPlace.open(window,size,next:false) }
+        if !isOpen, let window = window {
+            let full = WindowPlace.open(window,size,next:false)
+            placed?.end()
+            placed = Placed(window,full,least:size)
+        }
         isOpen = true
         NSApp.activate(ignoringOtherApps:true)
         window?.makeKeyAndOrderFront(nil)

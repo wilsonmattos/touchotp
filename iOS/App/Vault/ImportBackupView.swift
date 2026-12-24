@@ -12,7 +12,8 @@ struct ImportBackupView: View {
     @Environment(AppModel.self) private var model
     let close: () -> Void
     @State private var stage = Stage.start
-    @State private var choosing = false
+    @State private var files = SystemPanel()
+    @State private var reading = LateRead()
     @State private var file = Data()            // still encrypted
     @State private var typed = ""
     @State private var busy = false
@@ -21,17 +22,19 @@ struct ImportBackupView: View {
 
     var body: some View {
         FullPage(title) { content } buttons: { buttons }
-            .fileImporter(isPresented:$choosing,allowedContentTypes:[.touchOTPBackup,.data]) { result in
+            .choosesFile($files,[.touchOTPBackup,.data]) { result in
                 switch result {
-                case .success(let url): Task { await read(url) }
+                case .success(let url): read(url)
                 case .failure(let error): problem = error.localizedDescription
                 }
-            }
+            } late: { problem = LateRead.Kind.file.dropped }
             // Opened accounts are as secret as the list itself. The file and what
             // was typed stay, so the password can be fetched from another app.
             .onChange(of:model.isOpen) { _,open in
                 if !open, case .found = stage { restart() }
             }
+            // A file that is still on its way at a lock is not taken after it.
+            .onChange(of:model.visit) { if let dropped = reading.locked() { restart(); problem = dropped } }
     }
     private var title: String {
         switch stage {
@@ -55,13 +58,13 @@ struct ImportBackupView: View {
                 if !busy { Task { await paste(copied) } }
             }
             .disabled(busy)
-            QuietChoice("Choose Another File") { restart(); choosing = true }.disabled(busy)
+            QuietChoice("Choose Another File") { restart(); files.show(model) }.disabled(busy)
         case .found(let accounts):
             let new = model.newAccounts(in:accounts)
             if new == 0 { Text(accounts.isEmpty ? "This backup is empty." : "Every account in this backup is already on this \(Device.name).").pageWords() }
             else { Text("Accounts you already have are skipped. Nothing is replaced.").pageWords() }
             if let step = wayOut { WayOutButton(step) { Task { await add(accounts) } } }
-            BigButton("Choose Another File",symbol:"folder",kind:.plain) { restart(); choosing = true }.disabled(busy)
+            BigButton("Choose Another File",symbol:"folder",kind:.plain) { restart(); files.show(model) }.disabled(busy)
         }
         if let problem = problem { ProblemLabel(problem) }
     }
@@ -69,7 +72,7 @@ struct ImportBackupView: View {
         switch stage {
         case .start:
             BigButton("Cancel",kind:.plain,action:close).key(.cancelAction)
-            BigButton("Choose File",symbol:"folder") { problem = nil; choosing = true }
+            BigButton("Choose File",symbol:"folder") { problem = nil; files.show(model) }
         case .reading: BigButton("Cancel",kind:.plain,action:close).key(.cancelAction)
         case .password:
             BigButton("Cancel",kind:.plain,action:close).disabled(busy).key(.cancelAction)
@@ -91,24 +94,28 @@ struct ImportBackupView: View {
         problem = nil
         wayOut = nil
     }
-    private func read(_ url: URL) async {
+    private func read(_ url: URL) {
         restart()
         stage = .reading
-        do {
-            file = try await Self.contents(url)
-            guard looksLikeBackup(file) else { throw Problem("This is not a TouchOTP backup. Choose a file that ends in .touchotp.") }
-        } catch {
-            stage = .start
-            problem = error.localizedDescription
-            return
-        }
         // The password that is already in the vault first. Any no means: ask.
-        if let accounts = try? await model.readBackup(file,password:nil) { stage = .found(accounts) }
-        else { stage = .password }
+        reading.read(.file,model) { () -> (file: Data,accounts: [Account]?) in
+            let file = try await Self.contents(url)
+            guard looksLikeBackup(file) else { throw Problem("This is not a TouchOTP backup. Choose a file that ends in .touchotp.") }
+            return (file,try? await model.readBackup(file,password:nil))
+        } then: { found in
+            switch found {
+            case .success(let (data,accounts)):
+                file = data
+                stage = accounts.map { .found($0) } ?? .password
+            case .failure(let error):
+                stage = .start
+                problem = error.localizedDescription
+            }
+        }
     }
     // One touch: what was copied is tried at once.
     private func paste(_ copied: [NSItemProvider]) async {
-        do { typed = try await Pasted.password(in:copied,called:"File Password") } catch { show(error); return }
+        do { typed = try await model.unlessLocked { try await Pasted.password(in:copied,called:"File Password") } } catch { show(error); return }
         await open()
     }
     private func open() async {
@@ -127,10 +134,11 @@ struct ImportBackupView: View {
         busy = true
         problem = nil
         wayOut = nil
+        let turn = model.visit
         defer { busy = false }
         do {
             let added = try await model.importAccounts(accounts)
-            model.say("Imported \(count(added))")
+            model.say("Imported \(count(added))",from:turn)
             close()
         } catch { show(error) }
     }

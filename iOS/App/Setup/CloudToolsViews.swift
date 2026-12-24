@@ -9,14 +9,15 @@ struct StartOverLink: View {
     @Environment(AppModel.self) private var model
     let run: (@escaping @MainActor () async throws -> Void) -> Void
     var body: some View {
-        QuietChoice(lead:"Lost your Recovery Key?","Start Over in iCloud") { ask() }
+        QuietChoice(lead:"Lost your Recovery Key?","Start Over in iCloud") { Task { ask(await model.cloudFilesNeverCame()) } }
         #if DEBUG
-        .task { if Demo.screen == .startOver { try? await Task.sleep(for:.seconds(0.8)); ask() } }
+        .task { if Demo.screen == .startOver { try? await Task.sleep(for:.seconds(0.8)); ask(false) } }
         #endif
     }
-    private func ask() {
+    // `missing`: iCloud named device files and never brought them, so nobody can say what is in them.
+    private func ask(_ missing: Bool) {
         model.question = Question("Start over in iCloud?",
-            "What is in iCloud now cannot be opened without the old Recovery Key. It is set aside, not erased. A device that still has the old Recovery Key keeps its own accounts. This \(Device.name) starts a new iCloud copy with a new Recovery Key, and your accounts here go into it.",
+            (missing ? CloudText.neverCame+" " : "")+"What is in iCloud now cannot be opened without the old Recovery Key. It is set aside, not erased. A device that still has the old Recovery Key keeps its own accounts. This \(Device.name) starts a new iCloud copy with a new Recovery Key, and your accounts here go into it.",
             stay:"Cancel",
             .init(title:"Start Over") { [model] in run { _ = try await model.startOverInCloud() } })
     }

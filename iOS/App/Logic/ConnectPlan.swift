@@ -5,6 +5,7 @@ struct CloudKnown: Equatable, Sendable {
     var reachable = true            // signed in, and TouchOTP's iCloud folder exists
     var files = 0                   // TouchOTP files of other devices, here or not
     var waiting = 0                 // how many of them are not on this phone yet
+    var neverCame = false           // and iCloud has had all the time that it gets to bring them, see Arrivals
     var password = false            // iCloud Keychain has a Recovery Key that may connect, see Cloud.choose
     var unsure = false              // it has one that no file proves, and this iCloud had another key before
     var aside = false               // a Start Over set something aside here
@@ -27,12 +28,12 @@ func cloudFinding(_ known: CloudKnown) -> CloudFinding {
     if known.files == 0 {
         // Never before iCloud's whole list: it may name a file, or show that this key was replaced.
         guard known.answered else { return .looking }
-        if known.unsure { return .needsPassword(1) }
+        if known.unsure { return .unproven }
         if known.password { return known.sameFace ? .ready(0) : .asksPassword(0) }      // the same password the other devices use
         return .nothing
     }
-    if known.waiting > 0 { return .downloading(known.waiting) }
-    guard known.password, known.opens else { return .needsPassword(known.files) }
+    if known.waiting > 0, !known.neverCame { return .downloading(known.waiting) }
+    guard known.password, known.opens else { return known.waiting > 0 ? .missing(known.files) : .needsPassword(known.files) }
     return known.sameFace ? .ready(known.files) : .asksPassword(known.files)
 }
 
@@ -68,7 +69,7 @@ extension CloudFinding {
         case .downloading: return "Getting your accounts…"
         case .ready(0): return "Your accounts are not here yet"       // only the password is
         case .ready: return "Your accounts are in iCloud"
-        case .needsPassword: return "One more step"
+        case .needsPassword, .missing, .unproven: return "One more step"
         case .asksPassword: return LockProblem.newFace.words(Device.unlockName(.none))?.title ?? ""      // the page knows whether it is Touch ID
         case .nothing: return "Nothing in iCloud yet"
         }
@@ -82,7 +83,9 @@ extension CloudFinding {
         case .ready(0): return "The Recovery Key is here already. Connect now, and your accounts appear as soon as iCloud brings them."
         case .ready: return "They are encrypted. Connect to use them on this \(Device.name)."
         // The Mac's own Copy stays on the Mac, so it is no way to bring it here.
-        case .needsPassword: return "The Recovery Key has not arrived from iCloud Keychain yet. Wait a moment, or paste it or type it here. \(Device.showsPassword)"
+        case .needsPassword: return "TouchOTP needs your newest Recovery Key, and it has not arrived from iCloud Keychain. Wait a moment, or paste it or type it here. \(Device.showsPassword)"
+        case .missing: return "iCloud named files and has not brought them, so TouchOTP cannot tell which Recovery Key is the newest. Check that this \(Device.name) is online, or type your newest Recovery Key. A device that is connected shows it in Settings, under Recovery Key."
+        case .unproven: return "TouchOTP in iCloud was started over, or its Recovery Key was changed, and no file in iCloud shows which Recovery Key is the newest. Wait a moment, or type your newest one. A device that is connected shows it in Settings, under Recovery Key. If nobody has it anymore, you can begin a new iCloud copy."
         case .asksPassword: return LockProblem.newFace.words(Device.unlockName(.none))?.text ?? ""
         case .nothing: return "Do you already use TouchOTP on \(Device.others)?"
         }

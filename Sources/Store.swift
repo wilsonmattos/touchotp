@@ -89,7 +89,7 @@ struct Session {
         self.shares = testDirectory == nil
         let today = DeviceVault.time(beside:file)
         // Bring in changes from other Macs. Any problem leaves the accounts as they were. The 30 days end all the same.
-        if testDirectory == nil, body.sync != nil, Cloud.copyGone() {
+        if testDirectory == nil, body.sync != nil, Cloud.copyGone(body.sync) {
             // The iCloud copy was deleted elsewhere. Every account and the Trash stay, nothing is written there,
             // and iCloud is turned off here, so that the person decides whether a new iCloud copy begins.
             if let saved = try? DeviceVault.write(Sync.alone(body),over:body,to:file,envelope:env,key:derived,expecting:bytes) {
@@ -97,41 +97,56 @@ struct Session {
                 Cloud.note(enabled:false)
                 Cloud.note(gone:true)
             }
-        } else if testDirectory == nil, let state = body.sync, let stop = Cloud.held(state) {
-            // Started over elsewhere, or not ready to tell: nothing is read or sent until that is solved.
-            Cloud.note(problem:stop)
-            if stop == CloudText.startedOver { Cloud.note(asks:"over") }
-            // The 30 days end all the same, in the files of this Mac only. Nothing is sent.
-            let tidy = Sync.tidied(body,now:today.now)
-            if tidy != body, let saved = try? DeviceVault.write(tidy,over:body,to:file,envelope:env,key:derived,expecting:current) { (current,body) = saved }
         } else if testDirectory == nil, var state = body.sync {
-            // The Recovery Key was changed on another device. From iCloud Keychain it is taken at once, and this visit
-            // seals this Mac's files again with it. Without it the person is asked, and this Mac goes on with the old one.
-            // Also when this Mac changed it at the same time as another device, whose note came first (Cloud.lost).
-            let lost = Cloud.next(state) == nil ? Cloud.lost(state) : nil
-            if let next = Cloud.next(state) ?? lost {
-                if let found = CloudKey.find(salt:next), let key = try? Backup.derive(found.password,salt:found.salt).withUnsafeBytes({ Data($0) }) {
+            // Started over elsewhere, or not ready to tell: nothing is read or sent until that is solved.
+            // First, the Recovery Key may have been changed on another device. From iCloud Keychain it is taken at once, and this
+            // visit seals this Mac's files again with it. Without it the person is asked, and this Mac goes on with the old one.
+            // Also when this Mac changed it at the same time as another device, whose note came first (Cloud.onward). That also ends
+            // a wait for a file of this Mac that has the new key, or that was removed. Never the one after a Start Over.
+            Cloud.looking.begin()
+            var stop = Cloud.held(state), asks: String?
+            if stop == nil || [CloudText.gathering,CloudText.foreign,CloudText.changed].contains(stop) {
+                let shared = CloudKey.all(), way = Cloud.going(state,shared,Cloud.past(shared,state))
+                if way.state != state {
                     var taken = body
-                    taken.sync = state.taking(password:found.password,salt:found.salt,key:key,changedHere:false)
-                    if let saved = try? DeviceVault.write(taken,over:body,to:file,envelope:env,key:derived,expecting:bytes) {
+                    taken.sync = way.state
+                    if let saved = try? DeviceVault.write(taken,over:body,to:file,envelope:env,key:derived,expecting:current) {
                         (current,body) = saved
+                        if way.state.salt != state.salt { Cloud.note(asks:way.lost ? "both" : nil) }
                         state = body.sync!
-                        Cloud.note(asks:lost == nil ? nil : "both")
+                        stop = Cloud.held(state)
                     }
-                } else { Cloud.note(asks:"changed") }
-            } else if ["changed","over"].contains(Cloud.asks) { Cloud.note(asks:nil) }       // "over": a Start Over that was put back
-            let merged = (try? Sync.merge(body,with:Cloud.others(state),now:today.now,opened:today.opened)) ?? Sync.tidied(body,now:today.now)
-            if merged != body, let saved = try? DeviceVault.write(merged,over:body,to:file,envelope:env,key:derived,expecting:current,keepPrevious:true) {
-                Self.moved += Sync.moved(body,saved.body,now:today.now)
-                (current,body) = saved
-                Cloud.push(body)
-            // The last change never arrived, or the app ended before it was sent. Comparing needs no
-            // note that could get lost too.
-            } else if Cloud.problem != nil || !Cloud.holds(body) { Cloud.push(body) }
-            // The keys before this one go once no file in iCloud is locked with them.
-            if let now = body.sync, now.earlier != nil, Cloud.settled(now),
-               let saved = try? DeviceVault.write(VaultBody(accounts:body.accounts,sync:now.settled,trash:body.trash,sharing:body.sharing),over:body,to:file,envelope:env,key:derived,expecting:current) {
-                (current,body) = saved
+                }
+                if way.asks != nil { asks = "changed" }
+            }
+            asks = asks ?? stop.flatMap { [CloudText.startedOver:"over",CloudText.foreign:"foreign",CloudText.changed:"changed"][$0] }
+            if let asks { Cloud.note(asks:asks) } else if Cloud.asks != "both" { Cloud.note(asks:nil) }       // also after a Start Over that was put back
+            if let stop {
+                Cloud.note(problem:stop)
+                // The 30 days end all the same, in the files of this Mac only. Nothing is sent.
+                let tidy = Sync.tidied(body,now:today.now)
+                if tidy != body, let saved = try? DeviceVault.write(tidy,over:body,to:file,envelope:env,key:derived,expecting:current) { (current,body) = saved }
+            } else {
+                let merged = (try? Sync.merge(body,with:Cloud.others(state),now:today.now,opened:today.opened)) ?? Sync.tidied(body,now:today.now)
+                if merged != body, let saved = try? DeviceVault.write(merged,over:body,to:file,envelope:env,key:derived,expecting:current,keepPrevious:true) {
+                    Self.moved += Sync.moved(body,saved.body,now:today.now)
+                    (current,body) = saved
+                    Cloud.push(body)
+                // The last change never arrived, or the app ended before it was sent. Comparing needs no
+                // note that could get lost too. Two keys in use are no reason to write it again.
+                } else if Cloud.problem.map({ !CloudText.twoKeys.contains($0) }) ?? false || !Cloud.holds(body) { Cloud.push(body) }
+                // The keys before this one only read once no file in iCloud needs them.
+                if let now = body.sync, now.earlier != nil, Cloud.settled(now),
+                   let saved = try? DeviceVault.write(VaultBody(accounts:body.accounts,sync:now.settled,trash:body.trash,sharing:body.sharing),over:body,to:file,envelope:env,key:derived,expecting:current) {
+                    (current,body) = saved
+                }
+                // Two Recovery Keys in use: this Mac says so, and the person can join them, see joinOtherKey.
+                if let now = body.sync {
+                    let apart = Cloud.apart(now,Cloud.past(CloudKey.all(),now)), says = apart.others.isEmpty || Cloud.asks == "changed" ? nil : apart.first ? CloudText.otherKey : CloudText.twoKeysHere
+                    if let says, Cloud.problem == nil || CloudText.twoKeys.contains(Cloud.problem!) { Cloud.note(problem:says) }
+                    else if says == nil, CloudText.twoKeys.contains(Cloud.problem ?? "") { Cloud.note(problem:nil) }
+                    if says != nil, !apart.first, Cloud.asks == nil { Cloud.note(asks:"split") }
+                }
             }
         } else if bytes != nil {
             // Without iCloud only the 30 days can change something.
@@ -154,6 +169,12 @@ struct Session {
     func save(_ entries: [Account]) throws { _ = try saving(entries) }
     // For a visit that saves more than once, such as the vault window.
     func saving(_ entries: [Account]) throws -> Session { try saved(Sync.change(body,to:entries,now:time.now)) }
+    // Get My Accounts: what the files of a replaced Recovery Key have that is missing here, in one save, and what the
+    // page says about it (OldAccounts.swift). The save refuses a vault that changed meanwhile.
+    func getOldAccounts(_ key: OldKey) throws -> (session: Session,result: OldAccounts) {
+        let (next,result) = try key.added(to:body)
+        return (next == body ? self : try saved(next),result)
+    }
     // Both are saved at once. The next change goes through the returned session.
     func putBack(_ id: UUID) throws -> Session { try saved(Sync.putBack(id,in:body,now:time.now)) }
     func erase(_ ids: Set<UUID>) throws -> Session { try saved(Sync.erase(ids,in:body)) }
@@ -202,6 +223,11 @@ struct Session {
     func changeKey() throws -> (session: Session,password: String) {
         guard let state = body.sync else { throw Problem("iCloud is off on this Mac.") }
         if shares, let stop = Cloud.held(state) { throw Problem(stop) }
+        // Only while this Mac's own file is here and has everything, locked with the key it has now. Otherwise nothing could be
+        // written there, no note would tell of the new key, and turning iCloud off would forget the change.
+        // It is sent once more in any case: that says whether iCloud takes it now, see Cloud.push.
+        if shares { Cloud.push(body) }
+        if shares, !Cloud.holds(body) || Cloud.problem != nil { throw Problem(CloudText.changeWaits) }
         let password = Sync.newPassword(), salt = Sync.newSalt()
         let key = try Backup.derive(password,salt:salt).withUnsafeBytes { Data($0) }
         var next = body
@@ -216,18 +242,31 @@ struct Session {
         return (Session(self,saved.body,saved.bytes),password)
     }
     // The new Recovery Key, entered after Change Recovery Key or Start Over on another device. It must open a file
-    // that this Mac's keys do not, and none that a Start Over set aside. The accounts here stay, and come together
-    // with the others as at any connection.
+    // that this Mac's key does not, and must not have been replaced. The accounts here stay, and come together
+    // with the others as at any connection. After a Start Over the keys before this one only read, from the first file on.
     func takeKey(_ password: String) throws {
         guard let state = body.sync else { throw Problem("iCloud is off on this Mac.") }
-        let typed = password.trimmed, over = Cloud.held(state) == CloudText.startedOver
-        let match = try Cloud.unlock(typed)
-        guard !state.knows(match.salt) else { throw Problem(CloudText.notNew) }
-        var mine = body
-        mine.sync = state.taking(password:typed,salt:match.salt,key:match.key,changedHere:false)
+        let typed = password.trimmed
+        let match = try Cloud.unlock(typed,state)
+        try take(password:typed,salt:match.salt,key:match.key,state)
+    }
+    // Two Recovery Keys are in use, or this Mac's was changed or set aside, and iCloud Keychain has the one to go on with:
+    // one step joins them. Throws when there is none.
+    func joinOtherKey() throws {
+        guard let state = body.sync else { throw Problem("iCloud is off on this Mac.") }
+        let shared = CloudKey.all(), past = Cloud.past(shared,state)
+        guard case .take(let found) = Cloud.choose(shared,own:Cloud.Own(state,past),past).choice else { throw Problem(CloudText.notNew) }
+        try take(password:found.password,salt:found.salt,key:Backup.derive(found.password,salt:found.salt).withUnsafeBytes { Data($0) },state)
+    }
+    private func take(password: String,salt: Data,key: Data,_ state: SyncState) throws {
+        let over = Cloud.held(state) == CloudText.startedOver, shared = CloudKey.all()
+        var mine = body, next = state.taking(password:password,salt:salt,key:key,changedHere:false)
+        let past = Cloud.past(shared,next)
+        next = next.retiring(past.aside.union(past.noted))
+        mine.sync = next
         let now = time.now
-        let next = try Sync.merge(mine,with:Cloud.others(mine.sync!),now:now,joining:over)
-        let saved = try DeviceVault.write(next,over:body,to:url,envelope:envelope,key:key,expecting:original,keepPrevious:true)
+        let merged = try Sync.merge(mine,with:Cloud.others(next),now:now,joining:over)
+        let saved = try DeviceVault.write(merged,over:body,to:url,envelope:envelope,key:self.key,expecting:original,keepPrevious:true)
         Self.moved += Sync.moved(body,saved.body,now:now)
         Cloud.note(asks:nil)
         CloudKey.shareChanged(saved.body.sync!)

@@ -124,7 +124,9 @@ struct AccountForm: View {
                     Task {
                         guard let item = copied.first else { return }
                         let type: UTType = item.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) ? .plainText : .url
-                        do { draft.key = ScanReading.tidy(try await Pasted.text(item,type,otherwise:ScanReading.whatToCopy)).trimmed } catch { problem = error.localizedDescription }
+                        do { draft.key = ScanReading.tidy(try await model.unlessLocked { try await Pasted.text(item,type,otherwise:ScanReading.whatToCopy) }).trimmed }
+                        catch LockProblem.canceled { problem = LateRead.Kind.copy.dropped }
+                        catch { problem = error.localizedDescription }
                     }
                 }
                 .padding(.vertical,6)

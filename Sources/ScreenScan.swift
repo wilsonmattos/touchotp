@@ -165,7 +165,18 @@ private func listPoint(_ area: ScanArea) -> CGPoint? {
         if first && !CommandLine.arguments.contains("--cli") { return nil }
         throw Problem("Allow screen recording in System Settings → Privacy & Security, reopen the requesting app, and try again. You can also enter the manual key without this permission.")
     }
-    guard let area = try await onRunLoop({ chooseRegion() }) else { return nil }
+    // A lock closes the area, and nothing chosen or pictured before it counts after it.
+    var gone = false
+    let watch = ScreenWatch { gone = true; if NSApp.modalWindow is AreaPanel { NSApp.stopModal() } }
+    defer { watch.stop() }
+    guard let area = try await onRunLoop({ chooseRegion() }), !gone else { return nil }
+    let picture = try await capture(area)
+    return gone ? nil : (picture,area)
+}
+
+// The picture of that area.
+@available(macOS 14.0, *)
+@MainActor private func capture(_ area: ScanArea) async throws -> CGImage {
     // The view is flipped, so its local origin is already the top left.
     // No screen image is read until after the user makes a selection.
     let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
@@ -184,5 +195,5 @@ private func listPoint(_ area: ScanArea) -> CGPoint? {
     options.width = max(1,Int(area.rect.width*scale))
     options.height = max(1,Int(area.rect.height*scale))
     options.showsCursor = false
-    return (try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:options),area)
+    return try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:options)
 }

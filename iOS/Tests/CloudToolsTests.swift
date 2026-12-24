@@ -459,7 +459,7 @@ enum CloudToolsTests { @MainActor static func run() async {
             let got = try? await new.act { try await new.cloud.join(password:nil) }
             try expect(got == nil,"\(how): Connect took \(got?.password == oldPassword ? "K0, which was changed" : got?.password == k1 ? "K1" : "K2, which no file proves")")
             let finding = await settledFinding(new)
-            try expect(finding == (how == "ended early" ? .nothing : .needsPassword(1)),"\(how): the page says \(String(describing:finding))")
+            try expect(finding == (how == "ended early" ? .nothing : .unproven),"\(how): the page says \(String(describing:finding))")
             // Typed, a replaced key is refused with plain words, and the newest one connects.
             for (name,old) in how == "removed by hand" ? [("K0",oldPassword)] : [("K0",oldPassword),("K1",k1)] {
                 var said = ""
@@ -547,7 +547,7 @@ enum CloudToolsTests { @MainActor static func run() async {
         _ = shelf.view("A").shareChanged(SyncState(password:k1,salt:s1))
         let early = await join(nil), (then,given) = (await settledFinding(new),await join(k1))
         try expect(early == nil,"connected with \(early == oldPassword ? "K0" : "K1") before K1 has a file")
-        try expect(then == .needsPassword(1) && given == k1,"the page says \(String(describing:then)), and K1, typed, gives \(given ?? "nothing")")
+        try expect(then == .unproven && given == k1,"the page says \(String(describing:then)), and K1, typed, gives \(given ?? "nothing")")
         await b.refresh(); await b.act { await b.vault.finishSending() }
         try expect(try b.state()!.password == k1,"B did not follow the note")
         let last = await join(nil)
@@ -572,9 +572,18 @@ enum CloudToolsTests { @MainActor static func run() async {
         new.lister.list(["Set Aside 2026-12-01 10.00.00/TouchOTP-1A2B3C4D.touchotp"])
         let waits = await join()
         try expect(waits == nil,"chose a key while a set-aside file was on its way")
-        // It never comes: the page asks for the key, which still connects when it is typed.
-        let asked = await settledFinding(new), typed = try? await new.act { try await new.cloud.join(password:k1) }
-        try expect(asked == .needsPassword(1) && typed?.password == k1,"after a long wait the page says \(String(describing:asked)), and the typed key gives \(typed == nil ? "nothing" : "a connection")")
+        // It never comes: after two minutes the page asks for the key, which still connects when it is typed.
+        let clock = Ticks(), page = PhoneCloud(keys:new.keys,sight:new.lister.sight,clock:{ clock.next() },pace:0.001,limit:0.3)
+        let reader = Task { () -> CloudFinding? in
+            var last: CloudFinding?
+            for await each in page.search() { last = each }
+            return last
+        }
+        for _ in 0..<2000 where clock.count < 300 { try? await Task.sleep(for:.milliseconds(5)) }
+        let typed = try? await new.act { try await page.join(password:k1) }
+        reader.cancel()
+        let asked = await reader.value
+        try expect(asked == .missing(1) && typed?.password == k1,"after a long wait the page says \(String(describing:asked)), and the typed key gives \(typed == nil ? "nothing" : "a connection")")
         // The same for a note that iCloud names and has not brought: the key at the top may be the one it is about.
         new.lister.list(["Set Aside 2026-12-01 10.00.00/Keys/"+SyncFolder.noteName(try a.state()!.salt)])
         let unread = await join()
@@ -597,7 +606,7 @@ enum CloudToolsTests { @MainActor static func run() async {
         for each in Cloud.folder.files() { try files.moveItem(at:each,to:left.appendingPathComponent(each.lastPathComponent)) }
         shelf.freeze("New",to:[oldSalt])
         let got = try? await new.act { try await new.cloud.join(password:nil) }, finding = await settledFinding(new)
-        try expect(got == nil && finding == .needsPassword(1),"connected with \(got?.password == oldPassword ? "K0" : "nothing"), and the page says \(String(describing:finding))")
+        try expect(got == nil && finding == .unproven,"connected with \(got?.password == oldPassword ? "K0" : "nothing"), and the page says \(String(describing:finding))")
         var said = ""
         do { _ = try await new.act { try await new.cloud.join(password:oldPassword) } } catch { said = error.localizedDescription }
         try expect(said == CloudText.replaced,"K0, typed: \(said.isEmpty ? "connected" : said)")
@@ -868,6 +877,7 @@ enum CloudToolsTests { @MainActor static func run() async {
         try await a.open(); try await a.add("Harbor"); try await a.connect(oldState())
         // Another device's note for the same old key, naming a key that A does not have, lands just after A looked.
         let other = Data(SHA256.hash(data:Data("another device's new key".utf8)))
+        try Backup.sealShared(try a.saved().shared!,key:SymmetricKey(size:.bits256),salt:other).write(to:Cloud.folder.file(UUID()))       // and its file
         Cloud.beforeNote = { url in try? KeyNote.seal(next:other,key:SymmetricKey(data:oldKey),salt:oldSalt).write(to:url) }
         _ = try await a.act { try await a.vault.changeKey() }
         await a.act { await a.vault.finishSending() }

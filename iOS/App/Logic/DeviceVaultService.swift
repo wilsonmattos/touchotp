@@ -32,7 +32,10 @@ struct DeviceCheck: Sendable {
     private static func ask(_ ctx: LAContext,_ policy: LAPolicy,_ reason: String) async throws {
         var problem: NSError?
         guard ctx.canEvaluatePolicy(policy,error:&problem) else { throw problem ?? Problem("This \(Device.name) cannot check who is using it.") }
-        guard try await ctx.evaluatePolicy(policy,localizedReason:reason) else { throw LockProblem.failed }
+        // Canceled at a lock (AppModel.untilLock): the question leaves the screen, and whoever waits for it goes on at once.
+        nonisolated(unsafe) let asking = ctx
+        guard try await withTaskCancellationHandler(operation:{ try await ctx.evaluatePolicy(policy,localizedReason:reason) },onCancel:{ asking.invalidate() }) else { throw LockProblem.failed }
+        if Task.isCancelled { throw LockProblem.canceled }
     }
 }
 

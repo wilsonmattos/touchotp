@@ -27,6 +27,7 @@ import UIKit
         if Device.isPad { (main.tintColor,window.tintColor) = (Theme.window,Theme.window) }
         let touches = TouchWatcher { [weak model] in model?.touched() }
         main.addGestureRecognizer(touches)
+        window.addGestureRecognizer(TouchWatcher { [weak model] in model?.touched() })      // the page for the Recovery Key is up here
         if Device.isPad {       // somebody who reads with a pointer is there, too
             let pointer = UIHoverGestureRecognizer(target:touches,action:#selector(TouchWatcher.moved))
             pointer.delegate = touches

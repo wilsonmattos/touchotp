@@ -19,7 +19,7 @@ struct ExportBackupView: View {
     @State private var one = ""
     @State private var two = ""
     @State private var shown = false
-    @State private var exporting = false
+    @State private var saving = SystemPanel()
     @State private var file: BackupFile?
     @State private var problem: String?
     private var typed: Bool { !one.isEmpty || !two.isEmpty }
@@ -41,9 +41,7 @@ struct ExportBackupView: View {
             // Covered at once when a recording or mirroring starts, at a lock, and when the app leaves.
             .secretScreen { shown = false }
             .onChange(of:captured,initial:true) { _,now in if now { shown = false } }
-            .fileExporter(isPresented:$exporting,document:file,contentTypes:[.touchOTPBackup],
-                          defaultFilename:"TouchOTP-\(Int(Date().timeIntervalSince1970)).touchotp",onCompletion:finish,
-                          onCancellation:{ exporting = false })
+            .savesFile($saving,file,named:"TouchOTP-\(Int(Date().timeIntervalSince1970)).touchotp",finish)
             #if DEBUG
             .task { if Demo.screen == .exportReady { (one,two) = (Demo.filePassword,Demo.filePassword); make() } }
             #endif
@@ -80,7 +78,7 @@ struct ExportBackupView: View {
         case .working: BigButton("Cancel",kind:.plain,action:close)
         case .ready:
             BigButton("Cancel",kind:.plain,action:close)
-            BigButton("Save the File",symbol:"folder") { problem = nil; exporting = true }
+            BigButton("Save the File",symbol:"folder") { problem = nil; saving.show(model) }
         case .saved: BigButton("Done",action:close).key(.cancelAction)
         }
     }
@@ -146,7 +144,6 @@ struct ExportBackupView: View {
         }
     }
     private func finish(_ result: Result<URL,Error>) {
-        exporting = false
         switch result {
         case .success:
             file = nil
@@ -157,7 +154,7 @@ struct ExportBackupView: View {
     }
 }
 
-private struct BackupFile: FileDocument {
+struct BackupFile: FileDocument {
     static let readableContentTypes = [UTType.touchOTPBackup]
     let data: Data
     init(data: Data) { self.data = data }

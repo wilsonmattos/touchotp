@@ -60,7 +60,7 @@ extension Cloud {
         guard available else { return .driveOff }
         let empty = folder.files().isEmpty
         switch choose(CloudKey.all()).choice {
-        case .take(let found): if try empty || matches(found.password) { return .shared }
+        case .take(let found): if try folder.files().allSatisfy({ salt($0) != found.salt }) || matches(found.password) { return .shared }
         case .wait, .ask: return .needsKey      // after waiting long enough, see early
         case .none, .replaced: break
         }
@@ -70,9 +70,8 @@ extension Cloud {
     // Another Mac already shared the key. One click and a fingerprint is enough.
     static func sharedState() throws -> SyncState {
         guard let shared = sharedKey() else { throw Problem(CloudText.notNew) }
-        let salt = folder.files().isEmpty ? shared.salt : try unlock(shared.password).salt
-        var state = SyncState(password:shared.password,salt:salt)
-        state.key = try Backup.derive(shared.password,salt:salt).withUnsafeBytes { Data($0) }
+        var state = SyncState(password:shared.password,salt:shared.salt)
+        state.key = try Backup.derive(shared.password,salt:shared.salt).withUnsafeBytes { Data($0) }
         return state
     }
     // A new Recovery Key: made here, or chosen by the person where iCloud Keychain cannot carry it.
@@ -83,20 +82,29 @@ extension Cloud {
         state.key = try Backup.derive(password,salt:salt).withUnsafeBytes { Data($0) }
         return state
     }
-    // The Recovery Key typed on this Mac, checked against the files in iCloud.
+    // The Recovery Key typed on this Mac, checked against the files in iCloud. Throws an OldKey when it opens files and was
+    // replaced. With no file that proves it, the person's word counts for one that iCloud Keychain has, see Cloud.answer.
     static func typedState(_ typed: String) throws -> SyncState {
         let password = typed.trimmed
-        // No file proves this key yet, and the person says it is the one.
-        if folder.files().isEmpty, let known = choose(CloudKey.all()).good.first(where:{ $0.password == password }) {
-            var state = SyncState(password:password,salt:known.salt)
-            state.key = try Backup.derive(password,salt:known.salt).withUnsafeBytes { Data($0) }
-            return state
-        }
         let match = try unlock(password)
         var state = SyncState(password:password,salt:match.salt)
         state.key = match.key
         return state
     }
+}
+
+// Get My Accounts from an empty vault: the question, Touch ID as Import asks, one save, and what came.
+@MainActor private func offerAccounts(_ old: OldKey) {
+    VisitLock.enter()
+    defer { VisitLock.leave() }
+    let born = VisitLock.epoch
+    guard confirm(old.title,old.text("Mac",now:Date()),old.go,no:OldKey.stay), born == VisitLock.epoch else { return }
+    do {
+        let session = try Session(create:true,reason:"import accounts")
+        guard born == VisitLock.epoch else { return }
+        let result = try session.getOldAccounts(old).result
+        notice(result.title,result.words("Mac"))
+    } catch { if !isCancellation(error) { notice("TouchOTP",error.localizedDescription) } }
 }
 
 // From an empty vault. Settings has its own page for this (SettingsPages.swift).
@@ -121,8 +129,16 @@ extension Cloud {
         let password = form.field("Recovery Key",secret:true)
         defer { password.stringValue = "" }
         while form.ask() {
-            do { state = try Cloud.typedState(password.stringValue); break }
-            catch { notice("Could not connect",error.localizedDescription) }
+            do {
+                // Empty, with a key that arrived meanwhile: the question's "choose Cancel and then Connect".
+                let empty = password.stringValue.trimmed.isEmpty && Cloud.sharedKey() != nil
+                state = try empty ? Cloud.sharedState() : Cloud.typedState(password.stringValue)
+                break
+            } catch let old as OldKey {
+                // A key that was replaced does not connect. The form stays for the newer one.
+                password.stringValue = ""
+                offerAccounts(old)
+            } catch { notice("Could not connect",error.localizedDescription) }
         }
     case .looking, .slow: throw Problem(Cloud.slow)
     case .driveOff: throw Problem(Cloud.driveOff)

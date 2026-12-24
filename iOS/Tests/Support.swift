@@ -14,6 +14,8 @@ final class UserDefaults: @unchecked Sendable {
     func removeObject(forKey key: String) { set(nil,forKey:key) }
     func string(forKey key: String) -> String? { object(forKey:key) as? String }
     func bool(forKey key: String) -> Bool { object(forKey:key) as? Bool ?? false }
+    // The settings of one pretend device in place of another's, see KeySimulation. Returns what was here.
+    func exchange(_ next: [String:Any]) -> [String:Any] { lock.withLock { let now = values; values = next; return now } }
 }
 
 // The app's temporary folder for these tests: test.sh's own, never the real one, where a TouchOTP that runs on this Mac

@@ -8,8 +8,8 @@ enum DemoScenario: String, CaseIterable, Sendable {
     case full, empty, many, digits                                  // open
     case trash, trashOnly                                           // open, with deleted accounts. The second has no others
     case locked, canceled, failed, lockedOut, notEnrolled, turnedOff, noPasscode, unopenable, notNow
-    case cloudOn, cloudTrouble, cloudStrangers, cloudLate           // open, iCloud on
-    case cloudOff, cloudLooking, cloudBusy, cloudReady, cloudEarly, cloudPassword, cloudNothing   // no vault yet
+    case cloudOn, cloudTrouble, cloudStrangers, cloudKeyStays, cloudLate    // open, iCloud on
+    case cloudOff, cloudLooking, cloudBusy, cloudReady, cloudEarly, cloudPassword, cloudNothing, cloudMissing, cloudUnproven   // no vault yet
     case cloudDeleted                                               // open, iCloud off, and one account was deleted in iCloud
     case newTurnedOff, newLockedOut                                 // no vault yet, and Face ID says no
     case newFace, newFaceWaits                                      // the enrolled faces changed, with iCloud and without
@@ -20,6 +20,8 @@ enum DemoScenario: String, CaseIterable, Sendable {
 enum DemoScreen: String, CaseIterable, Sendable {
     case list, search, detail, remove, setupQR, add, cameraOff, manual, review, edit, connect, settings, password, export, restore, trash
     case erase, newKey                                              // Delete the iCloud Copy, and a new Recovery Key
+    case oldAccounts, oldAccountsCame               // Get My Accounts: the question for a replaced Recovery Key, and what came
+    case typeAnother                                // the Connect page with a field beside the key from iCloud Keychain
     case changeKey, turnOff, startOver, eraseRest, restPage         // the questions of those, and an erase that did not finish
     case pin, pinSetup, pinOn                       // the Access PIN: on the lock screen, offered, and in Settings. With -pin YES it is set
     case settingsEnd, keyShown                      // Settings scrolled to its end, and the Recovery Key shown after Face ID
@@ -46,6 +48,14 @@ enum Demo {
     static var captured: Bool { UserDefaults.standard.bool(forKey:"captured") }
     // The Recovery Key of the made-up Macs.
     static let password = "DEMQ2-DEMR3-DEMS4-DEMT5-DEMU6-DEMV7"
+    // A made-up Recovery Key that was replaced, and what it still opens: two accounts that the phone does not have, and one that
+    // was changed here since. One device's file is still on its way.
+    static let oldPassword = "DEMA2-DEMB3-DEMC4-DEMD5-DEME6-DEMF7"
+    static var oldKey: OldKey {
+        var all = mac
+        all[0].notes = "An older note"
+        return OldKey(certain:true,connects:false,bodies:[SharedBody(accounts:all,marks:[:],gone:[:])],others:1,newest:Date().addingTimeInterval(-86_400),unread:Unread(away:1))
+    }
     // A File Password for the export pictures.
     static let filePassword = "demo-file-password"
     static let salt = Data(SHA256.hash(data:Data("demo-salt".utf8)))
@@ -130,11 +140,11 @@ extension DemoScenario {
     }
     var hasVault: Bool {
         switch self {
-        case .cloudOff, .cloudLooking, .cloudBusy, .cloudReady, .cloudEarly, .cloudPassword, .cloudNothing, .newTurnedOff, .newLockedOut, .cloudNewFace: return false
+        case .cloudOff, .cloudLooking, .cloudBusy, .cloudReady, .cloudEarly, .cloudPassword, .cloudNothing, .cloudMissing, .cloudUnproven, .newTurnedOff, .newLockedOut, .cloudNewFace: return false
         default: return true
         }
     }
-    var syncs: Bool { [.cloudOn,.cloudTrouble,.cloudStrangers,.cloudLate,.newFace].contains(self) }
+    var syncs: Bool { [.cloudOn,.cloudTrouble,.cloudStrangers,.cloudKeyStays,.cloudLate,.newFace].contains(self) }
     var finding: CloudFinding {
         switch self {
         case .cloudOff: return .off
@@ -142,6 +152,8 @@ extension DemoScenario {
         case .cloudBusy: return .downloading(2)
         case .cloudEarly: return .ready(0)
         case .cloudPassword: return .needsPassword(2)
+        case .cloudMissing: return .missing(2)
+        case .cloudUnproven: return .unproven
         case .newFace, .cloudNewFace: return .asksPassword(2)
         case .cloudNothing, .empty: return .nothing
         default: return .ready(2)
@@ -312,6 +324,11 @@ actor DemoSession: VaultSession {
         let next = try adding(incoming,to:body.accounts)
         return next == body.accounts ? next : try save(next)
     }
+    func getOldAccounts(_ old: OldKey,while pass: StepPass) throws -> OldAccounts {
+        let (next,result) = try old.added(to:body)
+        try pass.run { if next != body { store(next) } }
+        return result
+    }
     func backup(password: String) throws -> Data { try Backup.seal(body.accounts,password:password) }
     func openBackup(_ file: Data,password: String?) throws -> [Account] {
         guard let password = password ?? body.sync?.password else { throw Problem("Enter the File Password of this backup.") }
@@ -400,18 +417,23 @@ final class DemoCloud: CloudService, @unchecked Sendable {
             now.problem = CloudWords.full
         }
         if scenario == .cloudStrangers { now.strangers = 2 }
+        if scenario == .cloudKeyStays { (now.strangers,now.keyStays,now.problem) = (1,true,CloudText.otherKey) }
         if scenario == .cloudLate { now.waiting = 2 }
     }
     func status() async -> CloudStatus { lock.withLock { now } }
-    func search() -> AsyncStream<CloudFinding> { AsyncStream { $0.yield(scenario.finding) } }
+    // The pictures of Get My Accounts need a page that asks for a key, whatever else the scenario is.
+    func search() -> AsyncStream<CloudFinding> {
+        AsyncStream { $0.yield([.oldAccounts,.oldAccountsCame].contains(Demo.screen) ? .needsPassword(2) : scenario.finding) }
+    }
     func join(password: String?) async throws -> SyncState {
+        if password?.trimmed == Demo.oldPassword { throw Demo.oldKey }
         switch scenario.finding {
         case .off: throw Problem(CloudWords.off)
         case .looking, .downloading: throw Problem(CloudWords.downloading)
         case .nothing: throw Problem(CloudWords.nothing)
-        case .needsPassword where password == nil: throw Problem(CloudWords.late)
+        case .needsPassword where password == nil, .missing where password == nil, .unproven where password == nil: throw Problem(CloudWords.late)
         case .asksPassword where password == nil: throw LockProblem.newFace
-        case .needsPassword, .asksPassword, .ready: break
+        case .needsPassword, .missing, .unproven, .asksPassword, .ready: break
         }
         if let password = password, password.trimmed != Demo.password, madePassword(password) != Demo.password {
             throw Problem(CloudWords.wrong)
